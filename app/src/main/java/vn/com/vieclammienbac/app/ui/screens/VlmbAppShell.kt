@@ -29,14 +29,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Work
@@ -100,9 +97,9 @@ import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 
 enum class VlmbDestination(val route: String, val label: String) {
     JOBS("jobs", "Việc làm"),
-    ATTENDANCE("attendance", "Chấm công"),
-    FINANCE("finance", "Tài chính"),
-    ABOUT("about", "Giới thiệu"),
+    PAYROLL("payroll", "Bảng lương"),
+    ATTENDANCE("attendance", "Chấm Công"),
+    ABOUT("about", "Về HRP"),
     ACCOUNT("account", "Tài khoản")
 }
 
@@ -114,19 +111,19 @@ private fun VlmbDestination.toNavItem(): VlmbShellNavItem<VlmbDestination> = whe
         selectedIcon = Icons.Filled.Work,
         unselectedIcon = Icons.Outlined.WorkOutline
     )
+    VlmbDestination.PAYROLL -> VlmbShellNavItem(
+        id = this,
+        route = route,
+        label = label,
+        selectedIcon = Icons.Filled.AccountBalanceWallet,
+        unselectedIcon = Icons.Outlined.AccountBalanceWallet
+    )
     VlmbDestination.ATTENDANCE -> VlmbShellNavItem(
         id = this,
         route = route,
         label = label,
         selectedIcon = Icons.Filled.EventAvailable,
         unselectedIcon = Icons.Outlined.EventAvailable
-    )
-    VlmbDestination.FINANCE -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.AccountBalanceWallet,
-        unselectedIcon = Icons.Outlined.AccountBalanceWallet
     )
     VlmbDestination.ABOUT -> VlmbShellNavItem(
         id = this,
@@ -240,10 +237,10 @@ fun VlmbAppShell(
         ) {
             when (activeDestination) {
                 VlmbDestination.JOBS -> PublicJobsPortalContent(service = portalService)
-                VlmbDestination.ATTENDANCE -> WorkerAttendanceComingSoonScreen(
+                VlmbDestination.PAYROLL -> WorkerPayrollComingSoonScreen(
                     onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
                 )
-                VlmbDestination.FINANCE -> WorkerFinanceComingSoonScreen(
+                VlmbDestination.ATTENDANCE -> WorkerAttendanceScreen(
                     onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
                 )
                 VlmbDestination.ABOUT -> PublicAboutScreen()
@@ -371,25 +368,7 @@ private data class WorkerFeatureHighlight(
     val description: String
 )
 
-private val ATTENDANCE_UPCOMING_HIGHLIGHTS = listOf(
-    WorkerFeatureHighlight(
-        icon = Icons.Default.LocationOn,
-        title = "Check-in tại dự án đang làm việc",
-        description = "Xác nhận ca làm việc trực tiếp tại cổng nhà máy/KCN khi tính năng được mở."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.Default.CardGiftcard,
-        title = "Tích điểm thưởng đổi phúc lợi",
-        description = "Mỗi ngày công chấm công hợp lệ được cộng điểm thưởng và ưu đãi dành riêng cho NLĐ."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.Default.Schedule,
-        title = "Lưu lịch sử ca làm minh bạch",
-        description = "Theo dõi đầy đủ giờ vào/ra, tăng ca ngày thường, Chủ nhật và ngày lễ."
-    )
-)
-
-private val FINANCE_UPCOMING_HIGHLIGHTS = listOf(
+private val PAYROLL_UPCOMING_HIGHLIGHTS = listOf(
     WorkerFeatureHighlight(
         icon = Icons.Default.AccountBalanceWallet,
         title = "Tra cứu lịch sử ứng lương",
@@ -431,37 +410,19 @@ private val WORKER_UPCOMING_FEATURES = listOf(
 )
 
 @Composable
-fun WorkerAttendanceComingSoonScreen(
+fun WorkerPayrollComingSoonScreen(
     onBrowseJobs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     WorkerUpcomingModuleScreen(
-        testTag = "vlmb_attendance_screen",
-        icon = Icons.Default.EventAvailable,
-        title = "Chấm công tích điểm thưởng",
-        subtitle = "Tính năng chấm công theo vị trí dự án đang được hoàn thiện cho Đợt 2. Ở phiên bản v1.0, ứng dụng không yêu cầu quyền Vị trí hoặc Camera.",
-        highlightsTitle = "Tiện ích khi ra mắt",
-        highlights = ATTENDANCE_UPCOMING_HIGHLIGHTS,
-        onBrowseJobs = onBrowseJobs,
-        browseButtonTestTag = "attendance_browse_jobs_button",
-        modifier = modifier
-    )
-}
-
-@Composable
-fun WorkerFinanceComingSoonScreen(
-    onBrowseJobs: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    WorkerUpcomingModuleScreen(
-        testTag = "vlmb_finance_screen",
+        testTag = "vlmb_payroll_screen",
         icon = Icons.Default.AccountBalanceWallet,
-        title = "Tài chính & Bảng lương NLĐ",
-        subtitle = "Mục Tài chính sẽ kết nối trực tiếp với hồ sơ NLĐ để theo dõi lịch sử ứng lương và bảng lương hàng tháng ngay khi mở cổng tài khoản Đợt 2.",
-        highlightsTitle = "Tính năng tài chính sắp có",
-        highlights = FINANCE_UPCOMING_HIGHLIGHTS,
+        title = "Bảng lương & Ứng lương NLĐ",
+        subtitle = "Mục Bảng lương sẽ kết nối trực tiếp với hồ sơ NLĐ để theo dõi lịch sử ứng lương và bảng lương hàng tháng ngay khi mở cổng tài khoản Đợt 2.",
+        highlightsTitle = "Tính năng bảng lương sắp có",
+        highlights = PAYROLL_UPCOMING_HIGHLIGHTS,
         onBrowseJobs = onBrowseJobs,
-        browseButtonTestTag = "finance_browse_jobs_button",
+        browseButtonTestTag = "payroll_browse_jobs_button",
         modifier = modifier
     )
 }

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -32,6 +33,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
+import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.screens.VlmbDestination
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
@@ -196,6 +198,17 @@ class VlmbAppRobolectricTest {
             }
         }
 
+        assertEquals(
+            listOf(
+                "jobs" to "Việc làm",
+                "payroll" to "Bảng lương",
+                "attendance" to "Chấm Công",
+                "about" to "Về HRP",
+                "account" to "Tài khoản"
+            ),
+            VlmbDestination.entries.map { it.route to it.label }
+        )
+
         val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
         composeTestRule.waitUntil(timeoutMillis = 5_000) {
             ShadowLooper.idleMainLooper()
@@ -211,30 +224,76 @@ class VlmbAppRobolectricTest {
         composeTestRule.onNodeWithText("HRPartner", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("NLĐ", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("vieclammienbac.com.vn", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("public_job_card_$slug").assertIsDisplayed()
 
-        // All 5 footer tabs present
+        // Search input & filter button side-by-side; sort button removed
+        composeTestRule.onNodeWithTag("public_jobs_sort_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Mới cập nhật", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("public_jobs_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_jobs_filter_button").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Lọc", useUnmergedTree = true).assertIsDisplayed()
+
+        // Job card sequential index #1 and highlighted job description
+        composeTestRule.onNodeWithTag("public_job_card_$slug").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_job_index_1", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("#1", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_job_description_$slug", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Lắp ráp linh kiện điện tử phòng sạch", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // All 5 footer tabs present with exact labels
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_payroll").assertIsDisplayed()
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_attendance").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_finance").assertIsDisplayed()
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_about").assertIsDisplayed()
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_account").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Việc làm", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Bảng lương", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Chấm Công", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Về HRP", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tài khoản", useUnmergedTree = true).assertIsDisplayed()
 
-        // Tab 2: Chấm công
+        // Tab 2: Bảng lương
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_payroll").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Bảng lương & Ứng lương NLĐ", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sắp ra mắt", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tab 3: Chấm Công
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_attendance").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("vlmb_attendance_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Chấm công tích điểm thưởng", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Sắp ra mắt", useUnmergedTree = true).assertIsDisplayed()
-
-        // Tab 3: Tài chính
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_finance").performClick()
+        composeTestRule.onNodeWithTag("attendance_live_digital_clock").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_week_strip").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_daily_history_card").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_checkin_preview_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("vlmb_finance_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tài chính & Bảng lương NLĐ", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Sắp ra mắt", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_phase2_notice_card")
+            .performScrollTo()
+            .assertIsDisplayed()
 
-        // Tab 4: Giới thiệu (merged with Contact channels: Website, Zalo OA, Fanpage Facebook, Hotlines, Map)
+        val todayIso = VlmbAttendanceDateUtils.todayIsoVietnam()
+        val mondayIso = VlmbAttendanceDateUtils.mondayOfWeek(todayIso, todayIso)
+        val otherDayIso = if (todayIso == mondayIso) {
+            VlmbAttendanceDateUtils.addDays(mondayIso, 1)
+        } else {
+            mondayIso
+        }
+        composeTestRule.onNodeWithTag("attendance_week_strip_day_$otherDayIso")
+            .performScrollTo()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(
+            VlmbAttendanceDateUtils.formatVietnameseWeekdayAndDate(otherDayIso),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_week_strip_today_chip").performClick()
+        composeTestRule.waitForIdle()
+
+        // Tab 4: Về HRP (merged with Contact channels: Website, Zalo OA, Fanpage Facebook, Hotlines, Map)
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_about").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("public_about_screen").assertIsDisplayed()
@@ -339,7 +398,10 @@ class VlmbAppRobolectricTest {
         composeTestRule.onNodeWithText("Lịch sử ứng lương", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Bảng lương", useUnmergedTree = true)
+        composeTestRule.onNode(
+            hasText("Bảng lương") and hasAnyAncestor(hasTestTag("worker_account_screen")),
+            useUnmergedTree = true
+        )
             .performScrollTo()
             .assertIsDisplayed()
 
@@ -464,6 +526,12 @@ class VlmbAppRobolectricTest {
         composeTestRule.onNodeWithText("Lương cơ bản: 8.500.000 đ", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_job_detail_bottom_close_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_job_detail_quick_apply_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_job_detail_description", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Mô tả công việc", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
 
         // Shift rates card hidden completely when all shift rate fields are null
         composeTestRule.onNodeWithTag("public_job_detail_shift_rates_card").assertDoesNotExist()
@@ -548,6 +616,8 @@ class VlmbAppRobolectricTest {
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("quick_apply_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_apply_close_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_apply_submit_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_apply_name_input").performTextReplacement("  Nguyễn   Văn A ")
         composeTestRule.onNodeWithTag("quick_apply_phone_input").performTextReplacement("+84 964.984-866")
 
@@ -594,5 +664,58 @@ class VlmbAppRobolectricTest {
         val body2 = JSONObject(secondReq.bodyText)
         assertEquals(setOf("applicant_name", "applicant_phone", "idempotency_key"), body2.keys().asSequence().toSet())
         assertEquals(key1, body2.getString("idempotency_key"))
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w390dp-h780dp")
+    fun filterDialog_rendersWithinPhoneViewportWithFixedFooterAndAppliesFilters() {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return if (path.startsWith("/api/public/jobs")) {
+                    MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(listEnvelopeJson(sampleJobItemJson()))
+                } else {
+                    MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        serversToClose.add(server)
+
+        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+
+        composeTestRule.setContent {
+            VlmbTheme(darkTheme = false) {
+                VlmbAppShell(portalService = service)
+            }
+        }
+
+        val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
+        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            composeTestRule.onAllNodes(hasTestTag("public_job_card_$slug"))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("public_jobs_filter_button").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("public_jobs_filter_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_jobs_filter_reset").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_jobs_filter_cancel").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_jobs_filter_apply").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("public_jobs_filter_province_BG").performClick()
+        composeTestRule.onNodeWithTag("public_jobs_filter_apply").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("public_jobs_filter_dialog").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Lọc (1)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_jobs_clear_filters").assertIsDisplayed()
     }
 }

@@ -30,10 +30,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -70,6 +69,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -350,7 +350,8 @@ fun VlmbThemeColorDotsRow(
  * Edge-to-edge safe dialog container:
  * 1. Fixed header (title + optional subtitle + close X button)
  * 2. Scrollable middle body (`weight(1f, fill = false)` + bottom padding)
- * 3. Fixed footer action bar strictly above `navigationBarsPadding()` and `imePadding()`.
+ * 3. Fixed footer action bar strictly within `safeDrawingPadding()` and `imePadding()`
+ *    and bounded by 80% of the viewport height so bottom buttons never clip.
  */
 @Composable
 fun VlmbSafeDialogShell(
@@ -360,16 +361,17 @@ fun VlmbSafeDialogShell(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     dismissible: Boolean = true,
-    constrainHeight: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") constrainHeight: Boolean = true,
     closeButtonTestTag: String = "${dialogTestTag}_close",
     footer: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp * 0.80f).dp.coerceAtLeast(360.dp)
     Dialog(
         onDismissRequest = { if (dismissible) onDismiss() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
             dismissOnBackPress = dismissible,
             dismissOnClickOutside = dismissible
         )
@@ -377,10 +379,9 @@ fun VlmbSafeDialogShell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .safeDrawingPadding()
                 .imePadding()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -390,13 +391,7 @@ fun VlmbSafeDialogShell(
                 shadowElevation = 6.dp,
                 modifier = modifier
                     .fillMaxWidth()
-                    .then(
-                        if (constrainHeight) {
-                            Modifier.heightIn(max = 760.dp)
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .heightIn(max = maxDialogHeight)
                     .testTag(dialogTestTag)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {

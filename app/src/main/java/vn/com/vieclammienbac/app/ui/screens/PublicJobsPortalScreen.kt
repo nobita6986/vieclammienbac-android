@@ -16,9 +16,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -53,7 +55,6 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,11 +93,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
@@ -231,16 +234,6 @@ fun PublicJobsPortalContent(
                     query = query.copy(q = null, page = 1)
                 }
             },
-            sort = query.sort,
-            onToggleSort = {
-                VlmbHaptics.tick(haptic)
-                val nextSort = if (query.sort == PublicJobsContract.SORT_UPDATED_DESC) {
-                    PublicJobsContract.SORT_PUBLISHED_DESC
-                } else {
-                    PublicJobsContract.SORT_UPDATED_DESC
-                }
-                query = query.copy(sort = nextSort, page = 1)
-            },
             activeDialogFilterCount = activeDialogFilterCount,
             hasActiveFilters = hasActiveFilters,
             onOpenFilter = {
@@ -350,8 +343,10 @@ fun PublicJobsPortalContent(
                             }
                         }
 
-                        items(cards, key = { it.publicSlug }) { card ->
+                        itemsIndexed(cards, key = { _, card -> card.publicSlug }) { idx, card ->
+                            val orderNumber = (pagination.page - 1) * pagination.pageSize + idx + 1
                             PublicJobSummaryCard(
+                                orderNumber = orderNumber,
                                 card = card,
                                 onOpenDetail = { detailSlug = card.publicSlug },
                                 onQuickApply = {
@@ -434,8 +429,6 @@ private fun PublicJobsHeaderBar(
     onSearchInputChange: (String) -> Unit,
     onSubmitSearch: () -> Unit,
     onClearSearch: () -> Unit,
-    sort: String,
-    onToggleSort: () -> Unit,
     activeDialogFilterCount: Int,
     hasActiveFilters: Boolean,
     onOpenFilter: () -> Unit,
@@ -502,84 +495,110 @@ private fun PublicJobsHeaderBar(
                 }
             }
 
-            OutlinedTextField(
-                value = searchInput,
-                onValueChange = onSearchInputChange,
-                placeholder = {
-                    Text(
-                        text = "Tìm theo công ty, KCN, công việc…",
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = SemanticColors.TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = if (searchInput.isNotEmpty()) {
-                    {
-                        IconButton(onClick = onClearSearch) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Xóa từ khóa",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                } else null,
-                singleLine = true,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                textStyle = MaterialTheme.typography.bodyMedium,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("public_jobs_search_input")
-            )
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val sortLabel = PublicJobsContract.SORT_OPTIONS[sort] ?: "Mới cập nhật"
-                PublicHeaderPillButton(
-                    icon = Icons.Default.SwapVert,
-                    label = sortLabel,
-                    selected = sort == PublicJobsContract.SORT_PUBLISHED_DESC,
-                    onClick = onToggleSort,
+                OutlinedTextField(
+                    value = searchInput,
+                    onValueChange = onSearchInputChange,
+                    placeholder = {
+                        Text(
+                            text = "Tìm theo công ty, KCN, công việc…",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = SemanticColors.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = if (searchInput.isNotEmpty()) {
+                        {
+                            IconButton(onClick = onClearSearch) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Xóa từ khóa",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("public_jobs_sort_button")
+                        .testTag("public_jobs_search_input")
                 )
 
-                val filterLabel = if (activeDialogFilterCount > 0) {
-                    "Bộ lọc ($activeDialogFilterCount)"
-                } else {
-                    "Bộ lọc"
-                }
-                PublicHeaderPillButton(
-                    icon = Icons.Default.FilterList,
-                    label = filterLabel,
-                    selected = activeDialogFilterCount > 0,
-                    onClick = onOpenFilter,
+                val filterActive = activeDialogFilterCount > 0
+                val filterLabel = if (filterActive) "Lọc ($activeDialogFilterCount)" else "Lọc"
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                    color = if (filterActive) MaterialTheme.colorScheme.primaryContainer else SemanticColors.SurfaceSubtle,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (filterActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                        } else {
+                            SemanticColors.SurfaceBorder
+                        }
+                    ),
                     modifier = Modifier
-                        .weight(1f)
+                        .height(54.dp)
+                        .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+                        .clickable(onClick = onOpenFilter)
                         .testTag("public_jobs_filter_button")
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FilterList,
+                            contentDescription = "Bộ lọc",
+                            tint = if (filterActive) MaterialTheme.colorScheme.primary else SemanticColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = filterLabel,
+                            style = MaterialTheme.typography.labelLarge.tabularNums(),
+                            fontWeight = if (filterActive) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (filterActive) MaterialTheme.colorScheme.primary else SemanticColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
 
-                if (hasActiveFilters) {
+            if (hasActiveFilters) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Đang áp dụng tìm kiếm / bộ lọc",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.TextMuted
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = SemanticColors.SurfaceSubtle,
                         border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(30.dp)
                             .clip(RoundedCornerShape(50))
                             .clickable(onClick = onClearFilters)
                             .testTag("public_jobs_clear_filters")
@@ -591,15 +610,16 @@ private fun PublicJobsHeaderBar(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Xóa lọc",
+                                contentDescription = "Xóa bộ lọc",
                                 tint = SemanticColors.TextSecondary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Xóa lọc",
+                                text = "Xóa bộ lọc",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = SemanticColors.TextSecondary
+                                color = SemanticColors.TextSecondary,
+                                maxLines = 1
                             )
                         }
                     }
@@ -609,55 +629,10 @@ private fun PublicJobsHeaderBar(
     }
 }
 
-@Composable
-private fun PublicHeaderPillButton(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else SemanticColors.SurfaceSubtle,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else SemanticColors.SurfaceBorder
-        ),
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else SemanticColors.TextSecondary,
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.tabularNums(),
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.primary else SemanticColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PublicJobSummaryCard(
+    orderNumber: Int,
     card: PublicJobCardViewModel,
     onOpenDetail: () -> Unit,
     onQuickApply: () -> Unit
@@ -683,12 +658,34 @@ private fun PublicJobSummaryCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = card.customerNameDisplay,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier.testTag("public_job_index_$orderNumber")
+                ) {
+                    Text(
+                        text = "#$orderNumber",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Text(
+                    text = card.customerNameDisplay,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -741,12 +738,14 @@ private fun PublicJobSummaryCard(
         }
 
         if (isProvidedPublicValue(card.jobDescriptionDisplay)) {
-            Text(
-                text = card.jobDescriptionDisplay,
-                style = MaterialTheme.typography.bodySmall,
-                color = SemanticColors.TextSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+            PublicJobDescriptionHighlightBlock(
+                label = "Nội dung công việc",
+                description = card.jobDescriptionDisplay,
+                containerAlpha = 0.42f,
+                descriptionFontSize = 14.5.sp,
+                labelStyle = MaterialTheme.typography.labelSmall,
+                maxLines = 3,
+                descriptionModifier = Modifier.testTag("public_job_description_${card.publicSlug}")
             )
         }
 
@@ -842,6 +841,64 @@ private fun PublicJobSummaryCard(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublicJobDescriptionHighlightBlock(
+    label: String,
+    description: String,
+    containerAlpha: Float,
+    descriptionFontSize: TextUnit,
+    labelStyle: TextStyle,
+    maxLines: Int = Int.MAX_VALUE,
+    descriptionModifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = containerAlpha),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = labelStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = descriptionFontSize,
+                        lineHeight = (descriptionFontSize.value + 5.5f).sp
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = SemanticColors.TextPrimary,
+                    maxLines = maxLines,
+                    overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+                    modifier = descriptionModifier
                 )
             }
         }
@@ -1731,25 +1788,14 @@ private fun PublicJobDetailDialog(
                     modifier = Modifier.testTag("public_job_detail_requirements_card")
                 ) {
                     if (isProvidedPublicValue(g.jobDescriptionDisplay)) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Mô tả công việc",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = g.jobDescriptionDisplay,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SemanticColors.TextPrimary
-                            )
-                        }
+                        PublicJobDescriptionHighlightBlock(
+                            label = "Mô tả công việc",
+                            description = g.jobDescriptionDisplay,
+                            containerAlpha = 0.38f,
+                            descriptionFontSize = 15.sp,
+                            labelStyle = MaterialTheme.typography.labelMedium,
+                            descriptionModifier = Modifier.testTag("public_job_detail_description")
+                        )
                     }
 
                     jobAndCandidateRows.forEachIndexed { idx, (label, value) ->
