@@ -224,6 +224,10 @@ data class HrpCompanyProfile(
     val email: String,
     val emailMailtoUri: String,
     val website: String,
+    val zaloOaLabel: String,
+    val zaloOaUrl: String,
+    val facebookFanpageLabel: String,
+    val facebookFanpageUrl: String,
     val mapExternalUrl: String,
     val services: List<String>,
     val aboutSections: List<HrpCompanyAboutSection>
@@ -251,7 +255,11 @@ object HrpCompanyProfileData {
         ),
         email = "nhanluchrp@gmail.com",
         emailMailtoUri = "mailto:nhanluchrp@gmail.com",
-        website = "https://hrpvietnam.com/",
+        website = "https://vieclammienbac.com.vn",
+        zaloOaLabel = "Zalo OA Việc làm Miền Bắc",
+        zaloOaUrl = "https://zalo.me/513711630796103098",
+        facebookFanpageLabel = "Fanpage Facebook",
+        facebookFanpageUrl = "https://www.facebook.com/profile.php?id=61592484350338",
         mapExternalUrl = "https://www.google.com/maps?q=21.314035,105.680883",
         services = listOf(
             "Cung ứng và cho thuê lại lao động thời vụ ngắn hạn, dài hạn",

@@ -3,6 +3,8 @@ package vn.com.vieclammienbac.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,17 +29,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PersonOutline
-import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -75,18 +83,26 @@ import vn.com.vieclammienbac.app.BuildConfig
 import vn.com.vieclammienbac.app.R
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
+import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
+import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbShellBottomBar
 import vn.com.vieclammienbac.app.ui.components.VlmbShellNavItem
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.VlmbTopBarBrandIdentity
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
+import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
+import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
+import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
+import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 
 enum class VlmbDestination(val route: String, val label: String) {
     JOBS("jobs", "Việc làm"),
+    ATTENDANCE("attendance", "Chấm công"),
+    FINANCE("finance", "Tài chính"),
     ABOUT("about", "Giới thiệu"),
-    CONTACT("contact", "Liên hệ"),
     ACCOUNT("account", "Tài khoản")
 }
 
@@ -98,19 +114,26 @@ private fun VlmbDestination.toNavItem(): VlmbShellNavItem<VlmbDestination> = whe
         selectedIcon = Icons.Filled.Work,
         unselectedIcon = Icons.Outlined.WorkOutline
     )
+    VlmbDestination.ATTENDANCE -> VlmbShellNavItem(
+        id = this,
+        route = route,
+        label = label,
+        selectedIcon = Icons.Filled.EventAvailable,
+        unselectedIcon = Icons.Outlined.EventAvailable
+    )
+    VlmbDestination.FINANCE -> VlmbShellNavItem(
+        id = this,
+        route = route,
+        label = label,
+        selectedIcon = Icons.Filled.AccountBalanceWallet,
+        unselectedIcon = Icons.Outlined.AccountBalanceWallet
+    )
     VlmbDestination.ABOUT -> VlmbShellNavItem(
         id = this,
         route = route,
         label = label,
         selectedIcon = Icons.Filled.Info,
         unselectedIcon = Icons.Outlined.Info
-    )
-    VlmbDestination.CONTACT -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.Phone,
-        unselectedIcon = Icons.Outlined.Phone
     )
     VlmbDestination.ACCOUNT -> VlmbShellNavItem(
         id = this,
@@ -124,16 +147,20 @@ private fun VlmbDestination.toNavItem(): VlmbShellNavItem<VlmbDestination> = whe
 @Composable
 fun VlmbAppShell(
     portalService: PublicJobsPortalService,
+    selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
+    onSelectTheme: (String) -> Unit = {},
     workerLoginEnabled: Boolean = BuildConfig.WORKER_LOGIN_ENABLED,
     initialDestination: VlmbDestination = VlmbDestination.JOBS,
     onSignInSubmit: ((String, String) -> Unit)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     var activeDestination by rememberSaveable { mutableStateOf(initialDestination) }
+    var themePickerOpen by remember { mutableStateOf(false) }
     val navItems = remember { VlmbDestination.entries.map { it.toNavItem() } }
+    val activePalette = LocalVlmbPalette.current
 
     Scaffold(
-        containerColor = SemanticColors.BackgroundLight,
+        containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             Surface(
@@ -147,15 +174,50 @@ fun VlmbAppShell(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         VlmbTopBarBrandIdentity(
                             modifier = Modifier.weight(1f),
+                            brandBadgeLabel = "HRPartner",
                             onLogoClick = { activeDestination = VlmbDestination.JOBS }
                         )
+
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    VlmbHaptics.tick(hapticFeedback)
+                                    themePickerOpen = true
+                                }
+                                .testTag("topbar_theme_picker_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(activePalette.lightPrimary)
+                                        .border(1.dp, Color.White, CircleShape)
+                                )
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = "Chọn chủ đề màu sắc",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
-                    HorizontalDivider(thickness = 1.dp, color = SemanticColors.SurfaceBorder)
+                    HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         },
@@ -178,62 +240,385 @@ fun VlmbAppShell(
         ) {
             when (activeDestination) {
                 VlmbDestination.JOBS -> PublicJobsPortalContent(service = portalService)
+                VlmbDestination.ATTENDANCE -> WorkerAttendanceComingSoonScreen(
+                    onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
+                )
+                VlmbDestination.FINANCE -> WorkerFinanceComingSoonScreen(
+                    onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
+                )
                 VlmbDestination.ABOUT -> PublicAboutScreen()
-                VlmbDestination.CONTACT -> PublicContactScreen()
                 VlmbDestination.ACCOUNT -> WorkerAccountScreen(
                     loginEnabled = workerLoginEnabled,
+                    selectedThemeId = selectedThemeId,
+                    onSelectTheme = onSelectTheme,
                     onBrowseJobs = { activeDestination = VlmbDestination.JOBS },
                     onSignInSubmit = onSignInSubmit
                 )
             }
         }
     }
+
+    if (themePickerOpen) {
+        VlmbThemePickerDialog(
+            selectedThemeId = selectedThemeId,
+            onSelectTheme = { nextTheme ->
+                onSelectTheme(nextTheme)
+                themePickerOpen = false
+            },
+            onDismiss = { themePickerOpen = false }
+        )
+    }
 }
 
-private data class WorkerUpcomingFeature(
+@Composable
+private fun VlmbThemePickerDialog(
+    selectedThemeId: String,
+    onSelectTheme: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    VlmbSafeDialogShell(
+        title = "Chủ đề màu sắc",
+        subtitle = "Tùy chỉnh giao diện theo sở thích",
+        onDismiss = onDismiss,
+        dialogTestTag = "theme_picker_dialog",
+        constrainHeight = false,
+        footer = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .testTag("theme_picker_close_button")
+            ) {
+                Text("Xong", fontWeight = FontWeight.Bold)
+            }
+        }
+    ) {
+        VlmbThemeColorDotsRow(
+            selectedThemeId = selectedThemeId,
+            onSelectTheme = onSelectTheme,
+            dotSize = 34.dp,
+            testTagPrefix = "header_theme_dot_",
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VlmbThemes.forEach { palette ->
+                val selected = palette.id == selectedThemeId
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                    color = if (selected) palette.lightPrimaryContainer else SemanticColors.SurfaceSubtle,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) palette.lightPrimary else SemanticColors.SurfaceBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            onSelectTheme(palette.id)
+                        }
+                        .testTag("header_theme_row_${palette.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(palette.lightPrimary)
+                                .border(1.5.dp, Color.White, CircleShape)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = palette.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) palette.lightOnPrimaryContainer else SemanticColors.TextPrimary
+                            )
+                            Text(
+                                text = palette.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SemanticColors.TextSecondary
+                            )
+                        }
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = "Đang chọn",
+                                tint = palette.lightPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class WorkerFeatureHighlight(
     val icon: ImageVector,
     val title: String,
     val description: String
 )
 
+private val ATTENDANCE_UPCOMING_HIGHLIGHTS = listOf(
+    WorkerFeatureHighlight(
+        icon = Icons.Default.LocationOn,
+        title = "Check-in tại dự án đang làm việc",
+        description = "Xác nhận ca làm việc trực tiếp tại cổng nhà máy/KCN khi tính năng được mở."
+    ),
+    WorkerFeatureHighlight(
+        icon = Icons.Default.CardGiftcard,
+        title = "Tích điểm thưởng đổi phúc lợi",
+        description = "Mỗi ngày công chấm công hợp lệ được cộng điểm thưởng và ưu đãi dành riêng cho NLĐ."
+    ),
+    WorkerFeatureHighlight(
+        icon = Icons.Default.Schedule,
+        title = "Lưu lịch sử ca làm minh bạch",
+        description = "Theo dõi đầy đủ giờ vào/ra, tăng ca ngày thường, Chủ nhật và ngày lễ."
+    )
+)
+
+private val FINANCE_UPCOMING_HIGHLIGHTS = listOf(
+    WorkerFeatureHighlight(
+        icon = Icons.Default.AccountBalanceWallet,
+        title = "Tra cứu lịch sử ứng lương",
+        description = "Theo dõi các lần đề xuất và giải ngân tạm ứng lương theo từng kỳ."
+    ),
+    WorkerFeatureHighlight(
+        icon = Icons.AutoMirrored.Filled.ReceiptLong,
+        title = "Xem bảng lương hàng tháng",
+        description = "Hiển thị rõ lương cơ bản, chuyên cần, phụ cấp, tăng ca và thực lĩnh."
+    ),
+    WorkerFeatureHighlight(
+        icon = Icons.Default.History,
+        title = "Đối soát thu nhập mọi lúc",
+        description = "Lưu trữ lịch sử thu nhập từng tháng để NLĐ dễ dàng kiểm tra và đối chiếu."
+    )
+)
+
 private val WORKER_UPCOMING_FEATURES = listOf(
-    WorkerUpcomingFeature(
+    WorkerFeatureHighlight(
         icon = Icons.Default.EventAvailable,
         title = "Chấm công tại dự án tích điểm thưởng",
         description = "Check-in tại dự án đang làm việc và tích điểm đổi quà phúc lợi."
     ),
-    WorkerUpcomingFeature(
+    WorkerFeatureHighlight(
         icon = Icons.Default.History,
         title = "Lịch sử làm việc",
         description = "Theo dõi ca làm, dự án đã tham gia và ngày công theo từng tháng."
     ),
-    WorkerUpcomingFeature(
+    WorkerFeatureHighlight(
         icon = Icons.Default.AccountBalanceWallet,
         title = "Lịch sử ứng lương",
         description = "Tra cứu trạng thái và lịch sử các lần tạm ứng lương minh bạch."
     ),
-    WorkerUpcomingFeature(
+    WorkerFeatureHighlight(
         icon = Icons.AutoMirrored.Filled.ReceiptLong,
         title = "Bảng lương",
         description = "Xem chi tiết thu nhập, phụ cấp và quyết toán lương hàng kỳ."
     )
 )
 
+@Composable
+fun WorkerAttendanceComingSoonScreen(
+    onBrowseJobs: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    WorkerUpcomingModuleScreen(
+        testTag = "vlmb_attendance_screen",
+        icon = Icons.Default.EventAvailable,
+        title = "Chấm công tích điểm thưởng",
+        subtitle = "Tính năng chấm công theo vị trí dự án đang được hoàn thiện cho Đợt 2. Ở phiên bản v1.0, ứng dụng không yêu cầu quyền Vị trí hoặc Camera.",
+        highlightsTitle = "Tiện ích khi ra mắt",
+        highlights = ATTENDANCE_UPCOMING_HIGHLIGHTS,
+        onBrowseJobs = onBrowseJobs,
+        browseButtonTestTag = "attendance_browse_jobs_button",
+        modifier = modifier
+    )
+}
+
+@Composable
+fun WorkerFinanceComingSoonScreen(
+    onBrowseJobs: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    WorkerUpcomingModuleScreen(
+        testTag = "vlmb_finance_screen",
+        icon = Icons.Default.AccountBalanceWallet,
+        title = "Tài chính & Bảng lương NLĐ",
+        subtitle = "Mục Tài chính sẽ kết nối trực tiếp với hồ sơ NLĐ để theo dõi lịch sử ứng lương và bảng lương hàng tháng ngay khi mở cổng tài khoản Đợt 2.",
+        highlightsTitle = "Tính năng tài chính sắp có",
+        highlights = FINANCE_UPCOMING_HIGHLIGHTS,
+        onBrowseJobs = onBrowseJobs,
+        browseButtonTestTag = "finance_browse_jobs_button",
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun WorkerUpcomingModuleScreen(
+    testTag: String,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    highlightsTitle: String,
+    highlights: List<WorkerFeatureHighlight>,
+    onBrowseJobs: () -> Unit,
+    browseButtonTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag(testTag),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    VlmbStatusBadge(
+                        text = "Sắp ra mắt",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = SemanticColors.TextSecondary
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PublicSectionHeading(title = highlightsTitle)
+            highlights.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusMD)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SemanticColors.TextPrimary
+                        )
+                        Text(
+                            text = item.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            OutlinedButton(
+                onClick = onBrowseJobs,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .testTag(browseButtonTestTag)
+            ) {
+                Text("Xem việc làm đang tuyển", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
 /**
  * Simple NLĐ account screen:
  * - Never shows any internal role selector (HRP / Vendor-CTV / NLĐ).
+ * - Includes 1-tap "Chủ đề màu sắc" selector synchronized with the header palette picker.
  * - In v1.0 (`loginEnabled == false`), shows upcoming NLĐ utilities with no dead login button.
  * - When `loginEnabled == true` (Phase 2), renders a 1-step NLĐ login form.
  */
 @Composable
 fun WorkerAccountScreen(
     loginEnabled: Boolean = BuildConfig.WORKER_LOGIN_ENABLED,
+    selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
+    onSelectTheme: (String) -> Unit = {},
     onBrowseJobs: () -> Unit,
     onSignInSubmit: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val activePalette = resolveVlmbPalette(selectedThemeId)
 
     var identifier by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -244,7 +629,7 @@ fun WorkerAccountScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(SemanticColors.BackgroundLight)
+            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
             .testTag("worker_account_screen"),
@@ -288,8 +673,8 @@ fun WorkerAccountScreen(
                 )
                 VlmbStatusBadge(
                     text = if (loginEnabled) "Đang mở" else "Sắp ra mắt",
-                    containerColor = if (loginEnabled) SemanticColors.SuccessBg else SemanticColors.InfoBg,
-                    contentColor = if (loginEnabled) SemanticColors.SuccessText else SemanticColors.InfoText
+                    containerColor = if (loginEnabled) SemanticColors.SuccessBg else MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = if (loginEnabled) SemanticColors.SuccessText else MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
 
@@ -301,6 +686,30 @@ fun WorkerAccountScreen(
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = SemanticColors.TextSecondary
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp)
+                .testTag("account_theme_section"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PublicSectionHeading(title = "Chủ đề màu sắc")
+            VlmbThemeColorDotsRow(
+                selectedThemeId = activePalette.id,
+                onSelectTheme = onSelectTheme,
+                dotSize = 30.dp,
+                testTagPrefix = "account_theme_"
+            )
+            Text(
+                text = "Đang dùng: ${activePalette.name} (${activePalette.subtitle})",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = SemanticColors.TextSecondary,
+                modifier = Modifier.testTag("account_active_theme_label")
             )
         }
 

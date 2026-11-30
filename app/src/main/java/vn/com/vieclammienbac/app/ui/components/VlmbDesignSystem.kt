@@ -20,22 +20,34 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Surface
@@ -70,9 +82,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import vn.com.vieclammienbac.app.R
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
-import vn.com.vieclammienbac.app.ui.theme.VlmbBrandColors
+import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
 
 object VlmbDesignTokens {
     val RadiusXS: Dp = 8.dp
@@ -203,10 +217,12 @@ fun VlmbStatusBadge(
 fun VlmbTopBarBrandIdentity(
     modifier: Modifier = Modifier,
     title: String = "Việc làm Miền Bắc",
+    brandBadgeLabel: String = "HRPartner",
     subtitle: String = "vieclammienbac.com.vn",
     onLogoClick: (() -> Unit)? = null,
     logoTestTag: String = "topbar_brand_logo",
     titleTestTag: String = "topbar_brand_title",
+    badgeTestTag: String = "topbar_brand_badge",
     subtitleTestTag: String = "topbar_brand_subtitle"
 ) {
     Row(
@@ -242,9 +258,9 @@ fun VlmbTopBarBrandIdentity(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.5.sp),
                     fontWeight = FontWeight.ExtraBold,
-                    color = VlmbBrandColors.PrimaryNavy,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -253,10 +269,11 @@ fun VlmbTopBarBrandIdentity(
                 )
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = VlmbBrandColors.AccentOrange
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag(badgeTestTag)
                 ) {
                     Text(
-                        text = "NLĐ",
+                        text = brandBadgeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -274,6 +291,186 @@ fun VlmbTopBarBrandIdentity(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(subtitleTestTag)
             )
+        }
+    }
+}
+
+/**
+ * Color dot selector matching mini-bi-android's skin switcher.
+ */
+@Composable
+fun VlmbThemeColorDotsRow(
+    selectedThemeId: String,
+    onSelectTheme: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    dotSize: Dp = 30.dp,
+    testTagPrefix: String = "theme_dot_"
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VlmbThemes.forEach { palette ->
+            val selected = palette.id == selectedThemeId
+            Box(
+                modifier = Modifier
+                    .size(if (selected) dotSize + 4.dp else dotSize)
+                    .clip(CircleShape)
+                    .background(palette.lightPrimary)
+                    .then(
+                        if (selected) {
+                            Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                        } else {
+                            Modifier.border(1.dp, SemanticColors.SurfaceBorder, CircleShape)
+                        }
+                    )
+                    .clickable {
+                        VlmbHaptics.tick(haptic)
+                        onSelectTheme(palette.id)
+                    }
+                    .testTag("${testTagPrefix}${palette.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = palette.name,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Edge-to-edge safe dialog container:
+ * 1. Fixed header (title + optional subtitle + close X button)
+ * 2. Scrollable middle body (`weight(1f, fill = false)` + bottom padding)
+ * 3. Fixed footer action bar strictly above `navigationBarsPadding()` and `imePadding()`.
+ */
+@Composable
+fun VlmbSafeDialogShell(
+    title: String,
+    onDismiss: () -> Unit,
+    dialogTestTag: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    dismissible: Boolean = true,
+    constrainHeight: Boolean = true,
+    closeButtonTestTag: String = "${dialogTestTag}_close",
+    footer: @Composable RowScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = { if (dismissible) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+            dismissOnBackPress = dismissible,
+            dismissOnClickOutside = dismissible
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+                color = SemanticColors.SurfaceLight,
+                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                shadowElevation = 6.dp,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (constrainHeight) {
+                            Modifier.heightIn(max = 760.dp)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .testTag(dialogTestTag)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = SemanticColors.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            enabled = dismissible,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag(closeButtonTestTag)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Đóng",
+                                tint = SemanticColors.TextSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = SemanticColors.SurfaceBorder)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        content = content
+                    )
+
+                    HorizontalDivider(color = SemanticColors.SurfaceBorder)
+
+                    Surface(color = SemanticColors.SurfaceLight) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            content = footer
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -491,7 +688,7 @@ fun <T> VlmbShellBottomBar(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .width(50.dp)
+                                    .width(46.dp)
                                     .height(28.dp)
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(pillColor),
@@ -501,7 +698,7 @@ fun <T> VlmbShellBottomBar(
                                     imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                                     contentDescription = item.label,
                                     tint = itemTint,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))

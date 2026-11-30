@@ -29,8 +29,8 @@ android {
     applicationId = "vn.com.vieclammienbac.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.1.30112026"
+    versionCode = 2
+    versionName = "1.0.2.30112026"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -46,13 +46,14 @@ android {
       keyAlias = "androiddebugkey"
       keyPassword = "android"
     }
-    val releaseKeystorePath = System.getenv("KEYSTORE_PATH")
-    if (!releaseKeystorePath.isNullOrBlank()) {
+    val releaseKeystorePath = readConfigValue("KEYSTORE_PATH")
+    val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }
+    if (releaseKeystoreFile != null && releaseKeystoreFile.isFile) {
       create("release") {
-        storeFile = file(releaseKeystorePath)
-        storePassword = System.getenv("STORE_PASSWORD")
-        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
-        keyPassword = System.getenv("KEY_PASSWORD")
+        storeFile = releaseKeystoreFile
+        storePassword = readConfigValue("STORE_PASSWORD")
+        keyAlias = readConfigValue("KEY_ALIAS") ?: "upload"
+        keyPassword = readConfigValue("KEY_PASSWORD")
       }
     }
   }
@@ -62,6 +63,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = true
       isShrinkResources = true
+      ndk {
+        debugSymbolLevel = "FULL"
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfigs.findByName("release")?.let { signingConfig = it }
     }
@@ -102,6 +106,61 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+val configuredSdkDirPath: String? = Properties().apply {
+  val localProps = rootProject.file("local.properties")
+  if (localProps.isFile) {
+    localProps.inputStream().use { load(it) }
+  }
+}.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+
+tasks.matching { it.name == "extractReleaseNativeDebugMetadata" }.configureEach {
+  val sdkDirSnapshot = configuredSdkDirPath
+  val mergedNativeLibsDirProvider = layout.buildDirectory
+    .dir("intermediates/merged_native_libs/release/mergeReleaseNativeLibs/out/lib")
+  val metadataOutDirProvider = layout.buildDirectory
+    .dir("intermediates/native_debug_metadata/release/extractReleaseNativeDebugMetadata/out")
+  doLast {
+    val mergedNativeLibsDir = mergedNativeLibsDirProvider.get().asFile
+    val metadataOutDir = metadataOutDirProvider.get().asFile
+    if (!mergedNativeLibsDir.isDirectory) return@doLast
+
+    val ndkRoot = sdkDirSnapshot?.let { File(it, "ndk") }
+    val objcopyExe = ndkRoot
+      ?.listFiles()
+      ?.filter { it.isDirectory }
+      ?.sortedByDescending { it.name }
+      ?.firstNotNullOfOrNull { ndkVerDir ->
+        val prebuiltRoot = File(ndkVerDir, "toolchains/llvm/prebuilt")
+        prebuiltRoot.listFiles()?.firstNotNullOfOrNull { hostDir ->
+          listOf("llvm-objcopy.exe", "llvm-objcopy")
+            .map { File(hostDir, "bin/$it") }
+            .firstOrNull { it.isFile }
+        }
+      } ?: return@doLast
+
+    mergedNativeLibsDir.walkTopDown()
+      .filter { it.isFile && it.extension.equals("so", ignoreCase = true) }
+      .forEach { soFile ->
+        val abi = soFile.parentFile.name
+        val outAbiDir = File(metadataOutDir, abi).apply { mkdirs() }
+        val dbgFile = File(outAbiDir, "${soFile.name}.dbg")
+        val symFile = File(outAbiDir, "${soFile.name}.sym")
+        if (!dbgFile.exists() && !symFile.exists()) {
+          val proc = ProcessBuilder(
+            objcopyExe.absolutePath,
+            "--only-keep-debug",
+            soFile.absolutePath,
+            dbgFile.absolutePath
+          ).redirectErrorStream(true).start()
+          proc.inputStream.bufferedReader().readText()
+          if (proc.waitFor() != 0 || !dbgFile.isFile) {
+            soFile.copyTo(dbgFile, overwrite = true)
+          }
+        }
+      }
   }
 }
 

@@ -26,6 +26,9 @@ import vn.com.vieclammienbac.app.data.PublicJobsContract
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.PublicJobsQuery
 import vn.com.vieclammienbac.app.data.WorkerAuthenticatedTab
+import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
+import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
+import androidx.compose.ui.graphics.Color
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -652,7 +655,11 @@ class PublicJobsPortalContractTest {
         assertEquals("tel:0964984866", profile.hotlines[1].telUri)
         assertEquals("nhanluchrp@gmail.com", profile.email)
         assertEquals("mailto:nhanluchrp@gmail.com", profile.emailMailtoUri)
-        assertEquals("https://hrpvietnam.com/", profile.website)
+        assertEquals("https://vieclammienbac.com.vn", profile.website)
+        assertEquals("Zalo OA Việc làm Miền Bắc", profile.zaloOaLabel)
+        assertEquals("https://zalo.me/513711630796103098", profile.zaloOaUrl)
+        assertEquals("Fanpage Facebook", profile.facebookFanpageLabel)
+        assertEquals("https://www.facebook.com/profile.php?id=61592484350338", profile.facebookFanpageUrl)
         assertEquals("https://www.google.com/maps?q=21.314035,105.680883", profile.mapExternalUrl)
 
         assertEquals(
@@ -679,8 +686,13 @@ class PublicJobsPortalContractTest {
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.1.30112026", BuildConfig.VERSION_NAME)
-        assertEquals(1, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.2.30112026", BuildConfig.VERSION_NAME)
+        assertEquals(2, BuildConfig.VERSION_CODE)
+
+        assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
+        assertEquals(5, VlmbThemes.size)
+        assertEquals("hr-partner", VlmbThemes.first().id)
+        assertEquals(Color(0xFFEA580C), VlmbThemes.first().lightPrimary)
 
         assertEquals(
             listOf(
