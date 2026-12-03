@@ -481,10 +481,15 @@ class PortalRoleFlowsRobolectricTest {
                 composeTestRule.onAllNodes(hasTestTag("attendance_gps_ready_badge")).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Proactive GPS badge is distinct from server punch confirmation, and UI uses natural Vietnamese without technical jargon
+        // Proactive GPS badge is distinct from server punch confirmation, button sits above GPS pill, and clutter is removed
         composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("attendance_punch_success_box").assertDoesNotExist()
         composeTestRule.onNodeWithText("CHẤM CÔNG", useUnmergedTree = true).assertIsDisplayed()
+        val punchBtnTop = composeTestRule.onNodeWithTag("attendance_punch_button").fetchSemanticsNode().boundsInRoot.top
+        val gpsBadgeTop = composeTestRule.onNodeWithTag("attendance_gps_ready_badge").fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Expected CHẤM CÔNG button above GPS badge", punchBtnTop < gpsBadgeTop)
+        composeTestRule.onNodeWithText("Giờ Việt Nam (GMT+7)", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Độ chính xác dưới", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Ghi giờ vào", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("Ghi giờ ra", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("CHECK_IN", substring = true, useUnmergedTree = true).assertDoesNotExist()

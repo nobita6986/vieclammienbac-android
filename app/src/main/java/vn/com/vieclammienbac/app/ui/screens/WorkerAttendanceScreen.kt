@@ -739,30 +739,19 @@ fun WorkerAttendanceScreen(
                     )
                 }
 
-                Column(
+                Text(
+                    text = liveClockText,
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.displaySmall.tabularNums(),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusCard)
-                        .padding(vertical = 12.dp, horizontal = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = liveClockText,
-                        fontSize = 34.sp,
-                        lineHeight = 38.sp,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.displaySmall.tabularNums(),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.testTag("attendance_live_digital_clock")
-                    )
-                    Text(
-                        text = "Giờ Việt Nam (GMT+7)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = SemanticColors.TextSecondary
-                    )
-                }
+                        .padding(top = 2.dp)
+                        .testTag("attendance_live_digital_clock")
+                )
 
                 if (loadingContext) {
                     Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
@@ -797,43 +786,124 @@ fun WorkerAttendanceScreen(
                 } else {
                     val ctx = attContext
                     if (ctx != null) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .vlmbMutedTile()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
+                        val projectNameById = remember(ctx) {
+                            buildMap {
+                                ctx.eligibleEpisodes.forEach { put(it.projectId, it.projectDisplayName) }
+                                ctx.ineligibleEpisodes.forEach { put(it.projectId, it.projectDisplayName) }
+                            }
+                        }
+
+                        if (ctx.eligibleEpisodes.size > 1 && ctx.openShift == null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Chọn dự án chấm công:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                ctx.eligibleEpisodes.forEach { ep ->
+                                    EpisodeChoiceRow(
+                                        episode = ep,
+                                        selected = ep.entryId == selectedEntryId,
+                                        enabled = !punching,
+                                        onClick = { selectedEntryId = ep.entryId }
+                                    )
+                                }
+                            }
+                        } else if (ctx.eligibleEpisodes.size == 1) {
+                            val only = ctx.eligibleEpisodes.first()
                             Text(
-                                text = if (ctx.photoRequired) {
-                                    "Đứng gần nơi làm việc và chụp ảnh để chấm công"
-                                } else {
-                                    "Đứng gần nơi làm việc để chấm công"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                color = SemanticColors.TextPrimary
-                            )
-                            Text(
-                                text = "Trong phạm vi ${ctx.gpsPolicy.maxRadiusMeters} m · Độ chính xác dưới ${ctx.gpsPolicy.maxAccuracyMeters} m",
-                                style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                color = SemanticColors.TextSecondary
+                                text = only.projectDisplayName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SemanticColors.TextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("attendance_active_project_card")
                             )
                         }
 
-                        // Proactive GPS indicator (distinct from server punch confirmation)
+                        val openShift = ctx.openShift
+                        val canPunchOut = openShift != null && openShift.checkoutAllowed
+                        val canPunchIn = openShift == null && selectedEntryId != null && ctx.eligibleEpisodes.isNotEmpty()
+                        val blockedReasonLabel = when {
+                            canPunchOut || canPunchIn -> null
+                            openShift != null && !openShift.checkoutAllowed -> "Không thể chấm công do đã đổi dự án"
+                            else -> "Chưa có đợt làm việc hợp lệ"
+                        }
+
+                        // Centerpiece circular action button
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (openShift != null && openShift.checkoutAllowed) {
+                                        beginPunchFlow("CHECK_OUT", openShift.entryId, openShift.eventId)
+                                    } else if (canPunchIn) {
+                                        beginPunchFlow("CHECK_IN", selectedEntryId, null)
+                                    }
+                                },
+                                enabled = !punching && (canPunchOut || canPunchIn),
+                                interactionSource = checkInButtonInteraction,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = PaddingValues(12.dp),
+                                modifier = Modifier
+                                    .size(164.dp)
+                                    .vlmbPressableScale(interactionSource = checkInButtonInteraction, enabled = canPunchOut || canPunchIn)
+                                    .testTag("attendance_punch_button")
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (punching && !isRobolectric) {
+                                        CircularProgressIndicator(strokeWidth = 3.dp, color = Color.White, modifier = Modifier.size(32.dp))
+                                    } else {
+                                        Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(32.dp))
+                                    }
+                                    Text(
+                                        text = "CHẤM CÔNG",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                            if (punching) {
+                                Text(
+                                    text = punchStatusLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("attendance_punch_status_label")
+                                )
+                            } else if (blockedReasonLabel != null) {
+                                Text(
+                                    text = blockedReasonLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SemanticColors.TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("attendance_next_action_label")
+                                )
+                            }
+                        }
+
+                        // Compact GPS indicator directly below the action button
                         when {
                             prefetchedGpsLoading -> {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .vlmbMutedTile()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .padding(vertical = 4.dp)
                                         .testTag("attendance_gps_loading_badge"),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = "Đang lấy vị trí…",
                                         style = MaterialTheme.typography.bodySmall,
@@ -842,33 +912,32 @@ fun WorkerAttendanceScreen(
                                 }
                             }
                             prefetchedGps != null -> {
-                                Surface(
-                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                    color = SemanticColors.SuccessBg,
-                                    border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
-                                    modifier = Modifier.fillMaxWidth().testTag("attendance_gps_ready_badge")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SemanticColors.SuccessBg,
+                                        border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+                                        modifier = Modifier.testTag("attendance_gps_ready_badge")
                                     ) {
-                                        Text(
-                                            text = "✓ Đã lấy được vị trí hiện tại",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = SemanticColors.SuccessText,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        TextButton(
-                                            onClick = { gpsRefreshNonce++ },
-                                            enabled = !punching,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("attendance_refresh_gps_button")
+                                        Row(
+                                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Làm mới", style = MaterialTheme.typography.labelSmall)
+                                            Text(
+                                                text = "✓ Đã lấy được vị trí hiện tại",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = SemanticColors.SuccessText
+                                            )
+                                            TextButton(
+                                                onClick = { gpsRefreshNonce++ },
+                                                enabled = !punching,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                modifier = Modifier.testTag("attendance_refresh_gps_button")
+                                            ) {
+                                                Icon(Icons.Default.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(14.dp))
+                                            }
                                         }
                                     }
                                 }
@@ -929,231 +998,6 @@ fun WorkerAttendanceScreen(
                                         }
                                     }
                                 }
-                            }
-                        }
-
-                        val projectNameById = remember(ctx) {
-                            buildMap {
-                                ctx.eligibleEpisodes.forEach { put(it.projectId, it.projectDisplayName) }
-                                ctx.ineligibleEpisodes.forEach { put(it.projectId, it.projectDisplayName) }
-                            }
-                        }
-
-                        if (ctx.eligibleEpisodes.size > 1 && ctx.openShift == null) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Chọn dự án chấm công:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                ctx.eligibleEpisodes.forEach { ep ->
-                                    EpisodeChoiceRow(
-                                        episode = ep,
-                                        selected = ep.entryId == selectedEntryId,
-                                        enabled = !punching,
-                                        onClick = { selectedEntryId = ep.entryId }
-                                    )
-                                }
-                            }
-                        } else if (ctx.eligibleEpisodes.size == 1) {
-                            val only = ctx.eligibleEpisodes.first()
-                            Surface(
-                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                color = SemanticColors.InfoBg.copy(alpha = 0.65f),
-                                border = BorderStroke(1.dp, SemanticColors.InfoBorder),
-                                modifier = Modifier.fillMaxWidth().testTag("attendance_active_project_card")
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Dự án: ${only.projectDisplayName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = SemanticColors.InfoText)
-                                    only.location.address?.let {
-                                        Text(it, style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
-                                    }
-                                }
-                            }
-                        } else if (ctx.eligibleEpisodes.isEmpty() && ctx.openShift == null) {
-                            Surface(
-                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                color = SemanticColors.WarningBg,
-                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
-                                modifier = Modifier.fillMaxWidth().testTag("attendance_no_eligible_episodes")
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (ctx.ineligibleEpisodes.isEmpty()) {
-                                        Text(
-                                            text = "Hiện chưa có dự án nào đủ điều kiện chấm công (hoặc dự án chưa xác nhận tọa độ).",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SemanticColors.WarningText
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Chưa có đợt làm việc đủ điều kiện chấm công:",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = SemanticColors.WarningText
-                                        )
-                                        ctx.ineligibleEpisodes.forEach { ep ->
-                                            Text(
-                                                text = "• ${ep.projectDisplayName}: ${formatIneligibleReason(ep)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = SemanticColors.WarningText
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (ctx.eligibleEpisodes.isNotEmpty() && ctx.ineligibleEpisodes.isNotEmpty() && ctx.openShift == null) {
-                            Surface(
-                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                color = SemanticColors.WarningBg,
-                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
-                                modifier = Modifier.fillMaxWidth().testTag("attendance_ineligible_episodes")
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Đợt chưa thể chấm công:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = SemanticColors.WarningText
-                                    )
-                                    ctx.ineligibleEpisodes.forEach { ep ->
-                                        Text(
-                                            text = "• ${ep.projectDisplayName}: ${formatIneligibleReason(ep)}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = SemanticColors.WarningText
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        val openShift = ctx.openShift
-                        if (openShift != null) {
-                            val openShiftProjectName = projectNameById[openShift.projectId] ?: openShift.projectId
-                            val checkoutBlocked = openShift.projectChangedMidShift || !openShift.checkoutAllowed
-                            Surface(
-                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                color = if (checkoutBlocked) SemanticColors.WarningBg else SemanticColors.SuccessBg,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (checkoutBlocked) SemanticColors.WarningBorder else SemanticColors.SuccessBorder
-                                ),
-                                modifier = Modifier.fillMaxWidth().testTag("attendance_open_shift_banner")
-                            ) {
-                                val textColor = if (checkoutBlocked) SemanticColors.WarningText else SemanticColors.SuccessText
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = "Đang có ca mở ($openShiftProjectName)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = textColor
-                                    )
-                                    Text(
-                                        text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(openShift.shiftBusinessDate)} · Đã vào lúc: ${VlmbAttendanceDateUtils.formatTimestampVi(openShift.recordedAt)}",
-                                        style = MaterialTheme.typography.bodySmall.tabularNums(),
-                                        color = textColor
-                                    )
-                                    if (checkoutBlocked) {
-                                        Text(
-                                            text = "Hồ sơ làm việc đã chuyển dự án giữa ca nên không thể chấm công Ra cho ca mở này. Vui lòng liên hệ nhân sự HRP để được hỗ trợ.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium,
-                                            color = SemanticColors.ErrorText,
-                                            modifier = Modifier.testTag("attendance_open_shift_blocked_warning")
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        ctx.staleOpenShift?.let { stale ->
-                            val staleProjectName = projectNameById[stale.projectId] ?: stale.projectId
-                            val staleStatusLabel = when (stale.status.uppercase(Locale.ROOT)) {
-                                "PROJECT_CHANGED_MID_SHIFT" -> "Đã đổi dự án giữa ca"
-                                "MISSING_CHECKOUT" -> "Thiếu lượt Ra"
-                                else -> "Chưa ghi giờ ra"
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                color = SemanticColors.WarningBg,
-                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
-                                modifier = Modifier.fillMaxWidth().testTag("attendance_stale_open_shift_banner")
-                            ) {
-                                Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = SemanticColors.WarningText, modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate)} ($staleProjectName) chưa có lượt Ra ($staleStatusLabel).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = SemanticColors.WarningText
-                                    )
-                                }
-                            }
-                        }
-
-                        val canPunchOut = openShift != null && openShift.checkoutAllowed
-                        val canPunchIn = openShift == null && selectedEntryId != null && ctx.eligibleEpisodes.isNotEmpty()
-                        val blockedReasonLabel = when {
-                            canPunchOut || canPunchIn -> null
-                            openShift != null && !openShift.checkoutAllowed -> "Không thể chấm công do đã đổi dự án"
-                            else -> "Chưa có đợt làm việc hợp lệ"
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    if (openShift != null && openShift.checkoutAllowed) {
-                                        beginPunchFlow("CHECK_OUT", openShift.entryId, openShift.eventId)
-                                    } else if (canPunchIn) {
-                                        beginPunchFlow("CHECK_IN", selectedEntryId, null)
-                                    }
-                                },
-                                enabled = !punching && (canPunchOut || canPunchIn),
-                                interactionSource = checkInButtonInteraction,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                contentPadding = PaddingValues(12.dp),
-                                modifier = Modifier
-                                    .size(148.dp)
-                                    .vlmbPressableScale(interactionSource = checkInButtonInteraction, enabled = canPunchOut || canPunchIn)
-                                    .testTag("attendance_punch_button")
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (punching && !isRobolectric) {
-                                        CircularProgressIndicator(strokeWidth = 3.dp, color = Color.White, modifier = Modifier.size(28.dp))
-                                    } else {
-                                        Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(28.dp))
-                                    }
-                                    Text(
-                                        text = "CHẤM CÔNG",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                            if (punching) {
-                                Text(
-                                    text = punchStatusLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.testTag("attendance_punch_status_label")
-                                )
-                            } else if (blockedReasonLabel != null) {
-                                Text(
-                                    text = blockedReasonLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = SemanticColors.TextSecondary,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.testTag("attendance_next_action_label")
-                                )
                             }
                         }
 
@@ -1259,22 +1103,142 @@ fun WorkerAttendanceScreen(
                                 }
                             }
                         }
+
+                        if (openShift != null) {
+                            val openShiftProjectName = projectNameById[openShift.projectId] ?: openShift.projectId
+                            val checkoutBlocked = openShift.projectChangedMidShift || !openShift.checkoutAllowed
+                            if (checkoutBlocked) {
+                                Surface(
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                    color = SemanticColors.WarningBg,
+                                    border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                    modifier = Modifier.fillMaxWidth().testTag("attendance_open_shift_banner")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "Đang có ca mở ($openShiftProjectName)",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.WarningText
+                                        )
+                                        Text(
+                                            text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(openShift.shiftBusinessDate)} · Đã vào lúc: ${VlmbAttendanceDateUtils.formatTimestampVi(openShift.recordedAt)}",
+                                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                            color = SemanticColors.WarningText
+                                        )
+                                        Text(
+                                            text = "Hồ sơ làm việc đã chuyển dự án giữa ca nên không thể chấm công Ra cho ca mở này. Vui lòng liên hệ nhân sự HRP để được hỗ trợ.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = SemanticColors.ErrorText,
+                                            modifier = Modifier.testTag("attendance_open_shift_blocked_warning")
+                                        )
+                                    }
+                                }
+                            } else {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SemanticColors.InfoBg,
+                                        border = BorderStroke(1.dp, SemanticColors.InfoBorder),
+                                        modifier = Modifier.testTag("attendance_open_shift_banner")
+                                    ) {
+                                        Text(
+                                            text = "Đã chấm lúc ${VlmbAttendanceDateUtils.formatTimestampVi(openShift.recordedAt)}",
+                                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                                            fontWeight = FontWeight.Medium,
+                                            color = SemanticColors.InfoText,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (ctx.eligibleEpisodes.isEmpty() && ctx.openShift == null) {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_no_eligible_episodes")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (ctx.ineligibleEpisodes.isEmpty()) {
+                                        Text(
+                                            text = "Hiện chưa có dự án nào đủ điều kiện chấm công (hoặc dự án chưa xác nhận tọa độ).",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SemanticColors.WarningText
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Chưa có đợt làm việc đủ điều kiện chấm công:",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.WarningText
+                                        )
+                                        ctx.ineligibleEpisodes.forEach { ep ->
+                                            Text(
+                                                text = "• ${ep.projectDisplayName}: ${formatIneligibleReason(ep)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SemanticColors.WarningText
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (ctx.eligibleEpisodes.isNotEmpty() && ctx.ineligibleEpisodes.isNotEmpty() && ctx.openShift == null) {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_ineligible_episodes")
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Đợt chưa thể chấm công:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SemanticColors.WarningText
+                                    )
+                                    ctx.ineligibleEpisodes.forEach { ep ->
+                                        Text(
+                                            text = "• ${ep.projectDisplayName}: ${formatIneligibleReason(ep)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SemanticColors.WarningText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        ctx.staleOpenShift?.let { stale ->
+                            val staleProjectName = projectNameById[stale.projectId] ?: stale.projectId
+                            val staleStatusLabel = when (stale.status.uppercase(Locale.ROOT)) {
+                                "PROJECT_CHANGED_MID_SHIFT" -> "Đã đổi dự án giữa ca"
+                                "MISSING_CHECKOUT" -> "Thiếu lượt Ra"
+                                else -> "Chưa ghi giờ ra"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_stale_open_shift_banner")
+                            ) {
+                                Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = SemanticColors.WarningText, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate)} ($staleProjectName) chưa có lượt Ra ($staleStatusLabel).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SemanticColors.WarningText
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PublicSectionHeading(title = "Lịch sử chấm công")
-            if (onBrowseJobs != null) {
-                TextButton(onClick = onBrowseJobs) {
-                    Text("Việc đang tuyển")
-                }
-            }
-        }
+        PublicSectionHeading(title = "Lịch sử chấm công")
 
         if (!loadingContext && historyItems.isEmpty() && contextError.isNullOrBlank()) {
             Column(
