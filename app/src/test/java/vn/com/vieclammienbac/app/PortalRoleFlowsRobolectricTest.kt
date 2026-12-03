@@ -42,6 +42,7 @@ import vn.com.vieclammienbac.app.data.WorkerAccountInfo
 import vn.com.vieclammienbac.app.ui.components.AttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.CapturedGpsFix
 import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
+import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -822,8 +823,11 @@ class PortalRoleFlowsRobolectricTest {
         // Ineligible episode shows specific LOCATION_UNCONFIRMED reason
         composeTestRule.onNodeWithText("• Foxconn Bắc Giang: Dự án chưa xác nhận tọa độ chấm công", useUnmergedTree = true)
             .assertIsDisplayed()
-        // History page 1 formats UTC 01:30 -> VN 08:30
-        composeTestRule.onNodeWithText("Giờ vào: 08:30 03/12/2026", useUnmergedTree = true).assertIsDisplayed()
+        // Week strip defaults to "Tất cả" so loaded history renders cleanly in 2-column compact card
+        composeTestRule.onNodeWithTag("attendance_history_week_strip").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_history_week_strip_all_chip").assertIsDisplayed()
+        composeTestRule.onNodeWithText("03/12/2026", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("08:30", useUnmergedTree = true).assertIsDisplayed()
 
         // AVAILABLE photo returns 410 -> dialog shows 60-day notice
         composeTestRule.onNodeWithTag("attendance_photo_in_ev-avail-1").performScrollTo().performClick()
@@ -838,8 +842,18 @@ class PortalRoleFlowsRobolectricTest {
         waitUntilOrFail("attendance_shift_ev-page2-1") {
             composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-page2-1")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("Giờ vào: 07:05 02/12/2026", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Giờ ra: 17:15 02/12/2026", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("02/12/2026", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("07:05", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("17:15", useUnmergedTree = true).assertIsDisplayed()
+
+        // Filtering via week strip isolates single day and "Tất cả" restores all shifts
+        val todayTag = "attendance_history_week_strip_day_${VlmbAttendanceDateUtils.todayIsoVietnam()}"
+        composeTestRule.onNodeWithTag(todayTag).performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("attendance_shift_ev-page2-1").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("attendance_history_week_strip_all_chip").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("attendance_shift_ev-page2-1").assertIsDisplayed()
 
         // Punch #1 -> 400 GPS_STALE (no same-request retry button)
         composeTestRule.onNodeWithTag("attendance_punch_button").performScrollTo().performClick()

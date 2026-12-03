@@ -2,6 +2,7 @@ package vn.com.vieclammienbac.app.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.DatePickerDialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -37,8 +38,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
@@ -141,9 +145,9 @@ internal object VlmbAttendanceDateUtils {
         )
     }
 
-    fun formatTimestampVi(isoUtc: String?): String {
+    private fun parseUtcTimestamp(isoUtc: String?): Date? {
         val raw = isoUtc?.trim().orEmpty()
-        if (raw.isEmpty()) return "—"
+        if (raw.isEmpty()) return null
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -154,12 +158,73 @@ internal object VlmbAttendanceDateUtils {
             val parsed: Date? = runCatching {
                 SimpleDateFormat(pattern, Locale.US).apply { timeZone = UTC_TZ }.parse(raw)
             }.getOrNull()
-            if (parsed != null) {
-                return SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).apply { timeZone = VN_TZ }
-                    .format(parsed)
-            }
+            if (parsed != null) return parsed
         }
-        return raw
+        return null
+    }
+
+    fun formatTimestampVi(isoUtc: String?): String {
+        val parsed = parseUtcTimestamp(isoUtc) ?: return isoUtc?.trim().orEmpty().ifEmpty { "—" }
+        return SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).apply { timeZone = VN_TZ }.format(parsed)
+    }
+
+    fun isoDateVietnamFromTimestamp(isoUtc: String?): String? {
+        val parsed = parseUtcTimestamp(isoUtc) ?: return null
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = VN_TZ }.format(parsed)
+    }
+
+    fun formatShiftTimeDisplay(isoUtc: String?, shiftDateIso: String?): String {
+        val parsed = parseUtcTimestamp(isoUtc) ?: return "--:--"
+        val hm = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = VN_TZ }.format(parsed)
+        val itemDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = VN_TZ }.format(parsed)
+        return if (shiftDateIso.isNullOrBlank() || itemDate == shiftDateIso) {
+            hm
+        } else {
+            val dm = SimpleDateFormat("dd/MM", Locale.US).apply { timeZone = VN_TZ }.format(parsed)
+            "$hm $dm"
+        }
+    }
+
+    fun formatMonthYearVi(isoDate: String): String {
+        val cal = parseUtcNoonCalendar(isoDate) ?: return isoDate
+        val month = cal.get(Calendar.MONTH) + 1
+        val year = cal.get(Calendar.YEAR)
+        return String.format(Locale.US, "Tháng %02d, %d", month, year)
+    }
+
+    fun splitYearMonthDay(isoDate: String, fallbackIso: String): Triple<Int, Int, Int> {
+        val cal = parseUtcNoonCalendar(isoDate)
+            ?: parseUtcNoonCalendar(fallbackIso)
+            ?: parseUtcNoonCalendar(todayIsoVietnam())!!
+        return Triple(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    fun endOfDayLocalMillis(isoDate: String): Long? {
+        val cal = parseUtcNoonCalendar(isoDate) ?: return null
+        return Calendar.getInstance().apply {
+            set(Calendar.YEAR, cal.get(Calendar.YEAR))
+            set(Calendar.MONTH, cal.get(Calendar.MONTH))
+            set(Calendar.DAY_OF_MONTH, cal.get(Calendar.DAY_OF_MONTH))
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    fun resolveSlidingWindowEnd(
+        selectedIso: String?,
+        currentWindowEnd: String?,
+        todayIso: String
+    ): String {
+        val safeToday = if (isValidIsoDate(todayIso)) todayIso.trim() else todayIsoVietnam()
+        val windowEnd = currentWindowEnd?.takeIf { isValidIsoDate(it) && it <= safeToday } ?: safeToday
+        val sel = selectedIso?.takeIf { isValidIsoDate(it) } ?: return windowEnd
+        val clampedSel = if (sel > safeToday) safeToday else sel
+        val windowStart = addDays(windowEnd, -6)
+        if (clampedSel in windowStart..windowEnd) return windowEnd
+        val shifted = addDays(clampedSel, 3)
+        return if (shifted > safeToday) safeToday else shifted
     }
 
     private fun parseUtcNoonCalendar(isoDate: String): Calendar? {
@@ -280,6 +345,7 @@ fun WorkerAttendanceScreen(
     var historyItems by remember { mutableStateOf<List<WorkerAttendanceHistoryItem>>(emptyList()) }
     var historyPage by remember { mutableIntStateOf(1) }
     var historyHasMore by remember { mutableStateOf(false) }
+    var selectedHistoryDateIso by rememberSaveable { mutableStateOf<String?>(null) }
 
     var loadingContext by remember { mutableStateOf(true) }
     var loadingMoreHistory by remember { mutableStateOf(false) }
@@ -891,85 +957,89 @@ fun WorkerAttendanceScreen(
                             }
                         }
 
-                        // Compact GPS indicator directly below the action button
+                        // Compact quiet GPS indicator directly below the action button
                         when {
                             prefetchedGpsLoading -> {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 4.dp)
+                                        .padding(vertical = 2.dp)
                                         .testTag("attendance_gps_loading_badge"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(Icons.Default.LocationOn, contentDescription = null, tint = SemanticColors.TextSecondary, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Đang lấy vị trí…",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = SemanticColors.TextSecondary
                                     )
                                 }
                             }
                             prefetchedGps != null -> {
-                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = SemanticColors.SuccessBg,
-                                        border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
-                                        modifier = Modifier.testTag("attendance_gps_ready_badge")
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .testTag("attendance_gps_ready_badge"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "✓ Đã lấy được vị trí hiện tại",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = SemanticColors.SuccessText
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !punching) { gpsRefreshNonce++ }
+                                            .padding(4.dp)
+                                            .testTag("attendance_refresh_gps_button"),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = "✓ Đã lấy được vị trí hiện tại",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = SemanticColors.SuccessText
-                                            )
-                                            TextButton(
-                                                onClick = { gpsRefreshNonce++ },
-                                                enabled = !punching,
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                                modifier = Modifier.testTag("attendance_refresh_gps_button")
-                                            ) {
-                                                Icon(Icons.Default.Refresh, contentDescription = "Làm mới", modifier = Modifier.size(14.dp))
-                                            }
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = "Làm mới",
+                                            tint = SemanticColors.TextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
                                 }
                             }
                             !prefetchedGpsError.isNullOrBlank() -> {
                                 Surface(
-                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                                     color = SemanticColors.WarningBg,
                                     border = BorderStroke(1.dp, SemanticColors.WarningBorder),
                                     modifier = Modifier.fillMaxWidth().testTag("attendance_gps_warning_badge")
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
                                             text = prefetchedGpsError.orEmpty(),
-                                            style = MaterialTheme.typography.bodySmall,
+                                            style = MaterialTheme.typography.labelSmall,
                                             color = SemanticColors.WarningText,
                                             modifier = Modifier.weight(1f)
                                         )
                                         when {
                                             prefetchedNeedsLocationSettings -> TextButton(
                                                 onClick = openLocationSettings,
-                                                enabled = !punching
+                                                enabled = !punching,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text("Bật Vị trí", style = MaterialTheme.typography.labelSmall)
                                             }
                                             prefetchedNeedsAppSettings -> TextButton(
                                                 onClick = openAppSettings,
-                                                enabled = !punching
+                                                enabled = !punching,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text("Mở Cài đặt", style = MaterialTheme.typography.labelSmall)
                                             }
@@ -984,16 +1054,18 @@ fun WorkerAttendanceScreen(
                                                         )
                                                     )
                                                 },
-                                                enabled = !punching
+                                                enabled = !punching,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text("Cho phép vị trí", style = MaterialTheme.typography.labelSmall)
                                             }
                                             else -> TextButton(
                                                 onClick = { gpsRefreshNonce++ },
                                                 enabled = !punching,
+                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                                 modifier = Modifier.testTag("attendance_refresh_gps_button")
                                             ) {
-                                                Text("Thử lấy lại vị trí", style = MaterialTheme.typography.labelSmall)
+                                                Text("Thử lại", style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                     }
@@ -1238,22 +1310,60 @@ fun WorkerAttendanceScreen(
                 }
             }
 
+        val historyMarkedDates = remember(historyItems) {
+            historyItems.mapNotNull { VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) }.toSet()
+        }
+        val displayedHistoryItems = remember(historyItems, selectedHistoryDateIso) {
+            val sel = selectedHistoryDateIso
+            if (sel.isNullOrBlank()) {
+                historyItems
+            } else {
+                historyItems.filter { VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) == sel }
+            }
+        }
+
         PublicSectionHeading(title = "Lịch sử chấm công")
 
-        if (!loadingContext && historyItems.isEmpty() && contextError.isNullOrBlank()) {
+        VlmbAttendanceWeekStrip(
+            selectedDateIso = selectedHistoryDateIso,
+            todayIso = todayIso,
+            markedDates = historyMarkedDates,
+            onSelectDate = { pickedIso ->
+                selectedHistoryDateIso = if (selectedHistoryDateIso == pickedIso) null else pickedIso
+            },
+            onSelectAll = { selectedHistoryDateIso = null }
+        )
+
+        if (!loadingContext && displayedHistoryItems.isEmpty() && contextError.isNullOrBlank()) {
+            val sel = selectedHistoryDateIso
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .vlmbCardSurface()
                     .padding(16.dp)
                     .testTag("attendance_history_empty"),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Chưa có lượt chấm công nào được ghi nhận.", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
+                Text(
+                    text = if (!sel.isNullOrBlank()) {
+                        "Chưa có nhật ký chấm công trong ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(sel)}."
+                    } else {
+                        "Chưa có lượt chấm công nào được ghi nhận."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                if (!sel.isNullOrBlank()) {
+                    TextButton(onClick = { selectedHistoryDateIso = null }) {
+                        Text("Xem tất cả", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
         }
 
-        historyItems.forEach { shift ->
+        displayedHistoryItems.forEach { shift ->
             key(shift.eventId) {
                 AttendanceShiftHistoryCard(
                     shift = shift,
@@ -1408,6 +1518,247 @@ private fun EpisodeChoiceRow(
 }
 
 @Composable
+private fun VlmbAttendanceWeekStrip(
+    selectedDateIso: String?,
+    todayIso: String,
+    markedDates: Set<String>,
+    onSelectDate: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    tagPrefix: String = "attendance_history_week_strip"
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val safeToday = remember(todayIso) {
+        if (VlmbAttendanceDateUtils.isValidIsoDate(todayIso)) todayIso.trim() else VlmbAttendanceDateUtils.todayIsoVietnam()
+    }
+    var windowEndIso by remember {
+        mutableStateOf(VlmbAttendanceDateUtils.resolveSlidingWindowEnd(selectedDateIso, null, safeToday))
+    }
+    LaunchedEffect(selectedDateIso, safeToday) {
+        windowEndIso = VlmbAttendanceDateUtils.resolveSlidingWindowEnd(selectedDateIso, windowEndIso, safeToday)
+    }
+
+    val weekDates = remember(windowEndIso) {
+        (6 downTo 0).map { offset -> VlmbAttendanceDateUtils.addDays(windowEndIso, -offset) }
+    }
+    val headerAnchorIso = if (!selectedDateIso.isNullOrBlank() && selectedDateIso in weekDates) selectedDateIso else windowEndIso
+    val monthHeaderLabel = remember(headerAnchorIso) { VlmbAttendanceDateUtils.formatMonthYearVi(headerAnchorIso) }
+    val canAdvanceWeek = windowEndIso < safeToday
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface(cornerRadius = VlmbDesignTokens.RadiusCard)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag(tagPrefix),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = SemanticColors.SurfaceSubtle,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            windowEndIso = VlmbAttendanceDateUtils.addDays(windowEndIso, -7)
+                        }
+                        .testTag("${tagPrefix}_prev_week")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronLeft,
+                            contentDescription = "Tuần trước",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = SemanticColors.SurfaceSubtle,
+                    border = BorderStroke(1.dp, SemanticColors.SurfaceBorder.copy(alpha = 0.8f)),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            val (initYear, initMonthZero, initDay) = VlmbAttendanceDateUtils.splitYearMonthDay(
+                                selectedDateIso ?: safeToday,
+                                safeToday
+                            )
+                            val dialog = DatePickerDialog(
+                                context,
+                                { _, year, monthZeroBased, dayOfMonth ->
+                                    val picked = String.format(Locale.US, "%04d-%02d-%02d", year, monthZeroBased + 1, dayOfMonth)
+                                    val clamped = if (picked > safeToday) safeToday else picked
+                                    windowEndIso = VlmbAttendanceDateUtils.resolveSlidingWindowEnd(clamped, null, safeToday)
+                                    onSelectDate(clamped)
+                                },
+                                initYear,
+                                initMonthZero,
+                                initDay
+                            )
+                            VlmbAttendanceDateUtils.endOfDayLocalMillis(safeToday)?.let { dialog.datePicker.maxDate = it }
+                            dialog.show()
+                        }
+                        .testTag("${tagPrefix}_month_picker")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = monthHeaderLabel,
+                            style = MaterialTheme.typography.labelMedium.tabularNums(),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val allSelected = selectedDateIso.isNullOrBlank()
+                Surface(
+                    shape = CircleShape,
+                    color = if (allSelected) MaterialTheme.colorScheme.primary else SemanticColors.SurfaceSubtle,
+                    border = if (allSelected) null else BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            onSelectAll()
+                        }
+                        .testTag("${tagPrefix}_all_chip")
+                ) {
+                    Text(
+                        text = "Tất cả",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (allSelected) MaterialTheme.colorScheme.onPrimary else SemanticColors.TextSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (canAdvanceWeek) SemanticColors.SurfaceSubtle else SemanticColors.SurfaceSubtle.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canAdvanceWeek) {
+                            VlmbHaptics.tick(haptic)
+                            val next = VlmbAttendanceDateUtils.addDays(windowEndIso, 7)
+                            windowEndIso = if (next > safeToday) safeToday else next
+                        }
+                        .testTag("${tagPrefix}_next_week")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Tuần sau",
+                            tint = if (canAdvanceWeek) MaterialTheme.colorScheme.onSurface else SemanticColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            weekDates.forEach { dateIso ->
+                val isSelected = selectedDateIso == dateIso
+                val isToday = dateIso == safeToday
+                val hasRecords = dateIso in markedDates
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(VlmbDesignTokens.RadiusXS))
+                        .background(
+                            when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                                else -> SemanticColors.SurfaceSubtle
+                            }
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                else -> SemanticColors.SurfaceBorder
+                            },
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS)
+                        )
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            onSelectDate(dateIso)
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("${tagPrefix}_day_$dateIso"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = VlmbAttendanceDateUtils.weekdayShortLabelVi(dateIso),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.88f) else SemanticColors.TextSecondary,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = VlmbAttendanceDateUtils.dayOfMonth(dateIso).toString(),
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
+                        color = when {
+                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                            isToday -> MaterialTheme.colorScheme.primary
+                            else -> SemanticColors.TextPrimary
+                        },
+                        maxLines = 1
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    hasRecords && isSelected -> MaterialTheme.colorScheme.onPrimary
+                                    hasRecords -> MaterialTheme.colorScheme.primary
+                                    else -> Color.Transparent
+                                }
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AttendanceShiftHistoryCard(
     shift: WorkerAttendanceHistoryItem,
     onViewPhoto: (String) -> Unit
@@ -1417,11 +1768,18 @@ private fun AttendanceShiftHistoryCard(
         "OPEN" -> Triple("Đang trong ca", SemanticColors.InfoBg, SemanticColors.InfoText)
         else -> Triple("Thiếu lượt Ra", SemanticColors.WarningBg, SemanticColors.WarningText)
     }
+    val shiftDateIso = VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(shift.recordedAt)
+    val shiftDateLabel = shiftDateIso?.let { VlmbAttendanceDateUtils.formatIsoDateVi(it) } ?: "—"
+    val checkinTimeLabel = VlmbAttendanceDateUtils.formatShiftTimeDisplay(shift.recordedAt, shiftDateIso)
+    val checkoutTimeLabel = shift.checkoutAt?.let {
+        VlmbAttendanceDateUtils.formatShiftTimeDisplay(it, shiftDateIso)
+    } ?: "--:--"
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .vlmbCardSurface()
-            .padding(14.dp)
+            .padding(12.dp)
             .testTag("attendance_shift_${shift.eventId}"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1430,33 +1788,61 @@ private fun AttendanceShiftHistoryCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = shift.project,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f)
-            )
             VlmbStatusBadge(text = statusLabel, containerColor = statusBg, contentColor = statusFg)
+            Text(
+                text = shiftDateLabel,
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                color = SemanticColors.TextSecondary,
+                maxLines = 1
+            )
         }
         Text(
-            text = "Giờ vào: ${VlmbAttendanceDateUtils.formatTimestampVi(shift.recordedAt)}",
-            style = MaterialTheme.typography.bodySmall.tabularNums(),
-            color = SemanticColors.TextPrimary
+            text = shift.project,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = SemanticColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
-        shift.checkoutAt?.let { outTime ->
-            Text(
-                text = "Giờ ra: ${VlmbAttendanceDateUtils.formatTimestampVi(outTime)}",
-                style = MaterialTheme.typography.bodySmall.tabularNums(),
-                color = SemanticColors.TextPrimary
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("Giờ vào", style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextSecondary)
+                Text(
+                    text = checkinTimeLabel,
+                    style = MaterialTheme.typography.titleSmall.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.TextPrimary
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text("Giờ ra", style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextSecondary)
+                Text(
+                    text = checkoutTimeLabel,
+                    style = MaterialTheme.typography.titleSmall.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = if (shift.checkoutAt != null) SemanticColors.TextPrimary else SemanticColors.TextMuted
+                )
+            }
         }
 
         val hasExpired = shift.checkinPhotoState == "EXPIRED" || shift.checkoutPhotoState == "EXPIRED"
         if (hasExpired) {
             Text(
                 text = WorkerPortalService.EXPIRED_PHOTO_NOTICE,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = SemanticColors.TextMuted,
                 modifier = Modifier.testTag("attendance_photo_expired_notice_${shift.eventId}")
             )
@@ -1465,28 +1851,29 @@ private fun AttendanceShiftHistoryCard(
         val showCheckinPhoto = shift.checkinPhotoState == "AVAILABLE"
         val showCheckoutPhoto = shift.checkoutPhotoState == "AVAILABLE" && shift.checkoutEventId != null
         if (showCheckinPhoto || showCheckoutPhoto) {
-            HorizontalDivider(color = SemanticColors.SurfaceBorder.copy(alpha = 0.6f))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (showCheckinPhoto) {
                     OutlinedButton(
                         onClick = { onViewPhoto(shift.eventId) },
                         shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                        modifier = Modifier.testTag("attendance_photo_in_${shift.eventId}")
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("attendance_photo_in_${shift.eventId}")
                     ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Xem ảnh vào", maxLines = 1)
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Xem ảnh vào", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
                 if (showCheckoutPhoto) {
                     OutlinedButton(
                         onClick = { onViewPhoto(shift.checkoutEventId!!) },
                         shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                        modifier = Modifier.testTag("attendance_photo_out_${shift.eventId}")
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp).testTag("attendance_photo_out_${shift.eventId}")
                     ) {
-                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Xem ảnh ra", maxLines = 1)
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Xem ảnh ra", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                     }
                 }
             }
