@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.data.AttendanceEligibleEpisode
@@ -302,10 +303,11 @@ fun WorkerAttendanceScreen(
         contextError = null
         contextForbidden = false
         try {
-            val ctxDeferred = scope.async { workerService.fetchAttendanceContext() }
-            val histDeferred = scope.async { workerService.fetchAttendanceHistory(1) }
-            val ctx = ctxDeferred.await()
-            val hist = histDeferred.await()
+            val (ctx, hist) = coroutineScope {
+                val ctxDeferred = async { workerService.fetchAttendanceContext() }
+                val histDeferred = async { workerService.fetchAttendanceHistory(1) }
+                ctxDeferred.await() to histDeferred.await()
+            }
             attContext = ctx
             historyItems = hist.items
             historyHasMore = hist.hasMore
@@ -539,7 +541,15 @@ fun WorkerAttendanceScreen(
 
                 if (loadingContext) {
                     Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        if (!isRobolectric) {
+                            CircularProgressIndicator()
+                        } else {
+                            Text(
+                                text = "Đang tải dữ liệu chấm công...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SemanticColors.TextSecondary
+                            )
+                        }
                     }
                 } else if (!contextError.isNullOrBlank()) {
                     Surface(

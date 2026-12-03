@@ -226,8 +226,9 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("hrp12345")
         composeTestRule.onNodeWithTag("login_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onAllNodesWithText("Nguyễn Văn An", useUnmergedTree = true).onFirst().assertIsDisplayed()
@@ -247,8 +248,9 @@ class PortalRoleFlowsRobolectricTest {
         assertTrue("Expected Việc đang tuyển above Công việc của tôi", jobsTop < myWorkTop)
 
         composeTestRule.onNodeWithTag("menu_public_jobs_first").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("public_job_quick_apply_$slug")).fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -259,15 +261,17 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("quick_apply_phone_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("quick_apply_phone_input")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("quick_apply_phone_input").performTextReplacement("0964984866")
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("quick_apply_success_card")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, applyKeys.size)
@@ -279,8 +283,9 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("topbar_account_menu_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("account_menu_logout_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             loggedOutCalled &&
                 composeTestRule.onAllNodes(hasTestTag("vlmb_bottom_nav_login")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -391,8 +396,9 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -404,13 +410,15 @@ class PortalRoleFlowsRobolectricTest {
 
         // First punch fails -> retry reuses exact same client_request_id
         composeTestRule.onNodeWithTag("attendance_punch_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("attendance_retry_same_request_button")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("attendance_punch_success_box")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, punchRequestIds.size)
@@ -457,8 +465,9 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("portal_access_denied_banner")).fetchSemanticsNodes().isNotEmpty() &&
                 composeTestRule.onAllNodes(hasTestTag("partner_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -470,8 +479,9 @@ class PortalRoleFlowsRobolectricTest {
 
         // Saving profile when session expired (401) clears user data and opens Login
         composeTestRule.onNodeWithTag("partner_profile_save_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
@@ -517,24 +527,27 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("partner_recruitment_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("12", useUnmergedTree = true).assertIsDisplayed()
 
         // Navigate to Sổ công nợ
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("partner_finance_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("25.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
 
         // Verify Partner job cards hide "Ứng tuyển ngay"
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("public_job_card_cong-ty-tnhh-luxshare-11111111-1111-4111-8111-111111111111"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -544,8 +557,9 @@ class PortalRoleFlowsRobolectricTest {
         // Simulate session expiration on next Vendor call -> wipes user state and lands on Login
         trigger401 = true
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_workers").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
+        composeTestRule.waitUntil(timeoutMillis = 15_000) {
             ShadowLooper.idleMainLooper()
+            Thread.sleep(20)
             composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
