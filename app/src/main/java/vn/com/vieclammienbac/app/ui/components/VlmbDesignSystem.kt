@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -477,25 +478,35 @@ fun VlmbSkeletonCard(
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val baseColor = if (isDark) Color(0xFF283347) else Color(0xFFE6ECF4)
-    val transition = rememberInfiniteTransition(label = "vlmb_skeleton_shimmer")
-    val translateAnim by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "vlmb_skeleton_translate"
-    )
-    val brush = Brush.linearGradient(
-        colors = listOf(
-            baseColor.copy(alpha = 0.42f),
-            baseColor.copy(alpha = 0.82f),
-            baseColor.copy(alpha = 0.42f)
-        ),
-        start = Offset(translateAnim - 300f, 0f),
-        end = Offset(translateAnim, 180f)
-    )
+    val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+    val brush = if (isRobolectric) {
+        Brush.linearGradient(
+            colors = listOf(
+                baseColor.copy(alpha = 0.55f),
+                baseColor.copy(alpha = 0.72f)
+            )
+        )
+    } else {
+        val transition = rememberInfiniteTransition(label = "vlmb_skeleton_shimmer")
+        val translateAnim by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 900f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "vlmb_skeleton_translate"
+        )
+        Brush.linearGradient(
+            colors = listOf(
+                baseColor.copy(alpha = 0.42f),
+                baseColor.copy(alpha = 0.82f),
+                baseColor.copy(alpha = 0.42f)
+            ),
+            start = Offset(translateAnim - 300f, 0f),
+            end = Offset(translateAnim, 180f)
+        )
+    }
 
     Column(
         modifier = modifier

@@ -8,8 +8,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -37,7 +40,9 @@ import vn.com.vieclammienbac.app.ui.components.AttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.CapturedGpsFix
 import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
 import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
+import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w480dp-h1400dp")
@@ -47,11 +52,49 @@ class PortalRoleFlowsRobolectricTest {
     val composeTestRule = createComposeRule()
 
     private val serversToClose = mutableListOf<MockWebServer>()
+    private val clientsToClose = mutableListOf<OkHttpClient>()
 
     @After
     fun tearDown() {
+        clientsToClose.forEach { client ->
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        clientsToClose.clear()
         serversToClose.forEach { runCatching { it.shutdown() } }
         serversToClose.clear()
+    }
+
+    private fun startLoopbackServer(dispatcher: Dispatcher): MockWebServer =
+        MockWebServer().apply {
+            this.dispatcher = dispatcher
+            start(InetAddress.getByName("127.0.0.1"), 0)
+            serversToClose.add(this)
+        }
+
+    private fun trackClient(client: PortalHttpClient): PortalHttpClient = client.also {
+        clientsToClose.add(it.okHttpClient)
+    }
+
+    private fun waitUntilOrFail(
+        label: String,
+        timeoutMillis: Long = 15_000,
+        debugInfo: () -> String = { "" },
+        condition: () -> Boolean
+    ) {
+        try {
+            composeTestRule.waitUntil(timeoutMillis = timeoutMillis) {
+                ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS)
+                Thread.sleep(20)
+                condition()
+            }
+        } catch (t: Throwable) {
+            val extra = debugInfo().takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""
+            val tree = runCatching {
+                composeTestRule.onRoot(useUnmergedTree = true).printToString()
+            }.getOrElse { "<tree error: ${it.message}>" }
+            throw AssertionError("$label failed$extra:\n$tree", t)
+        }
     }
 
     private fun testCipher(): CookieCipher = object : CookieCipher {
@@ -208,11 +251,11 @@ class PortalRoleFlowsRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
         val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
 
         composeTestRule.setContent {
@@ -226,9 +269,7 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("hrp12345")
         composeTestRule.onNodeWithTag("login_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("worker_profile_screen") {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onAllNodesWithText("Nguyễn Văn An", useUnmergedTree = true).onFirst().assertIsDisplayed()
@@ -248,9 +289,7 @@ class PortalRoleFlowsRobolectricTest {
         assertTrue("Expected Việc đang tuyển above Công việc của tôi", jobsTop < myWorkTop)
 
         composeTestRule.onNodeWithTag("menu_public_jobs_first").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("public_job_quick_apply") {
             composeTestRule.onAllNodes(hasTestTag("public_job_quick_apply_$slug")).fetchSemanticsNodes().isNotEmpty()
         }
 
@@ -261,17 +300,13 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("quick_apply_phone_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("quick_apply_phone_input") {
             composeTestRule.onAllNodes(hasTestTag("quick_apply_phone_input")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("quick_apply_phone_input").performTextReplacement("0964984866")
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("quick_apply_success_card") {
             composeTestRule.onAllNodes(hasTestTag("quick_apply_success_card")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, applyKeys.size)
@@ -283,9 +318,7 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("topbar_account_menu_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("account_menu_logout_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("logout_to_public_jobs") {
             loggedOutCalled &&
                 composeTestRule.onAllNodes(hasTestTag("vlmb_bottom_nav_login")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -367,11 +400,11 @@ class PortalRoleFlowsRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
         val worker = PortalActor(
             appUserId = "w-1",
             displayName = "Nguyễn Văn An",
@@ -396,11 +429,15 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
-            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty()
+        waitUntilOrFail("attendance_shift_ev-expired-60d", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty() ||
+                composeTestRule.onAllNodes(hasTestTag("attendance_error_banner")).fetchSemanticsNodes().isNotEmpty() ||
+                composeTestRule.onAllNodes(hasTestTag("attendance_forbidden_banner")).fetchSemanticsNodes().isNotEmpty()
         }
+        assertTrue(
+            "Expected attendance_shift_ev-expired-60d; requestedPaths=$requestedPaths; tree=${composeTestRule.onRoot(useUnmergedTree = true).printToString()}",
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty()
+        )
 
         // Expired photo shows notice cleanly and NEVER fetches photo API
         composeTestRule.onNodeWithTag("attendance_photo_expired_notice_ev-expired-60d").assertIsDisplayed()
@@ -410,15 +447,11 @@ class PortalRoleFlowsRobolectricTest {
 
         // First punch fails -> retry reuses exact same client_request_id
         composeTestRule.onNodeWithTag("attendance_punch_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("attendance_retry_same_request_button", debugInfo = { "requestedPaths=$requestedPaths" }) {
             composeTestRule.onAllNodes(hasTestTag("attendance_retry_same_request_button")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("attendance_punch_success_box", debugInfo = { "requestedPaths=$requestedPaths" }) {
             composeTestRule.onAllNodes(hasTestTag("attendance_punch_success_box")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, punchRequestIds.size)
@@ -444,11 +477,11 @@ class PortalRoleFlowsRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
         val ctv = PortalActor(
             appUserId = "ctv-1",
             displayName = "CTV Minh Anh",
@@ -465,9 +498,7 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("ctv_denied_and_profile_screen") {
             composeTestRule.onAllNodes(hasTestTag("portal_access_denied_banner")).fetchSemanticsNodes().isNotEmpty() &&
                 composeTestRule.onAllNodes(hasTestTag("partner_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -479,9 +510,7 @@ class PortalRoleFlowsRobolectricTest {
 
         // Saving profile when session expired (401) clears user data and opens Login
         composeTestRule.onNodeWithTag("partner_profile_save_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("ctv_401_to_login") {
             composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
@@ -510,11 +539,11 @@ class PortalRoleFlowsRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
         val vendor = PortalActor(
             appUserId = "v-1",
             displayName = "VD DHR",
@@ -527,27 +556,23 @@ class PortalRoleFlowsRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
-            composeTestRule.onAllNodes(hasTestTag("partner_recruitment_screen")).fetchSemanticsNodes().isNotEmpty()
+        waitUntilOrFail("partner_recruitment_screen_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_recruitment_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("12", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("12", useUnmergedTree = true).assertIsDisplayed()
 
         // Navigate to Sổ công nợ
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
-            composeTestRule.onAllNodes(hasTestTag("partner_finance_screen")).fetchSemanticsNodes().isNotEmpty()
+        waitUntilOrFail("partner_finance_screen_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("25.000.000 ₫", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("25.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
 
         // Verify Partner job cards hide "Ứng tuyển ngay"
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("vendor_jobs_card") {
             composeTestRule.onAllNodes(hasTestTag("public_job_card_cong-ty-tnhh-luxshare-11111111-1111-4111-8111-111111111111"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -557,9 +582,7 @@ class PortalRoleFlowsRobolectricTest {
         // Simulate session expiration on next Vendor call -> wipes user state and lands on Login
         trigger401 = true
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_workers").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 15_000) {
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(20)
+        waitUntilOrFail("vendor_401_to_login") {
             composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)

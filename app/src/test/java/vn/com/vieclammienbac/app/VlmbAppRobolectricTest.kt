@@ -12,9 +12,12 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -41,6 +44,8 @@ import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
+import java.net.InetAddress
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w480dp-h1400dp")
@@ -50,11 +55,40 @@ class VlmbAppRobolectricTest {
     val composeTestRule = createComposeRule()
 
     private val serversToClose = mutableListOf<MockWebServer>()
+    private val clientsToClose = mutableListOf<OkHttpClient>()
 
     @After
     fun tearDown() {
+        clientsToClose.forEach { client ->
+            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        clientsToClose.clear()
         serversToClose.forEach { runCatching { it.shutdown() } }
         serversToClose.clear()
+    }
+
+    private fun trackClient(client: PortalHttpClient): PortalHttpClient = client.also {
+        clientsToClose.add(it.okHttpClient)
+    }
+
+    private fun waitUntilOrFail(
+        label: String,
+        timeoutMillis: Long = 15_000,
+        condition: () -> Boolean
+    ) {
+        try {
+            composeTestRule.waitUntil(timeoutMillis = timeoutMillis) {
+                ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS)
+                Thread.sleep(20)
+                condition()
+            }
+        } catch (t: Throwable) {
+            val tree = runCatching {
+                composeTestRule.onRoot(useUnmergedTree = true).printToString()
+            }.getOrElse { "<tree error: ${it.message}>" }
+            throw AssertionError("$label failed:\n$tree", t)
+        }
     }
 
     private fun sampleJobItemJson(
@@ -187,11 +221,11 @@ class VlmbAppRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val httpClient = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar()))
         val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
@@ -214,8 +248,7 @@ class VlmbAppRobolectricTest {
         )
 
         val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("guest_public_job_card") {
             composeTestRule.onAllNodes(hasTestTag("public_job_card_$slug"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -275,10 +308,10 @@ class VlmbAppRobolectricTest {
 
     @Test
     fun themePicker_defaultsToHrPartnerOrangeAndSwitchesFromHeader() {
-        val server = MockWebServer().apply { start() }
+        val server = MockWebServer().apply { start(InetAddress.getByName("127.0.0.1"), 0) }
         serversToClose.add(server)
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val httpClient = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar()))
         val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         var activeThemeId by mutableStateOf(DEFAULT_VLMB_THEME_ID)
@@ -358,11 +391,11 @@ class VlmbAppRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val httpClient = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar()))
         val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
@@ -371,16 +404,14 @@ class VlmbAppRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("public_job_detail_btn") {
             composeTestRule.onAllNodes(hasTestTag("public_job_detail_btn_$slug"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.waitForIdle()
 
         composeTestRule.onNodeWithTag("public_job_detail_btn_$slug").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("public_job_detail_hero_card") {
             composeTestRule.onAllNodes(hasTestTag("public_job_detail_hero_card"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -462,11 +493,11 @@ class VlmbAppRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val httpClient = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar()))
         val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
@@ -475,8 +506,7 @@ class VlmbAppRobolectricTest {
             }
         }
 
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("public_job_quick_apply") {
             composeTestRule.onAllNodes(hasTestTag("public_job_quick_apply_$slug"))
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -492,8 +522,7 @@ class VlmbAppRobolectricTest {
         composeTestRule.onNodeWithTag("quick_apply_phone_input").performTextReplacement("+84 964.984-866")
 
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("quick_apply_success_card") {
             capturedApplies.size == 1 &&
                 composeTestRule.onAllNodes(hasTestTag("quick_apply_success_card"))
                     .fetchSemanticsNodes().isNotEmpty()
@@ -517,8 +546,7 @@ class VlmbAppRobolectricTest {
         assertEquals(key1, body1.getString("idempotency_key"))
 
         composeTestRule.onNodeWithTag("quick_apply_submit_button").assertIsEnabled().performClick()
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("quick_apply_idempotent_replay") {
             capturedApplies.size == 2 &&
                 composeTestRule.onAllNodes(
                     hasText("Đã ghi nhận trước đó (không tạo trùng đơn)"),
@@ -553,11 +581,11 @@ class VlmbAppRobolectricTest {
                 }
             }
         }
-        server.start()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         serversToClose.add(server)
 
         val baseUrl = server.url("/").toString().trimEnd('/')
-        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val httpClient = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar()))
         val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
@@ -567,8 +595,7 @@ class VlmbAppRobolectricTest {
         }
 
         val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
-        composeTestRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
+        waitUntilOrFail("guest_public_job_card") {
             composeTestRule.onAllNodes(hasTestTag("public_job_card_$slug"))
                 .fetchSemanticsNodes().isNotEmpty()
         }

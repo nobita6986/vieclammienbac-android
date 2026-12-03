@@ -25,10 +25,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -49,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.data.AttendanceEligibleEpisode
@@ -303,11 +302,8 @@ fun WorkerAttendanceScreen(
         contextError = null
         contextForbidden = false
         try {
-            val (ctx, hist) = coroutineScope {
-                val ctxDeferred = async { workerService.fetchAttendanceContext() }
-                val histDeferred = async { workerService.fetchAttendanceHistory(1) }
-                ctxDeferred.await() to histDeferred.await()
-            }
+            val ctx = workerService.fetchAttendanceContext()
+            val hist = workerService.fetchAttendanceHistory(1)
             attContext = ctx
             historyItems = hist.items
             historyHasMore = hist.hasMore
@@ -472,22 +468,22 @@ fun WorkerAttendanceScreen(
 
     val checkInButtonInteraction = remember { MutableInteractionSource() }
 
-    LazyColumn(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
             .testTag("vlmb_attendance_screen"),
-        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbCardSurface(cornerRadius = VlmbDesignTokens.RadiusHero)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface(cornerRadius = VlmbDesignTokens.RadiusHero)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
                                 Color.Transparent
                             )
@@ -779,102 +775,97 @@ fun WorkerAttendanceScreen(
                     }
                 }
             }
-        }
 
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PublicSectionHeading(title = "Lịch sử chấm công")
-                if (onBrowseJobs != null) {
-                    TextButton(onClick = onBrowseJobs) {
-                        Text("Việc đang tuyển")
-                    }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PublicSectionHeading(title = "Lịch sử chấm công")
+            if (onBrowseJobs != null) {
+                TextButton(onClick = onBrowseJobs) {
+                    Text("Việc đang tuyển")
                 }
             }
         }
 
         if (!loadingContext && historyItems.isEmpty() && contextError.isNullOrBlank()) {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbCardSurface()
-                        .padding(16.dp)
-                        .testTag("attendance_history_empty"),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text("Chưa có lượt chấm công nào được ghi nhận.", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
-                }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .vlmbCardSurface()
+                    .padding(16.dp)
+                    .testTag("attendance_history_empty"),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Chưa có lượt chấm công nào được ghi nhận.", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
             }
         }
 
-        items(historyItems, key = { it.eventId }) { shift ->
-            AttendanceShiftHistoryCard(
-                shift = shift,
-                onViewPhoto = { targetEventId ->
-                    val svc = workerService ?: return@AttendanceShiftHistoryCard
-                    previewPhotoEventId = targetEventId
-                    previewPhotoBytes = null
-                    previewPhotoError = null
-                    previewPhotoExpired = false
-                    previewPhotoLoading = true
-                    scope.launch {
-                        try {
-                            previewPhotoBytes = svc.fetchAttendancePhoto(targetEventId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: PortalApiException) {
-                            if (e.isSessionExpired) {
-                                previewPhotoEventId = null
-                                onSessionExpired()
-                                return@launch
-                            }
-                            if (e.isExpiredPhoto) {
-                                previewPhotoExpired = true
-                                previewPhotoError = WorkerPortalService.EXPIRED_PHOTO_NOTICE
-                            } else {
-                                previewPhotoError = e.message
-                            }
-                        } catch (_: Exception) {
-                            previewPhotoError = "Không tải được ảnh chấm công."
-                        } finally {
-                            previewPhotoLoading = false
-                        }
-                    }
-                }
-            )
-        }
-
-        if (historyHasMore) {
-            item {
-                OutlinedButton(
-                    onClick = {
-                        val svc = workerService ?: return@OutlinedButton
-                        if (loadingMoreHistory) return@OutlinedButton
-                        loadingMoreHistory = true
+        historyItems.forEach { shift ->
+            key(shift.eventId) {
+                AttendanceShiftHistoryCard(
+                    shift = shift,
+                    onViewPhoto = { targetEventId ->
+                        val svc = workerService ?: return@AttendanceShiftHistoryCard
+                        previewPhotoEventId = targetEventId
+                        previewPhotoBytes = null
+                        previewPhotoError = null
+                        previewPhotoExpired = false
+                        previewPhotoLoading = true
                         scope.launch {
                             try {
-                                val next = svc.fetchAttendanceHistory(historyPage + 1)
-                                historyItems = (historyItems + next.items).distinctBy { it.eventId }
-                                historyHasMore = next.hasMore
-                                historyPage++
+                                previewPhotoBytes = svc.fetchAttendancePhoto(targetEventId)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: PortalApiException) {
-                                if (e.isSessionExpired) onSessionExpired()
+                                if (e.isSessionExpired) {
+                                    previewPhotoEventId = null
+                                    onSessionExpired()
+                                    return@launch
+                                }
+                                if (e.isExpiredPhoto) {
+                                    previewPhotoExpired = true
+                                    previewPhotoError = WorkerPortalService.EXPIRED_PHOTO_NOTICE
+                                } else {
+                                    previewPhotoError = e.message
+                                }
+                            } catch (_: Exception) {
+                                previewPhotoError = "Không tải được ảnh chấm công."
                             } finally {
-                                loadingMoreHistory = false
+                                previewPhotoLoading = false
                             }
                         }
-                    },
-                    enabled = !loadingMoreHistory,
-                    modifier = Modifier.fillMaxWidth().testTag("attendance_history_load_more")
-                ) {
-                    Text(if (loadingMoreHistory) "Đang tải thêm…" else "Tải thêm lịch sử")
-                }
+                    }
+                )
+            }
+        }
+
+        if (historyHasMore) {
+            OutlinedButton(
+                onClick = {
+                    val svc = workerService ?: return@OutlinedButton
+                    if (loadingMoreHistory) return@OutlinedButton
+                    loadingMoreHistory = true
+                    scope.launch {
+                        try {
+                            val next = svc.fetchAttendanceHistory(historyPage + 1)
+                            historyItems = (historyItems + next.items).distinctBy { it.eventId }
+                            historyHasMore = next.hasMore
+                            historyPage++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: PortalApiException) {
+                            if (e.isSessionExpired) onSessionExpired()
+                        } finally {
+                            loadingMoreHistory = false
+                        }
+                    }
+                },
+                enabled = !loadingMoreHistory,
+                modifier = Modifier.fillMaxWidth().testTag("attendance_history_load_more")
+            ) {
+                Text(if (loadingMoreHistory) "Đang tải thêm…" else "Tải thêm lịch sử")
             }
         }
     }

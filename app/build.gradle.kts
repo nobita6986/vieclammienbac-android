@@ -23,7 +23,7 @@ android {
 
   val explicitPortalUrl = readConfigValue("VLMB_PORTAL_URL") ?: readConfigValue("VLMB_PUBLIC_JOBS_URL")
   val prodPortalUrl = explicitPortalUrl ?: "https://hrpartner.vn"
-  val uatPortalUrl = explicitPortalUrl ?: "https://hrpvietnam.vn"
+  val uatPortalUrl = explicitPortalUrl ?: "https://bi.x-ai.click"
   val workerLoginEnabled = readConfigValue("VLMB_WORKER_LOGIN_ENABLED")?.toBooleanStrictOrNull() ?: true
 
   defaultConfig {
