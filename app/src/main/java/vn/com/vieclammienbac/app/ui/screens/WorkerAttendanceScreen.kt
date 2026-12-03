@@ -111,6 +111,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlin.math.ceil
 
 internal object VlmbAttendanceDateUtils {
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -380,53 +381,60 @@ fun WorkerAttendanceScreen(
             }
         }
 
-    val executePunchWithLocationAndPhoto: (String, String?, String?, ByteArray?) -> Unit =
-        execPunch@{ punchType, entryId, pairedCheckinId, photoBytes ->
-            val service = workerService ?: return@execPunch
-            punching = true
+    val runPunchWithLocationAndPhoto: suspend (WorkerPortalService, String, String?, String?, ByteArray?) -> Unit =
+        runPunch@{ service, punchType, entryId, pairedCheckinId, photoBytes ->
             punchStatusLabel = "Đang định vị GPS…"
             punchError = null
             punchResult = null
             pendingRetryPunch = null
             showEnableLocationButton = false
             showOpenAppSettingsButton = false
+            val ctx = attContext
+            val maxGpsAgeSeconds = ctx?.gpsPolicy?.maxGpsAgeSeconds ?: 60
+            val maxAccuracyMeters = ctx?.gpsPolicy?.maxAccuracyMeters ?: 50
+            val gpsResult = locationProvider.captureFreshFix(context, maxGpsAgeSeconds)
+            val gps = gpsResult.getOrElse { err ->
+                pendingCapturedPhotoBytes = photoBytes
+                showEnableLocationButton = !locationProvider.isLocationEnabled(context)
+                punchError = err.message ?: "Không lấy được vị trí GPS."
+                return@runPunch
+            }
+            if (gps.accuracyMeters > maxAccuracyMeters) {
+                val hasFine = bypassRuntimePermissionsInTest ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                pendingCapturedPhotoBytes = photoBytes
+                val roundedAccuracy = ceil(gps.accuracyMeters).toInt()
+                if (!hasFine) {
+                    showOpenAppSettingsButton = true
+                    punchError = "Chỉ mới cấp quyền vị trí gần đúng (sai số $roundedAccuracy m > $maxAccuracyMeters m). Vui lòng mở Cài đặt và bật Vị trí chính xác."
+                } else {
+                    punchError = "Tín hiệu GPS chưa đủ chính xác ($roundedAccuracy m > $maxAccuracyMeters m). Vui lòng ra khu vực thoáng và lấy lại GPS."
+                }
+                return@runPunch
+            }
+            punchStatusLabel = "Đang gửi chấm công…"
+            val req = WorkerAttendancePunchRequest(
+                clientRequestId = UUID.randomUUID().toString(),
+                punchType = punchType,
+                latitude = gps.latitude,
+                longitude = gps.longitude,
+                accuracyMeters = gps.accuracyMeters,
+                gpsCapturedAtUtc = gps.capturedAtIsoUtc,
+                entryId = entryId,
+                pairedCheckinId = pairedCheckinId,
+                photoJpegBytes = photoBytes
+            )
+            submitPunchRequest(service, req, photoBytes)
+        }
+
+    val executePunchWithLocationAndPhoto: (String, String?, String?, ByteArray?) -> Unit =
+        execPunch@{ punchType, entryId, pairedCheckinId, photoBytes ->
+            val service = workerService ?: return@execPunch
+            punching = true
+            punchStatusLabel = "Đang định vị GPS…"
             scope.launch {
                 try {
-                    val ctx = attContext
-                    val maxGpsAgeSeconds = ctx?.gpsPolicy?.maxGpsAgeSeconds ?: 60
-                    val maxAccuracyMeters = ctx?.gpsPolicy?.maxAccuracyMeters ?: 50
-                    val gpsResult = locationProvider.captureFreshFix(context, maxGpsAgeSeconds)
-                    val gps = gpsResult.getOrElse { err ->
-                        pendingCapturedPhotoBytes = photoBytes
-                        showEnableLocationButton = !locationProvider.isLocationEnabled(context)
-                        punchError = err.message ?: "Không lấy được vị trí GPS."
-                        return@launch
-                    }
-                    if (gps.accuracyMeters > maxAccuracyMeters) {
-                        val hasFine = bypassRuntimePermissionsInTest ||
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                        pendingCapturedPhotoBytes = photoBytes
-                        if (!hasFine) {
-                            showOpenAppSettingsButton = true
-                            punchError = "Chỉ mới cấp quyền vị trí gần đúng (sai số ${gps.accuracyMeters.toInt()} m > $maxAccuracyMeters m). Vui lòng mở Cài đặt và bật Vị trí chính xác."
-                        } else {
-                            punchError = "Tín hiệu GPS chưa đủ chính xác (${gps.accuracyMeters.toInt()} m > $maxAccuracyMeters m). Vui lòng ra khu vực thoáng và lấy lại GPS."
-                        }
-                        return@launch
-                    }
-                    punchStatusLabel = "Đang gửi chấm công…"
-                    val req = WorkerAttendancePunchRequest(
-                        clientRequestId = UUID.randomUUID().toString(),
-                        punchType = punchType,
-                        latitude = gps.latitude,
-                        longitude = gps.longitude,
-                        accuracyMeters = gps.accuracyMeters,
-                        gpsCapturedAtUtc = gps.capturedAtIsoUtc,
-                        entryId = entryId,
-                        pairedCheckinId = pairedCheckinId,
-                        photoJpegBytes = photoBytes
-                    )
-                    submitPunchRequest(service, req, photoBytes)
+                    runPunchWithLocationAndPhoto(service, punchType, entryId, pairedCheckinId, photoBytes)
                 } finally {
                     punching = false
                 }
@@ -443,17 +451,30 @@ fun WorkerAttendanceScreen(
             punchError = "Đã hủy chụp ảnh chấm công."
             return@rememberLauncherForActivityResult
         }
+        val service = workerService ?: run {
+            runCatching { file.delete() }
+            return@rememberLauncherForActivityResult
+        }
+        punching = true
+        punchStatusLabel = "Đang xử lý ảnh…"
+        punchError = null
+        punchResult = null
         scope.launch {
-            val prepared = photoPreparer.readAndCompressJpeg(file)
-            prepared.onSuccess { bytes ->
-                executePunchWithLocationAndPhoto(
+            try {
+                val prepared = photoPreparer.readAndCompressJpeg(file)
+                val bytes = prepared.getOrElse { err ->
+                    punchError = err.message ?: "Không đọc được ảnh chấm công."
+                    return@launch
+                }
+                runPunchWithLocationAndPhoto(
+                    service,
                     pendingPunchTypeForCapture,
                     pendingEntryIdForCapture,
                     pendingPairedCheckinIdForCapture,
                     bytes
                 )
-            }.onFailure { err ->
-                punchError = err.message ?: "Không đọc được ảnh chấm công."
+            } finally {
+                punching = false
             }
         }
     }
