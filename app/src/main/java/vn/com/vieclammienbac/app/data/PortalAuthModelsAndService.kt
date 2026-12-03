@@ -89,9 +89,9 @@ object PortalRouteGuard {
         )
         actor.isWorker -> listOf(
             PortalAppTab.JOBS,
+            PortalAppTab.WORKER_PAYROLL,
             PortalAppTab.WORKER_ATTENDANCE,
             PortalAppTab.WORKER_EPISODES,
-            PortalAppTab.WORKER_PAYROLL,
             PortalAppTab.WORKER_PROFILE
         )
         actor.isVendor -> listOf(
@@ -112,7 +112,7 @@ object PortalRouteGuard {
 
     fun defaultLandingTab(actor: PortalActor?): PortalAppTab = when {
         actor == null -> PortalAppTab.JOBS
-        actor.isWorker -> PortalAppTab.WORKER_PROFILE
+        actor.isWorker -> PortalAppTab.WORKER_ATTENDANCE
         actor.isVendor -> PortalAppTab.PARTNER_RECRUITMENT
         actor.isCollaborator -> PortalAppTab.PARTNER_PROFILE
         else -> PortalAppTab.JOBS

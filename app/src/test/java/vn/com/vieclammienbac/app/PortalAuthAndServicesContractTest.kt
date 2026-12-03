@@ -210,6 +210,17 @@ class PortalAuthAndServicesContractTest {
         )
 
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(worker).first())
+        assertEquals(
+            listOf(
+                PortalAppTab.JOBS,
+                PortalAppTab.WORKER_PAYROLL,
+                PortalAppTab.WORKER_ATTENDANCE,
+                PortalAppTab.WORKER_EPISODES,
+                PortalAppTab.WORKER_PROFILE
+            ),
+            PortalRouteGuard.tabsForRole(worker)
+        )
+        assertEquals(PortalAppTab.WORKER_ATTENDANCE, PortalRouteGuard.defaultLandingTab(worker))
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(vendor).first())
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(ctv).first())
 
@@ -354,14 +365,14 @@ class PortalAuthAndServicesContractTest {
     }
 
     @Test
-    fun mapPortalHttpError_mapsAllAttendanceCodesAndRetryPolicy() {
+    fun mapPortalHttpError_mapsAllAttendanceCodesAndHidesRawCodeFromUser() {
         val indeterminate = PortalHttpClient.mapPortalHttpError(
             503,
             """{"ok":false,"code":"WORKER_ATTENDANCE_COMMIT_INDETERMINATE"}"""
         )
         assertTrue(indeterminate.isRetryableSamePunch)
         assertFalse(indeterminate.isConflictReloadNeeded)
-        assertTrue(indeterminate.message.contains("Thử gửi lại (cùng lượt)"))
+        assertTrue(indeterminate.message.contains("Gửi lại"))
 
         val storageErr = PortalHttpClient.mapPortalHttpError(
             503,
@@ -394,12 +405,71 @@ class PortalAuthAndServicesContractTest {
             val ex = PortalHttpClient.mapPortalHttpError(409, """{"ok":false,"code":"$code"}""")
             assertFalse("409 $code must NOT retry same punch", ex.isRetryableSamePunch)
             assertTrue("409 $code must trigger context reload", ex.isConflictReloadNeeded)
-            assertFalse(ex.message.startsWith("Yêu cầu thất bại"))
+            assertFalse(ex.message.contains(code))
         }
 
         val tooLarge = PortalHttpClient.mapPortalHttpError(413, """{"ok":false,"code":"WORKER_ATTENDANCE_INVALID"}""")
         assertFalse(tooLarge.isRetryableSamePunch)
         assertTrue(tooLarge.message.contains("vượt quá dung lượng"))
+
+        val unknownFallback = PortalHttpClient.mapPortalHttpError(500, """{"ok":false,"code":"RAW_INTERNAL_SQL_ERR"}""")
+        assertFalse("User-facing message must not expose raw backend code", unknownFallback.message.contains("RAW_INTERNAL_SQL_ERR"))
+        assertEquals("RAW_INTERNAL_SQL_ERR", unknownFallback.backendCode)
+    }
+
+    @Test
+    fun portalHttpClient_multipartUses90sHttp11AndAttachesNonPiiDiagnostic() = runBlocking {
+        val defaultClient = PortalHttpClient(baseUrl = "https://x-ai.click", cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.callTimeoutMillis)
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.readTimeoutMillis)
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.writeTimeoutMillis)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), defaultClient.multipartOkHttpClient.protocols)
+
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+        server.start()
+        servers.add(server)
+
+        val jar = HostScopedCookieJar(cipher = testCipher())
+        val shortOkHttp = okhttp3.OkHttpClient.Builder()
+            .readTimeout(150, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .cookieJar(jar)
+            .build()
+        val httpClient = PortalHttpClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            cookieJar = jar,
+            client = shortOkHttp
+        )
+        val service = WorkerPortalService(httpClient)
+        val ex = try {
+            service.recordAttendancePunch(
+                WorkerAttendancePunchRequest(
+                    clientRequestId = "66666666-6666-4666-8666-666666666666",
+                    punchType = "CHECK_IN",
+                    latitude = 21.314567,
+                    longitude = 105.681234,
+                    accuracyMeters = 10.0,
+                    gpsCapturedAtUtc = "2026-12-03T02:00:00.000Z",
+                    entryId = "99999999-9999-4999-8999-999999999999",
+                    photoJpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+                )
+            )
+            null
+        } catch (e: PortalApiException) {
+            e
+        }
+        assertNotNull(ex)
+        val diag = ex!!.diagnostic
+        assertNotNull(diag)
+        assertEquals("punch_upload", diag!!.step)
+        assertEquals("/api/worker/attendance/punch", diag.endpoint)
+        assertEquals(0, diag.httpStatus)
+        assertEquals("NETWORK_TIMEOUT", diag.backendErrorCode)
+        assertNotNull(diag.ioExceptionClass)
+        assertTrue((diag.payloadBytes ?: 0L) > 0L)
+        val line = diag.toNonPiiLine()
+        assertFalse(line.contains("21.314567"))
+        assertFalse(line.contains("105.681234"))
     }
 
     @Test

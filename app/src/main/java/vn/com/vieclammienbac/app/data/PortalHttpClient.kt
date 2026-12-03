@@ -3,6 +3,7 @@ package vn.com.vieclammienbac.app.data
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,6 +13,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -23,7 +25,10 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.security.KeyStore
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -370,12 +375,27 @@ class HostScopedCookieJar(
     }
 }
 
+data class HttpCallDiagnostic(
+    val timestampUtc: String,
+    val step: String,
+    val endpoint: String,
+    val durationMs: Long,
+    val httpStatus: Int,
+    val backendErrorCode: String?,
+    val ioExceptionClass: String?,
+    val payloadBytes: Long?
+) {
+    fun toNonPiiLine(): String =
+        "ts=$timestampUtc step=$step endpoint=$endpoint status=$httpStatus code=${backendErrorCode ?: "-"} ex=${ioExceptionClass ?: "-"} bytes=${payloadBytes ?: -1} dur=${durationMs}ms"
+}
+
 class PortalApiException(
     val statusCode: Int,
     val backendCode: String,
     val field: String? = null,
     val retryAfterSeconds: Int? = null,
     override val message: String,
+    val diagnostic: HttpCallDiagnostic? = null,
     cause: Throwable? = null
 ) : Exception(message, cause) {
     val isSessionExpired: Boolean
@@ -390,6 +410,17 @@ class PortalApiException(
         get() = statusCode == 0 || statusCode >= 500
     val isConflictReloadNeeded: Boolean
         get() = statusCode == 409
+
+    fun withDiagnostic(diag: HttpCallDiagnostic): PortalApiException =
+        if (diagnostic != null) this else PortalApiException(
+            statusCode = statusCode,
+            backendCode = backendCode,
+            field = field,
+            retryAfterSeconds = retryAfterSeconds,
+            message = message,
+            diagnostic = diag,
+            cause = cause
+        )
 }
 
 class PortalHttpClient(
@@ -405,6 +436,7 @@ class PortalHttpClient(
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            .pingInterval(20, TimeUnit.SECONDS)
             .cookieJar(cookieJar)
             .build()
     } else if (client.cookieJar == cookieJar) {
@@ -413,6 +445,17 @@ class PortalHttpClient(
         client.newBuilder()
             .cookieJar(cookieJar)
             .build()
+    }
+
+    internal val multipartOkHttpClient: OkHttpClient = if (client == null) {
+        okHttpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .callTimeout(90, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
+            .writeTimeout(90, TimeUnit.SECONDS)
+            .build()
+    } else {
+        okHttpClient
     }
 
     suspend fun getJson(pathWithQuery: String): JSONObject {
@@ -460,14 +503,22 @@ class PortalHttpClient(
         return executeJson(builder.build()).second
     }
 
-    suspend fun postMultipart(path: String, multipartBody: RequestBody): JSONObject {
+    suspend fun postMultipart(
+        path: String,
+        multipartBody: RequestBody,
+        step: String = "punch_upload"
+    ): JSONObject {
         val request = Request.Builder()
             .url(resolveUrl(path))
             .header("Accept", "application/json")
             .header("Origin", origin)
             .post(multipartBody)
             .build()
-        return executeJson(request).second
+        return executeJson(
+            request = request,
+            httpClient = multipartOkHttpClient,
+            step = step
+        ).second
     }
 
     suspend fun getBytes(pathWithQuery: String): ByteArray = withContext(Dispatchers.IO) {
@@ -476,7 +527,7 @@ class PortalHttpClient(
             .get()
             .header("Accept", "image/jpeg,image/png,image/webp,*/*")
             .build()
-        executeCall(request) { response ->
+        executeCall(request = request) { response ->
             if (!response.isSuccessful) {
                 throw mapPortalHttpError(
                     statusCode = response.code,
@@ -494,9 +545,11 @@ class PortalHttpClient(
 
     private suspend fun executeJson(
         request: Request,
-        allowEmptySuccess: Boolean = false
+        allowEmptySuccess: Boolean = false,
+        httpClient: OkHttpClient = okHttpClient,
+        step: String = "http_call"
     ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
-        executeCall(request) { response ->
+        executeCall(request = request, httpClient = httpClient, step = step) { response ->
             val bodyStr = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw mapPortalHttpError(
@@ -522,32 +575,87 @@ class PortalHttpClient(
         }
     }
 
-    private inline fun <T> executeCall(request: Request, onResponse: (okhttp3.Response) -> T): T {
+    private inline fun <T> executeCall(
+        request: Request,
+        httpClient: OkHttpClient = okHttpClient,
+        step: String = "http_call",
+        onResponse: (okhttp3.Response) -> T
+    ): T {
+        val startMs = System.currentTimeMillis()
+        val endpoint = request.url.encodedPath
+        val payloadBytes = runCatching { request.body?.contentLength() }.getOrNull()?.takeIf { it >= 0L }
         return try {
-            okHttpClient.newCall(request).execute().use(onResponse)
+            httpClient.newCall(request).execute().use(onResponse)
         } catch (e: CancellationException) {
             throw e
         } catch (e: PortalApiException) {
-            throw e
+            val diag = HttpCallDiagnostic(
+                timestampUtc = formatDiagnosticUtc(System.currentTimeMillis()),
+                step = step,
+                endpoint = endpoint,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                httpStatus = e.statusCode,
+                backendErrorCode = e.backendCode,
+                ioExceptionClass = null,
+                payloadBytes = payloadBytes
+            )
+            runCatching { Log.w(LOG_TAG, diag.toNonPiiLine()) }
+            throw e.withDiagnostic(diag)
         } catch (e: SocketTimeoutException) {
+            val diag = HttpCallDiagnostic(
+                timestampUtc = formatDiagnosticUtc(System.currentTimeMillis()),
+                step = step,
+                endpoint = endpoint,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                httpStatus = 0,
+                backendErrorCode = "NETWORK_TIMEOUT",
+                ioExceptionClass = e.javaClass.simpleName,
+                payloadBytes = payloadBytes
+            )
+            runCatching { Log.w(LOG_TAG, diag.toNonPiiLine()) }
             throw PortalApiException(
                 statusCode = 0,
                 backendCode = "NETWORK_TIMEOUT",
-                message = "Kết nối tới máy chủ quá thời gian chờ. Vui lòng thử lại.",
+                message = "Kết nối tới máy chủ quá thời gian chờ. Vui lòng bấm Gửi lại.",
+                diagnostic = diag,
                 cause = e
             )
         } catch (e: InterruptedIOException) {
+            val diag = HttpCallDiagnostic(
+                timestampUtc = formatDiagnosticUtc(System.currentTimeMillis()),
+                step = step,
+                endpoint = endpoint,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                httpStatus = 0,
+                backendErrorCode = "NETWORK_TIMEOUT",
+                ioExceptionClass = e.javaClass.simpleName,
+                payloadBytes = payloadBytes
+            )
+            runCatching { Log.w(LOG_TAG, diag.toNonPiiLine()) }
             throw PortalApiException(
                 statusCode = 0,
                 backendCode = "NETWORK_TIMEOUT",
-                message = "Kết nối tới máy chủ quá thời gian chờ. Vui lòng thử lại.",
+                message = "Kết nối tới máy chủ quá thời gian chờ. Vui lòng bấm Gửi lại.",
+                diagnostic = diag,
                 cause = e
             )
         } catch (e: IOException) {
+            val diag = HttpCallDiagnostic(
+                timestampUtc = formatDiagnosticUtc(System.currentTimeMillis()),
+                step = step,
+                endpoint = endpoint,
+                durationMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L),
+                httpStatus = 0,
+                backendErrorCode = "NETWORK_ERROR",
+                ioExceptionClass = e.javaClass.simpleName,
+                payloadBytes = payloadBytes
+            )
+            runCatching { Log.w(LOG_TAG, diag.toNonPiiLine()) }
             throw PortalApiException(
                 statusCode = 0,
                 backendCode = "NETWORK_ERROR",
-                message = "Mất kết nối mạng. Vui lòng kiểm tra Internet và thử lại.",
+                message = "Mất kết nối mạng. Vui lòng kiểm tra Internet và bấm Gửi lại.",
+                diagnostic = diag,
                 cause = e
             )
         }
@@ -567,8 +675,14 @@ class PortalHttpClient(
     }
 
     companion object {
+        private const val LOG_TAG = "VlmbPortalHttp"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
+
+        private fun formatDiagnosticUtc(epochMs: Long): String =
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date(epochMs))
 
         fun resolveOrigin(normalizedBaseUrl: String): String {
             val url = normalizedBaseUrl.toHttpUrlOrNull()
@@ -665,9 +779,9 @@ class PortalHttpClient(
                 code == "WORKER_ATTENDANCE_INVALID" ->
                     "Dữ liệu chấm công chưa hợp lệ. Vui lòng thử lại."
                 code == "WORKER_ATTENDANCE_COMMIT_INDETERMINATE" ->
-                    "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Thử gửi lại (cùng lượt) để tránh trùng ca."
+                    "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca."
                 code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE" ->
-                    "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Thử gửi lại (cùng lượt)."
+                    "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
                 statusCode == 429 ->
                     if (retryAfter != null) "Bạn thao tác quá nhanh. Vui lòng thử lại sau $retryAfter giây."
                     else "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."
@@ -676,7 +790,7 @@ class PortalHttpClient(
                 statusCode == 404 ->
                     "Không tìm thấy dữ liệu hoặc chức năng chưa được bật."
                 else ->
-                    "Yêu cầu thất bại ($code). Vui lòng thử lại sau."
+                    "Không thể thực hiện yêu cầu lúc này. Vui lòng thử lại sau."
             }
             return PortalApiException(
                 statusCode = statusCode,

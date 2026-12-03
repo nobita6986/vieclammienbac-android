@@ -246,6 +246,7 @@ class VlmbAppRobolectricTest {
             ),
             PortalRouteGuard.tabsForRole(null).map { it.route to it.label }
         )
+        assertEquals(PortalAppTab.JOBS, PortalRouteGuard.defaultLandingTab(null))
 
         val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
         waitUntilOrFail("guest_public_job_card") {

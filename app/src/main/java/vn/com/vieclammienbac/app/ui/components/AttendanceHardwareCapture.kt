@@ -32,8 +32,21 @@ data class CapturedGpsFix(
     val latitude: Double,
     val longitude: Double,
     val accuracyMeters: Double,
-    val capturedAtIsoUtc: String
+    val capturedAtIsoUtc: String,
+    val capturedAtEpochMs: Long = parseUtcIsoEpochMs(capturedAtIsoUtc)
 )
+
+internal fun parseUtcIsoEpochMs(isoUtc: String): Long {
+    val trimmed = isoUtc.trim()
+    val patterns = arrayOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+    for (pattern in patterns) {
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(trimmed)
+        }.getOrNull()
+        if (parsed != null) return parsed.time
+    }
+    return 0L
+}
 
 interface AttendanceLocationProvider {
     fun isLocationEnabled(context: Context): Boolean = true
@@ -141,7 +154,8 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
                 latitude = resolved.latitude,
                 longitude = resolved.longitude,
                 accuracyMeters = resolved.accuracy.toDouble().coerceAtLeast(1.0),
-                capturedAtIsoUtc = formatUtcIso(safeTimestampMs)
+                capturedAtIsoUtc = formatUtcIso(safeTimestampMs),
+                capturedAtEpochMs = safeTimestampMs
             )
         )
     }
@@ -210,11 +224,13 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
 object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
 
     private const val MAX_DIM_PX = 1600
+    private const val FALLBACK_DIM_PX = 1280
     private const val MAX_RAW_FILE_BYTES = 60L * 1024L * 1024L
-    private const val TARGET_PHOTO_BYTES = 2 * 1024 * 1024
+    private const val TARGET_PHOTO_BYTES = 1_200 * 1024
     private const val HARD_MAX_PHOTO_BYTES = 10 * 1024 * 1024
     private const val STALE_TEMP_FILE_AGE_MS = 3_600_000L
     private val JPEG_QUALITIES = intArrayOf(85, 75, 65, 55)
+    private val FALLBACK_QUALITIES = intArrayOf(75, 65, 55)
 
     override fun createTempCaptureFile(context: Context): Pair<File, Uri> {
         val dir = File(context.cacheDir, "attendance_photos").apply { mkdirs() }
@@ -274,46 +290,54 @@ object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
             val oriented = applyExifOrientation(decoded, exifOrientation)
             if (oriented !== decoded) decoded.recycle()
 
-            val curMax = max(oriented.width, oriented.height)
-            val scaled = if (curMax > MAX_DIM_PX) {
-                val ratio = MAX_DIM_PX.toFloat() / curMax.toFloat()
-                Bitmap.createScaledBitmap(
-                    oriented,
-                    (oriented.width * ratio).toInt().coerceAtLeast(1),
-                    (oriented.height * ratio).toInt().coerceAtLeast(1),
-                    true
-                ).also { oriented.recycle() }
-            } else {
-                oriented
-            }
+            val scaled = scaleToMaxDim(oriented, MAX_DIM_PX)
+            if (scaled !== oriented) oriented.recycle()
 
+            var fallbackScaled: Bitmap? = null
             try {
-                val out = ByteArrayOutputStream()
-                var lastBytes: ByteArray? = null
-                for (quality in JPEG_QUALITIES) {
-                    out.reset()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                    val candidate = out.toByteArray()
-                    lastBytes = candidate
-                    if (candidate.size <= targetMaxBytes && isStrictBackendSafeJpeg(candidate)) {
-                        return@runCatching candidate
-                    }
+                var best = compressStepping(scaled, JPEG_QUALITIES, targetMaxBytes)
+                if (best.size > targetMaxBytes && max(scaled.width, scaled.height) > FALLBACK_DIM_PX) {
+                    fallbackScaled = scaleToMaxDim(scaled, FALLBACK_DIM_PX)
+                    best = compressStepping(fallbackScaled, FALLBACK_QUALITIES, targetMaxBytes)
                 }
-                val finalBytes = lastBytes
-                require(
-                    finalBytes != null &&
-                        finalBytes.size <= HARD_MAX_PHOTO_BYTES &&
-                        isStrictBackendSafeJpeg(finalBytes)
-                ) {
+                require(best.size <= HARD_MAX_PHOTO_BYTES && isStrictBackendSafeJpeg(best)) {
                     "Định dạng ảnh JPEG không hợp lệ hoặc vượt quá giới hạn dung lượng."
                 }
-                finalBytes
+                best
             } finally {
+                fallbackScaled?.let { if (it !== scaled) it.recycle() }
                 scaled.recycle()
             }
         } finally {
             runCatching { file.delete() }
         }
+    }
+
+    private fun scaleToMaxDim(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val curMax = max(bitmap.width, bitmap.height)
+        if (curMax <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / curMax.toFloat()
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+    }
+
+    private fun compressStepping(bitmap: Bitmap, qualities: IntArray, targetMaxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        var lastBytes = ByteArray(0)
+        for (quality in qualities) {
+            out.reset()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            val candidate = out.toByteArray()
+            lastBytes = candidate
+            if (candidate.size <= targetMaxBytes && isStrictBackendSafeJpeg(candidate)) {
+                return candidate
+            }
+        }
+        return lastBytes
     }
 
     internal fun isStrictBackendSafeJpeg(bytes: ByteArray): Boolean {

@@ -208,6 +208,29 @@ class PortalRoleFlowsRobolectricTest {
                             }
                             """.trimIndent()
                         )
+                    path == "/api/worker/attendance/context" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "worker_account_id": "wa-1",
+                              "server_now": "2026-12-03T02:00:00Z",
+                              "today_vn": "2026-12-03",
+                              "selection_required": false,
+                              "h_max_hours": 16,
+                              "photo_required": false,
+                              "gps_policy": {"max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60},
+                              "eligible_episodes": [],
+                              "ineligible_episodes": [],
+                              "open_shift": null,
+                              "stale_open_shift": null
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/attendance/history") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"has_more":false,"items":[]}""")
                     path == "/api/worker/profile" -> MockResponse()
                         .setResponseCode(200)
                         .setBody(
@@ -272,6 +295,22 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("hrp12345")
         composeTestRule.onNodeWithTag("login_submit_button").performClick()
 
+        // Worker lands on Chấm công (middle tab) right after login
+        waitUntilOrFail("vlmb_attendance_screen") {
+            composeTestRule.onAllNodes(hasTestTag("vlmb_attendance_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
+        val jobsLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").fetchSemanticsNode().boundsInRoot.left
+        val payrollLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").fetchSemanticsNode().boundsInRoot.left
+        val attendanceLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").fetchSemanticsNode().boundsInRoot.left
+        val historyLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").fetchSemanticsNode().boundsInRoot.left
+        val profileLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").fetchSemanticsNode().boundsInRoot.left
+        assertTrue(
+            "Expected worker nav order Việc làm -> Bảng lương -> Chấm công -> Lịch sử -> Hồ sơ",
+            jobsLeft < payrollLeft && payrollLeft < attendanceLeft && attendanceLeft < historyLeft && historyLeft < profileLeft
+        )
+
+        // Profile tab -> displays worker identity + voluntary password notice
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
         waitUntilOrFail("worker_profile_screen") {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
@@ -335,6 +374,7 @@ class PortalRoleFlowsRobolectricTest {
         val requestedPaths = CopyOnWriteArrayList<String>()
         val punchRequestIds = CopyOnWriteArrayList<String>()
         var failNextPunch = true
+        var historyFetchCount = 0
 
         val server = startLoopbackServer(object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -369,26 +409,29 @@ class PortalRoleFlowsRobolectricTest {
                             }
                             """.trimIndent()
                         )
-                    path.startsWith("/api/worker/attendance/history") -> MockResponse()
-                        .setResponseCode(200)
-                        .setBody(
-                            """
-                            {
-                              "ok": true,
-                              "has_more": false,
-                              "items": [{
-                                "event_id": "ev-expired-60d",
-                                "checkout_event_id": null,
-                                "project": "Luxshare ICT",
-                                "recorded_at": "2026-09-01T08:00:00Z",
-                                "checkout_at": "2026-09-01T17:00:00Z",
-                                "checkin_photo_state": "EXPIRED",
-                                "checkout_photo_state": "NONE",
-                                "status": "COMPLETED"
-                              }]
-                            }
-                            """.trimIndent()
-                        )
+                    path.startsWith("/api/worker/attendance/history") -> {
+                        historyFetchCount++
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "has_more": false,
+                                  "items": [{
+                                    "event_id": "ev-expired-60d",
+                                    "checkout_event_id": null,
+                                    "project": "Luxshare ICT",
+                                    "recorded_at": "2026-09-01T08:00:00Z",
+                                    "checkout_at": "2026-09-01T17:00:00Z",
+                                    "checkin_photo_state": "EXPIRED",
+                                    "checkout_photo_state": "NONE",
+                                    "status": "COMPLETED"
+                                  }]
+                                }
+                                """.trimIndent()
+                            )
+                    }
                     path == "/api/worker/attendance/punch" && request.method == "POST" -> {
                         val raw = request.body.readUtf8()
                         val metaMatch = Regex("client_request_id\"\\s*:\\s*\"([^\"]+)\"").find(raw)
@@ -432,8 +475,17 @@ class PortalRoleFlowsRobolectricTest {
         }
 
         waitUntilOrFail("attendance_shift_ev-expired-60d", debugInfo = { "requestedPaths=$requestedPaths" }) {
-            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-expired-60d")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_gps_ready_badge")).fetchSemanticsNodes().isNotEmpty()
         }
+
+        // Proactive GPS badge is distinct from server punch confirmation, and UI uses natural Vietnamese without technical jargon
+        composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_punch_success_box").assertDoesNotExist()
+        composeTestRule.onNodeWithText("CHẤM CÔNG", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ghi giờ vào", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("CHECK_IN", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("<=", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
         // Expired photo shows notice cleanly and NEVER fetches photo API
         composeTestRule.onNodeWithTag("attendance_photo_expired_notice_ev-expired-60d").assertIsDisplayed()
@@ -441,7 +493,7 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("attendance_photo_in_ev-expired-60d").assertDoesNotExist()
         assertFalse(requestedPaths.any { it.contains("/api/worker/attendance/photos/") })
 
-        // 400 OUT_OF_RADIUS -> shows radius explanation, NEVER shows "Thử gửi lại (cùng lượt)", allows fresh GPS retry
+        // 400 OUT_OF_RADIUS -> shows radius explanation, NEVER shows "Gửi lại" same-request button, allows fresh GPS retry
         composeTestRule.onNodeWithTag("attendance_punch_button").performClick()
         waitUntilOrFail("attendance_punch_error_box", debugInfo = { "requestedPaths=$requestedPaths" }) {
             composeTestRule.onAllNodes(hasTestTag("attendance_punch_error_box")).fetchSemanticsNodes().isNotEmpty()
@@ -453,10 +505,11 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").assertDoesNotExist()
         composeTestRule.onNodeWithTag("attendance_retry_gps_button").assertIsDisplayed()
 
-        // Retaking GPS sends a NEW client_request_id while reusing the captured photo
+        // Retaking GPS sends a NEW client_request_id while reusing the captured photo, then reloads history
         composeTestRule.onNodeWithTag("attendance_retry_gps_button").performClick()
         waitUntilOrFail("attendance_punch_success_box", debugInfo = { "requestedPaths=$requestedPaths" }) {
-            composeTestRule.onAllNodes(hasTestTag("attendance_punch_success_box")).fetchSemanticsNodes().isNotEmpty()
+            historyFetchCount >= 2 &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_punch_success_box")).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals(2, punchRequestIds.size)
         assertTrue("Fresh GPS retry must generate new client_request_id", punchRequestIds[0] != punchRequestIds[1])
@@ -565,15 +618,16 @@ class PortalRoleFlowsRobolectricTest {
             composeTestRule.onAllNodes(hasTestTag("attendance_retry_same_request_button")).fetchSemanticsNodes().isNotEmpty()
         }
 
-        // Attempt 2: 503 WORKER_ATTENDANCE_COMMIT_INDETERMINATE -> keeps same-request retry
+        // Attempt 2: 503 WORKER_ATTENDANCE_COMMIT_INDETERMINATE -> keeps same-request retry ("Gửi lại")
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").performClick()
         waitUntilOrFail("attendance_indeterminate_503") {
             serverReceivedCount >= 2 &&
                 composeTestRule.onAllNodesWithText(
-                    "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Thử gửi lại (cùng lượt) để tránh trùng ca.",
+                    "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca.",
                     useUnmergedTree = true
                 ).fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.onNodeWithText("Gửi lại", useUnmergedTree = true).assertIsDisplayed()
 
         // Attempt 3: Server returns replayed=true -> shows recorded_at in VN time and synced badge
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").performClick()
