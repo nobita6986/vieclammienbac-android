@@ -386,6 +386,10 @@ class PortalApiException(
         get() = statusCode == 410 || backendCode == "WORKER_ATTENDANCE_PHOTO_EXPIRED"
     val isNetworkError: Boolean
         get() = statusCode == 0
+    val isRetryableSamePunch: Boolean
+        get() = statusCode == 0 || statusCode >= 500
+    val isConflictReloadNeeded: Boolean
+        get() = statusCode == 409
 }
 
 class PortalHttpClient(
@@ -623,9 +627,11 @@ class PortalHttpClient(
                 code == "WORKER_ATTENDANCE_OUT_OF_RADIUS" ->
                     "Bạn đang ở ngoài phạm vi 200 m của dự án nên chưa thể chấm công."
                 code == "WORKER_ATTENDANCE_GPS_ACCURACY_TOO_POOR" ->
-                    "Tín hiệu GPS chưa đủ chính xác. Vui lòng ra khu vực thoáng và thử lại."
+                    "Tín hiệu GPS chưa đủ chính xác. Vui lòng ra khu vực thoáng và lấy lại vị trí."
                 code == "WORKER_ATTENDANCE_GPS_STALE" || code == "WORKER_ATTENDANCE_GPS_FUTURE_TIMESTAMP" ->
                     "Dữ liệu vị trí GPS đã cũ hoặc lệch giờ. Vui lòng lấy lại vị trí mới."
+                code == "WORKER_ATTENDANCE_GPS_INVALID" ->
+                    "Dữ liệu tọa độ GPS không hợp lệ. Vui lòng lấy lại vị trí mới."
                 code == "WORKER_ATTENDANCE_PROJECT_LOCATION_UNCONFIRMED" ->
                     "Dự án chưa được xác nhận tọa độ chấm công."
                 code == "WORKER_ATTENDANCE_EPISODE_SELECTION_REQUIRED" ->
@@ -638,10 +644,30 @@ class PortalHttpClient(
                     "Không tìm thấy ca đang mở hợp lệ để chấm công Ra."
                 code == "WORKER_ATTENDANCE_SHIFT_PAIR_WINDOW_EXCEEDED" || code == "WORKER_ATTENDANCE_SHIFT_ALREADY_AUTO_CLOSED" ->
                     "Ca mở trước đó đã quá giới hạn thời gian ghép cặp."
+                code == "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH" ->
+                    "Dự án hiện tại không khớp với ca đang mở. Hệ thống sẽ tải lại trạng thái ca."
+                code == "WORKER_ATTENDANCE_PROJECT_CHANGED" ->
+                    "Dự án chấm công đã thay đổi. Vui lòng kiểm tra lại dự án trước khi chấm công."
+                code == "WORKER_ATTENDANCE_EPISODE_MISMATCH" ->
+                    "Đợt làm việc đã chọn không khớp với trạng thái hiện tại. Vui lòng kiểm tra lại."
                 code == "WORKER_ATTENDANCE_IDEMPOTENCY_CONFLICT" ->
-                    "Lượt chấm công này đã được ghi nhận trước đó với dữ liệu khác."
+                    "Lượt chấm công này đã được ghi nhận trước đó với dữ liệu khác. Hệ thống sẽ tải lại trạng thái mới nhất."
+                code == "WORKER_ATTENDANCE_CONFLICT" || code == "WORKER_ATTENDANCE_IMMUTABLE" ->
+                    "Trạng thái ca làm việc vừa thay đổi. Vui lòng kiểm tra lại trước khi thao tác."
+                code == "WORKER_ATTENDANCE_PHOTO_SIZE_MISMATCH" ->
+                    "Kích thước ảnh chấm công không khớp hoặc vượt quá giới hạn. Vui lòng chụp lại ảnh."
+                code == "WORKER_ATTENDANCE_PHOTO_SHA256_MISMATCH" ->
+                    "Dữ liệu ảnh chấm công bị lỗi khi truyền tải. Vui lòng chụp lại ảnh."
                 code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" ->
                     "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
+                statusCode == 413 ->
+                    "Ảnh chụp chấm công vượt quá dung lượng cho phép. Vui lòng chụp lại ảnh."
+                code == "WORKER_ATTENDANCE_INVALID" ->
+                    "Dữ liệu chấm công chưa hợp lệ. Vui lòng thử lại."
+                code == "WORKER_ATTENDANCE_COMMIT_INDETERMINATE" ->
+                    "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Thử gửi lại (cùng lượt) để tránh trùng ca."
+                code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE" ->
+                    "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Thử gửi lại (cùng lượt)."
                 statusCode == 429 ->
                     if (retryAfter != null) "Bạn thao tác quá nhanh. Vui lòng thử lại sau $retryAfter giây."
                     else "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."

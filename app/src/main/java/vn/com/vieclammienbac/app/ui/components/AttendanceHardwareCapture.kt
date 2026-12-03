@@ -4,9 +4,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -34,7 +36,10 @@ data class CapturedGpsFix(
 )
 
 interface AttendanceLocationProvider {
+    fun isLocationEnabled(context: Context): Boolean = true
     suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix>
+    suspend fun captureFreshFix(context: Context, maxGpsAgeSeconds: Int): Result<CapturedGpsFix> =
+        captureFreshFix(context)
 }
 
 interface AttendancePhotoPreparer {
@@ -44,42 +49,84 @@ interface AttendancePhotoPreparer {
 
 object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
 
-    private const val FRESH_FIX_TIMEOUT_MS = 12_000L
-    private const val MAX_ACCEPTABLE_CACHE_AGE_MS = 45_000L
+    private const val PRIMARY_FIX_TIMEOUT_MS = 8_000L
+    private const val FALLBACK_FIX_TIMEOUT_MS = 4_000L
+    private const val SINGLE_PROVIDER_TIMEOUT_MS = 12_000L
+    private const val MAX_CACHE_CAP_MS = 45_000L
+    private const val CACHE_UPLOAD_BUFFER_MS = 15_000L
+
+    private fun enabledLocationProviders(manager: LocationManager): List<String> = buildList {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            runCatching { manager.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+        ) {
+            add(LocationManager.FUSED_PROVIDER)
+        }
+        if (runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            add(LocationManager.GPS_PROVIDER)
+        }
+        if (runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+            add(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    override fun isLocationEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+        return enabledLocationProviders(manager).isNotEmpty()
+    }
+
+    override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =
+        captureFreshFix(context, maxGpsAgeSeconds = 60)
 
     @SuppressLint("MissingPermission")
-    override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> {
+    override suspend fun captureFreshFix(context: Context, maxGpsAgeSeconds: Int): Result<CapturedGpsFix> =
+        captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = maxGpsAgeSeconds,
+            primaryTimeoutMs = PRIMARY_FIX_TIMEOUT_MS,
+            fallbackTimeoutMs = FALLBACK_FIX_TIMEOUT_MS,
+            singleTimeoutMs = SINGLE_PROVIDER_TIMEOUT_MS
+        )
+
+    @SuppressLint("MissingPermission")
+    internal suspend fun captureFreshFixInternal(
+        context: Context,
+        maxGpsAgeSeconds: Int = 60,
+        primaryTimeoutMs: Long = PRIMARY_FIX_TIMEOUT_MS,
+        fallbackTimeoutMs: Long = FALLBACK_FIX_TIMEOUT_MS,
+        singleTimeoutMs: Long = SINGLE_PROVIDER_TIMEOUT_MS
+    ): Result<CapturedGpsFix> {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             ?: return Result.failure(IllegalStateException("Thiết bị không hỗ trợ dịch vụ định vị GPS."))
 
-        val enabledProviders = buildList {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                manager.isProviderEnabled(LocationManager.FUSED_PROVIDER)
-            ) {
-                add(LocationManager.FUSED_PROVIDER)
-            }
-            if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                add(LocationManager.GPS_PROVIDER)
-            }
-            if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                add(LocationManager.NETWORK_PROVIDER)
-            }
-        }
+        val enabledProviders = enabledLocationProviders(manager)
         if (enabledProviders.isEmpty()) {
             return Result.failure(
                 IllegalStateException("Vui lòng bật Vị trí (GPS) trên điện thoại để chấm công.")
             )
         }
 
-        val fresh = withTimeoutOrNull(FRESH_FIX_TIMEOUT_MS) {
-            requestCurrentLocationFromBestProvider(context, manager, enabledProviders)
+        val primary = enabledProviders.first()
+        val hasNetworkFallback = LocationManager.NETWORK_PROVIDER in enabledProviders &&
+            primary != LocationManager.NETWORK_PROVIDER
+        val resolvedPrimaryTimeoutMs = if (hasNetworkFallback) primaryTimeoutMs else singleTimeoutMs
+
+        var fresh = requestProviderWithTimeout(context, manager, primary, resolvedPrimaryTimeoutMs)
+            ?.takeUnless { it.latitude == 0.0 && it.longitude == 0.0 }
+        if (fresh == null && hasNetworkFallback) {
+            fresh = requestProviderWithTimeout(context, manager, LocationManager.NETWORK_PROVIDER, fallbackTimeoutMs)
+                ?.takeUnless { it.latitude == 0.0 && it.longitude == 0.0 }
         }
+
+        val safePolicyAgeMs = maxGpsAgeSeconds.coerceAtLeast(1) * 1000L
+        val maxCacheAgeMs = (safePolicyAgeMs - CACHE_UPLOAD_BUFFER_MS)
+            .coerceIn(5_000L, MAX_CACHE_CAP_MS)
+            .coerceAtMost(safePolicyAgeMs)
 
         val resolved = fresh ?: enabledProviders
             .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
             .filter { loc ->
                 val ageMs = System.currentTimeMillis() - loc.time
-                ageMs in 0..MAX_ACCEPTABLE_CACHE_AGE_MS
+                !(loc.latitude == 0.0 && loc.longitude == 0.0) && ageMs in 0..maxCacheAgeMs
             }
             .minByOrNull { it.accuracy }
 
@@ -87,9 +134,6 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
             return Result.failure(
                 IllegalStateException("Không lấy được tọa độ GPS mới. Vui lòng ra nơi thoáng và thử lại.")
             )
-        }
-        if (resolved.latitude == 0.0 && resolved.longitude == 0.0) {
-            return Result.failure(IllegalStateException("Tọa độ GPS không hợp lệ."))
         }
         val safeTimestampMs = resolved.time.takeIf { it > 0L } ?: System.currentTimeMillis()
         return Result.success(
@@ -102,20 +146,28 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
         )
     }
 
-    @SuppressLint("MissingPermission")
-    private suspend fun requestCurrentLocationFromBestProvider(
+    private suspend fun requestProviderWithTimeout(
         context: Context,
         manager: LocationManager,
-        providers: List<String>
+        provider: String,
+        timeoutMs: Long
+    ): Location? = withTimeoutOrNull(timeoutMs) {
+        requestCurrentLocationFromProvider(context, manager, provider)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun requestCurrentLocationFromProvider(
+        context: Context,
+        manager: LocationManager,
+        provider: String
     ): Location? {
-        val primary = providers.first()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return suspendCancellableCoroutine { cont ->
                 val signal = CancellationSignal()
                 cont.invokeOnCancellation { signal.cancel() }
                 runCatching {
                     manager.getCurrentLocation(
-                        primary,
+                        provider,
                         signal,
                         context.mainExecutor
                     ) { loc ->
@@ -141,7 +193,7 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
             }
             cont.invokeOnCancellation { runCatching { manager.removeUpdates(listener) } }
             runCatching {
-                manager.requestSingleUpdate(primary, listener, Looper.getMainLooper())
+                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
             }.onFailure {
                 if (cont.isActive) cont.resume(null)
             }
@@ -158,11 +210,21 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
 object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
 
     private const val MAX_DIM_PX = 1600
-    private const val JPEG_QUALITY = 82
+    private const val MAX_RAW_FILE_BYTES = 60L * 1024L * 1024L
+    private const val TARGET_PHOTO_BYTES = 2 * 1024 * 1024
+    private const val HARD_MAX_PHOTO_BYTES = 10 * 1024 * 1024
+    private const val STALE_TEMP_FILE_AGE_MS = 3_600_000L
+    private val JPEG_QUALITIES = intArrayOf(85, 75, 65, 55)
 
     override fun createTempCaptureFile(context: Context): Pair<File, Uri> {
         val dir = File(context.cacheDir, "attendance_photos").apply { mkdirs() }
-        val file = File(dir, "punch_${System.currentTimeMillis()}.jpg")
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { stale ->
+            if (stale.isFile && now - stale.lastModified() > STALE_TEMP_FILE_AGE_MS) {
+                runCatching { stale.delete() }
+            }
+        }
+        val file = File(dir, "punch_$now.jpg")
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
@@ -172,12 +234,33 @@ object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
     }
 
     override suspend fun readAndCompressJpeg(file: File): Result<ByteArray> = withContext(Dispatchers.IO) {
-        runCatching {
+        compressJpegInternal(file, TARGET_PHOTO_BYTES)
+    }
+
+    internal fun compressJpegInternal(
+        file: File,
+        targetMaxBytes: Int = TARGET_PHOTO_BYTES
+    ): Result<ByteArray> = runCatching {
+        try {
             require(file.exists() && file.length() > 0L) {
                 "Không tìm thấy ảnh đã chụp. Vui lòng chụp lại."
             }
+            require(file.length() <= MAX_RAW_FILE_BYTES) {
+                "Ảnh chụp quá lớn (vượt quá 60 MB). Vui lòng chụp lại."
+            }
+            val exifOrientation = runCatching {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+                "Ảnh chụp không hợp lệ. Vui lòng chụp lại."
+            }
+
             var inSample = 1
             val maxSide = max(bounds.outWidth, bounds.outHeight)
             if (maxSide > MAX_DIM_PX) {
@@ -188,31 +271,81 @@ object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
             val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
             val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
                 ?: throw IllegalStateException("Ảnh chụp không hợp lệ.")
-            val scaled = try {
-                val curMax = max(decoded.width, decoded.height)
-                if (curMax > MAX_DIM_PX) {
-                    val ratio = MAX_DIM_PX.toFloat() / curMax.toFloat()
-                    Bitmap.createScaledBitmap(
-                        decoded,
-                        (decoded.width * ratio).toInt().coerceAtLeast(1),
-                        (decoded.height * ratio).toInt().coerceAtLeast(1),
-                        true
-                    )
-                } else {
-                    decoded
+            val oriented = applyExifOrientation(decoded, exifOrientation)
+            if (oriented !== decoded) decoded.recycle()
+
+            val curMax = max(oriented.width, oriented.height)
+            val scaled = if (curMax > MAX_DIM_PX) {
+                val ratio = MAX_DIM_PX.toFloat() / curMax.toFloat()
+                Bitmap.createScaledBitmap(
+                    oriented,
+                    (oriented.width * ratio).toInt().coerceAtLeast(1),
+                    (oriented.height * ratio).toInt().coerceAtLeast(1),
+                    true
+                ).also { oriented.recycle() }
+            } else {
+                oriented
+            }
+
+            try {
+                val out = ByteArrayOutputStream()
+                var lastBytes: ByteArray? = null
+                for (quality in JPEG_QUALITIES) {
+                    out.reset()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    val candidate = out.toByteArray()
+                    lastBytes = candidate
+                    if (candidate.size <= targetMaxBytes && isStrictBackendSafeJpeg(candidate)) {
+                        return@runCatching candidate
+                    }
                 }
+                val finalBytes = lastBytes
+                require(
+                    finalBytes != null &&
+                        finalBytes.size <= HARD_MAX_PHOTO_BYTES &&
+                        isStrictBackendSafeJpeg(finalBytes)
+                ) {
+                    "Định dạng ảnh JPEG không hợp lệ hoặc vượt quá giới hạn dung lượng."
+                }
+                finalBytes
             } finally {
-                runCatching { file.delete() }
+                scaled.recycle()
             }
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            if (scaled !== decoded) scaled.recycle()
-            decoded.recycle()
-            val bytes = out.toByteArray()
-            require(bytes.size >= 4 && (bytes[0].toInt() and 0xFF) == 0xFF && (bytes[1].toInt() and 0xFF) == 0xD8) {
-                "Định dạng ảnh JPEG không hợp lệ."
-            }
-            bytes
+        } finally {
+            runCatching { file.delete() }
         }
+    }
+
+    internal fun isStrictBackendSafeJpeg(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        return (bytes[0].toInt() and 0xFF) == 0xFF &&
+            (bytes[1].toInt() and 0xFF) == 0xD8 &&
+            (bytes[2].toInt() and 0xFF) == 0xFF &&
+            (bytes[bytes.size - 2].toInt() and 0xFF) == 0xFF &&
+            (bytes[bytes.size - 1].toInt() and 0xFF) == 0xD9
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.setRotate(180f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.setRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.setRotate(-90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 }

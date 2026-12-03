@@ -1,5 +1,11 @@
 package vn.com.vieclammienbac.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.location.Location
+import android.location.LocationManager
+import android.media.ExifInterface
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -15,6 +21,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import vn.com.vieclammienbac.app.data.CookieCipher
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
@@ -33,7 +41,10 @@ import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.WorkerAccountInfo
 import vn.com.vieclammienbac.app.data.WorkerAttendancePunchRequest
 import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
 import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -206,6 +217,12 @@ class PortalAuthAndServicesContractTest {
         assertFalse(PortalAppTab.PARTNER_FINANCE in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_RECRUITMENT in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_WORKERS in ctvTabs)
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in ctvTabs)
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in PortalRouteGuard.tabsForRole(vendor))
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in PortalRouteGuard.tabsForRole(null))
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", null) is DeepLinkDecision.Denied)
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", vendor) is DeepLinkDecision.Denied)
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", ctv) is DeepLinkDecision.Denied)
 
         val denied = PortalRouteGuard.resolveDeepLink("/partner/finance", ctv)
         assertTrue(denied is DeepLinkDecision.Denied)
@@ -334,5 +351,137 @@ class PortalAuthAndServicesContractTest {
         assertNotNull(photoEx)
         assertTrue(photoEx!!.isExpiredPhoto)
         assertEquals("Ảnh chấm công chỉ hiển thị trong 60 ngày.", photoEx.message)
+    }
+
+    @Test
+    fun mapPortalHttpError_mapsAllAttendanceCodesAndRetryPolicy() {
+        val indeterminate = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"ok":false,"code":"WORKER_ATTENDANCE_COMMIT_INDETERMINATE"}"""
+        )
+        assertTrue(indeterminate.isRetryableSamePunch)
+        assertFalse(indeterminate.isConflictReloadNeeded)
+        assertTrue(indeterminate.message.contains("Thử gửi lại (cùng lượt)"))
+
+        val storageErr = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"ok":false,"code":"WORKER_ATTENDANCE_STORAGE_UNAVAILABLE"}"""
+        )
+        assertTrue(storageErr.isRetryableSamePunch)
+        assertTrue(storageErr.message.contains("gián đoạn"))
+
+        val nonRetryable400s = listOf(
+            "WORKER_ATTENDANCE_OUT_OF_RADIUS" to "200 m",
+            "WORKER_ATTENDANCE_GPS_INVALID" to "GPS",
+            "WORKER_ATTENDANCE_GPS_FUTURE_TIMESTAMP" to "lệch giờ",
+            "WORKER_ATTENDANCE_PHOTO_SIZE_MISMATCH" to "Kích thước ảnh",
+            "WORKER_ATTENDANCE_PHOTO_SHA256_MISMATCH" to "truyền tải"
+        )
+        nonRetryable400s.forEach { (code, expectedSnippet) ->
+            val ex = PortalHttpClient.mapPortalHttpError(400, """{"ok":false,"code":"$code"}""")
+            assertFalse("400 $code must NOT retry same punch", ex.isRetryableSamePunch)
+            assertFalse(ex.isConflictReloadNeeded)
+            assertTrue("Expected '$expectedSnippet' in '${ex.message}'", ex.message.contains(expectedSnippet))
+        }
+
+        val conflict409s = listOf(
+            "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH",
+            "WORKER_ATTENDANCE_PROJECT_CHANGED",
+            "WORKER_ATTENDANCE_EPISODE_MISMATCH",
+            "WORKER_ATTENDANCE_IDEMPOTENCY_CONFLICT"
+        )
+        conflict409s.forEach { code ->
+            val ex = PortalHttpClient.mapPortalHttpError(409, """{"ok":false,"code":"$code"}""")
+            assertFalse("409 $code must NOT retry same punch", ex.isRetryableSamePunch)
+            assertTrue("409 $code must trigger context reload", ex.isConflictReloadNeeded)
+            assertFalse(ex.message.startsWith("Yêu cầu thất bại"))
+        }
+
+        val tooLarge = PortalHttpClient.mapPortalHttpError(413, """{"ok":false,"code":"WORKER_ATTENDANCE_INVALID"}""")
+        assertFalse(tooLarge.isRetryableSamePunch)
+        assertTrue(tooLarge.message.contains("vượt quá dung lượng"))
+    }
+
+    @Test
+    fun defaultAttendancePhotoPreparer_rotatesExifValidatesJpegAndDeletesTempFile() = runBlocking {
+        val tempFile = File.createTempFile("vlmb_exif_test", ".jpg")
+        val srcBitmap = Bitmap.createBitmap(240, 120, Bitmap.Config.ARGB_8888)
+        FileOutputStream(tempFile).use { out ->
+            srcBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        srcBitmap.recycle()
+
+        ExifInterface(tempFile.absolutePath).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+
+        val result = DefaultAttendancePhotoPreparer.readAndCompressJpeg(tempFile)
+        assertTrue(result.isSuccess)
+        assertFalse("Temp photo file must be deleted after reading", tempFile.exists())
+
+        val bytes = result.getOrThrow()
+        assertTrue(DefaultAttendancePhotoPreparer.isStrictBackendSafeJpeg(bytes))
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertNotNull(decoded)
+        assertEquals(120, decoded!!.width)
+        assertEquals(240, decoded.height)
+        decoded.recycle()
+
+        val missing = DefaultAttendancePhotoPreparer.readAndCompressJpeg(tempFile)
+        assertTrue(missing.isFailure)
+    }
+
+    @Test
+    fun defaultAttendanceLocationProvider_checksEnabledAndRespectsPolicyMaxAge() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadow = Shadows.shadowOf(manager)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+        assertFalse(DefaultAttendanceLocationProvider.isLocationEnabled(context))
+        val disabledResult = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(disabledResult.isFailure)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        assertTrue(DefaultAttendanceLocationProvider.isLocationEnabled(context))
+
+        val now = System.currentTimeMillis()
+        val staleFor20sPolicy = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 21.314
+            longitude = 105.68
+            accuracy = 15f
+            time = now - 12_000L
+        }
+        shadow.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, staleFor20sPolicy)
+
+        // With maxGpsAgeSeconds = 20, maxCacheAgeMs = (20_000 - 15_000) = 5_000ms -> 12s old cache is rejected
+        val rejected = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 20,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(rejected.isFailure)
+
+        // With maxGpsAgeSeconds = 60, maxCacheAgeMs = 45_000ms -> 12s old network fallback cache succeeds
+        val accepted = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(accepted.isSuccess)
+        assertEquals(21.314, accepted.getOrThrow().latitude, 0.0001)
     }
 }
