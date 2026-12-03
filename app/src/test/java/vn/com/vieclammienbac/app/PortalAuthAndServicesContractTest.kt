@@ -1,5 +1,11 @@
 package vn.com.vieclammienbac.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.location.Location
+import android.location.LocationManager
+import android.media.ExifInterface
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -15,6 +21,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import vn.com.vieclammienbac.app.data.CookieCipher
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
@@ -33,7 +41,11 @@ import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.WorkerAccountInfo
 import vn.com.vieclammienbac.app.data.WorkerAttendancePunchRequest
 import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import java.io.File
+import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -199,6 +211,17 @@ class PortalAuthAndServicesContractTest {
         )
 
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(worker).first())
+        assertEquals(
+            listOf(
+                PortalAppTab.JOBS,
+                PortalAppTab.WORKER_PAYROLL,
+                PortalAppTab.WORKER_ATTENDANCE,
+                PortalAppTab.WORKER_EPISODES,
+                PortalAppTab.WORKER_PROFILE
+            ),
+            PortalRouteGuard.tabsForRole(worker)
+        )
+        assertEquals(PortalAppTab.WORKER_ATTENDANCE, PortalRouteGuard.defaultLandingTab(worker))
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(vendor).first())
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(ctv).first())
 
@@ -206,6 +229,12 @@ class PortalAuthAndServicesContractTest {
         assertFalse(PortalAppTab.PARTNER_FINANCE in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_RECRUITMENT in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_WORKERS in ctvTabs)
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in ctvTabs)
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in PortalRouteGuard.tabsForRole(vendor))
+        assertFalse(PortalAppTab.WORKER_ATTENDANCE in PortalRouteGuard.tabsForRole(null))
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", null) is DeepLinkDecision.Denied)
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", vendor) is DeepLinkDecision.Denied)
+        assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", ctv) is DeepLinkDecision.Denied)
 
         val denied = PortalRouteGuard.resolveDeepLink("/partner/finance", ctv)
         assertTrue(denied is DeepLinkDecision.Denied)
@@ -334,5 +363,249 @@ class PortalAuthAndServicesContractTest {
         assertNotNull(photoEx)
         assertTrue(photoEx!!.isExpiredPhoto)
         assertEquals("Ảnh chấm công chỉ hiển thị trong 60 ngày.", photoEx.message)
+    }
+
+    @Test
+    fun mapPortalHttpError_mapsAllAttendanceCodesAndHidesRawCodeFromUser() {
+        val indeterminate = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"ok":false,"code":"WORKER_ATTENDANCE_COMMIT_INDETERMINATE"}"""
+        )
+        assertTrue(indeterminate.isRetryableSamePunch)
+        assertFalse(indeterminate.isConflictReloadNeeded)
+        assertTrue(indeterminate.message.contains("Gửi lại"))
+
+        val storageErr = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"ok":false,"code":"WORKER_ATTENDANCE_STORAGE_UNAVAILABLE"}"""
+        )
+        assertTrue(storageErr.isRetryableSamePunch)
+        assertTrue(storageErr.message.contains("gián đoạn"))
+
+        val nonRetryable400s = listOf(
+            "WORKER_ATTENDANCE_OUT_OF_RADIUS" to "200 m",
+            "WORKER_ATTENDANCE_GPS_INVALID" to "GPS",
+            "WORKER_ATTENDANCE_GPS_FUTURE_TIMESTAMP" to "lệch giờ",
+            "WORKER_ATTENDANCE_PHOTO_SIZE_MISMATCH" to "Kích thước ảnh",
+            "WORKER_ATTENDANCE_PHOTO_SHA256_MISMATCH" to "truyền tải"
+        )
+        nonRetryable400s.forEach { (code, expectedSnippet) ->
+            val ex = PortalHttpClient.mapPortalHttpError(400, """{"ok":false,"code":"$code"}""")
+            assertFalse("400 $code must NOT retry same punch", ex.isRetryableSamePunch)
+            assertFalse(ex.isConflictReloadNeeded)
+            assertTrue("Expected '$expectedSnippet' in '${ex.message}'", ex.message.contains(expectedSnippet))
+        }
+
+        val conflict409s = listOf(
+            "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH",
+            "WORKER_ATTENDANCE_PROJECT_CHANGED",
+            "WORKER_ATTENDANCE_EPISODE_MISMATCH",
+            "WORKER_ATTENDANCE_IDEMPOTENCY_CONFLICT"
+        )
+        conflict409s.forEach { code ->
+            val ex = PortalHttpClient.mapPortalHttpError(409, """{"ok":false,"code":"$code"}""")
+            assertFalse("409 $code must NOT retry same punch", ex.isRetryableSamePunch)
+            assertTrue("409 $code must trigger context reload", ex.isConflictReloadNeeded)
+            assertFalse(ex.message.contains(code))
+        }
+
+        val tooLarge = PortalHttpClient.mapPortalHttpError(413, """{"ok":false,"code":"WORKER_ATTENDANCE_INVALID"}""")
+        assertFalse(tooLarge.isRetryableSamePunch)
+        assertTrue(tooLarge.message.contains("vượt quá dung lượng"))
+
+        val unknownFallback = PortalHttpClient.mapPortalHttpError(500, """{"ok":false,"code":"RAW_INTERNAL_SQL_ERR"}""")
+        assertFalse("User-facing message must not expose raw backend code", unknownFallback.message.contains("RAW_INTERNAL_SQL_ERR"))
+        assertEquals("RAW_INTERNAL_SQL_ERR", unknownFallback.backendCode)
+    }
+
+    @Test
+    fun portalHttpClient_multipartUses90sHttp11AndAttachesNonPiiDiagnostic() = runBlocking {
+        val defaultClient = PortalHttpClient(baseUrl = "https://x-ai.click", cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.callTimeoutMillis)
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.readTimeoutMillis)
+        assertEquals(90_000, defaultClient.multipartOkHttpClient.writeTimeoutMillis)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), defaultClient.multipartOkHttpClient.protocols)
+
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+        server.start()
+        servers.add(server)
+
+        val jar = HostScopedCookieJar(cipher = testCipher())
+        val shortOkHttp = okhttp3.OkHttpClient.Builder()
+            .readTimeout(150, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .cookieJar(jar)
+            .build()
+        val httpClient = PortalHttpClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            cookieJar = jar,
+            client = shortOkHttp
+        )
+        val service = WorkerPortalService(httpClient)
+        val ex = try {
+            service.recordAttendancePunch(
+                WorkerAttendancePunchRequest(
+                    clientRequestId = "66666666-6666-4666-8666-666666666666",
+                    punchType = "CHECK_IN",
+                    latitude = 21.314567,
+                    longitude = 105.681234,
+                    accuracyMeters = 10.0,
+                    gpsCapturedAtUtc = "2026-12-03T02:00:00.000Z",
+                    entryId = "99999999-9999-4999-8999-999999999999",
+                    photoJpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+                )
+            )
+            null
+        } catch (e: PortalApiException) {
+            e
+        }
+        assertNotNull(ex)
+        val diag = ex!!.diagnostic
+        assertNotNull(diag)
+        assertEquals("punch_upload", diag!!.step)
+        assertEquals("/api/worker/attendance/punch", diag.endpoint)
+        assertEquals(0, diag.httpStatus)
+        assertEquals("NETWORK_TIMEOUT", diag.backendErrorCode)
+        assertNotNull(diag.ioExceptionClass)
+        assertTrue((diag.payloadBytes ?: 0L) > 0L)
+        val line = diag.toNonPiiLine()
+        assertFalse(line.contains("21.314567"))
+        assertFalse(line.contains("105.681234"))
+    }
+
+    @Test
+    fun defaultAttendancePhotoPreparer_rotatesExifValidatesJpegAndDeletesTempFile() = runBlocking {
+        val tempFile = File.createTempFile("vlmb_exif_test", ".jpg")
+        val srcBitmap = Bitmap.createBitmap(240, 120, Bitmap.Config.ARGB_8888)
+        FileOutputStream(tempFile).use { out ->
+            srcBitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        }
+        srcBitmap.recycle()
+
+        ExifInterface(tempFile.absolutePath).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+
+        val result = DefaultAttendancePhotoPreparer.readAndCompressJpeg(tempFile)
+        assertTrue(result.isSuccess)
+        assertFalse("Temp photo file must be deleted after reading", tempFile.exists())
+
+        val bytes = result.getOrThrow()
+        assertTrue(DefaultAttendancePhotoPreparer.isStrictBackendSafeJpeg(bytes))
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertNotNull(decoded)
+        assertEquals(120, decoded!!.width)
+        assertEquals(240, decoded.height)
+        decoded.recycle()
+
+        val missing = DefaultAttendancePhotoPreparer.readAndCompressJpeg(tempFile)
+        assertTrue(missing.isFailure)
+    }
+
+    @Test
+    fun defaultAttendanceLocationProvider_checksEnabledAndRespectsPolicyMaxAge() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadow = Shadows.shadowOf(manager)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, false)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, false)
+        assertFalse(DefaultAttendanceLocationProvider.isLocationEnabled(context))
+        val disabledResult = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(disabledResult.isFailure)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+        assertTrue(DefaultAttendanceLocationProvider.isLocationEnabled(context))
+
+        val now = System.currentTimeMillis()
+        val staleFor20sPolicy = Location(LocationManager.NETWORK_PROVIDER).apply {
+            latitude = 21.314
+            longitude = 105.68
+            accuracy = 15f
+            time = now - 12_000L
+        }
+        shadow.setLastKnownLocation(LocationManager.NETWORK_PROVIDER, staleFor20sPolicy)
+
+        // With maxGpsAgeSeconds = 20, maxCacheAgeMs = (20_000 - 15_000) = 5_000ms -> 12s old cache is rejected
+        val rejected = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 20,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(rejected.isFailure)
+
+        // With maxGpsAgeSeconds = 60, maxCacheAgeMs = 45_000ms -> 12s old network fallback cache succeeds
+        val accepted = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(accepted.isSuccess)
+        assertEquals(21.314, accepted.getOrThrow().latitude, 0.0001)
+    }
+
+    @Test
+    fun defaultAttendanceLocationProvider_prefersSharperGpsFixOverCoarse100mCache() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadow = Shadows.shadowOf(manager)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+        val now = System.currentTimeMillis()
+        shadow.setLastKnownLocation(
+            LocationManager.NETWORK_PROVIDER,
+            Location(LocationManager.NETWORK_PROVIDER).apply {
+                latitude = 21.300
+                longitude = 105.600
+                accuracy = 100f
+                time = now - 3_000L
+            }
+        )
+        shadow.setLastKnownLocation(
+            LocationManager.GPS_PROVIDER,
+            Location(LocationManager.GPS_PROVIDER).apply {
+                latitude = 21.315
+                longitude = 105.685
+                accuracy = 12f
+                time = now - 4_000L
+            }
+        )
+
+        val resolved = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            maxAccuracyMeters = 50,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(resolved.isSuccess)
+        val fix = resolved.getOrThrow()
+        assertEquals(21.315, fix.latitude, 0.0001)
+        assertEquals(12.0, fix.accuracyMeters, 0.1)
+    }
+
+    @Test
+    fun formatWorkerAccountStateVi_mapsBackendStatesForWorkers() {
+        assertEquals("Đang hoạt động", formatWorkerAccountStateVi("ACTIVE"))
+        assertEquals("Đang hoạt động", formatWorkerAccountStateVi(null))
+        assertEquals("Chờ kích hoạt", formatWorkerAccountStateVi("PENDING"))
+        assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("LOCKED"))
+        assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("SUSPENDED"))
+        assertEquals("Ngừng hoạt động", formatWorkerAccountStateVi("DISABLED"))
     }
 }

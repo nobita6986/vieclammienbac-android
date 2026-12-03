@@ -680,8 +680,8 @@ class PublicJobsPortalContractTest {
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.5.03122026", BuildConfig.VERSION_NAME)
-        assertEquals(5, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.12.03122026", BuildConfig.VERSION_NAME)
+        assertEquals(12, BuildConfig.VERSION_CODE)
 
         assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
         assertEquals(5, VlmbThemes.size)
@@ -716,13 +716,17 @@ class PublicJobsPortalContractTest {
         assertEquals(
             listOf(
                 PortalAppTab.JOBS,
+                PortalAppTab.WORKER_PAYROLL,
                 PortalAppTab.WORKER_ATTENDANCE,
                 PortalAppTab.WORKER_EPISODES,
-                PortalAppTab.WORKER_PAYROLL,
                 PortalAppTab.WORKER_PROFILE
             ),
             workerTabs
         )
+        assertEquals(PortalAppTab.WORKER_ATTENDANCE, PortalRouteGuard.defaultLandingTab(workerActor))
+        assertEquals(PortalAppTab.JOBS, PortalRouteGuard.defaultLandingTab(null))
+        assertEquals(PortalAppTab.PARTNER_RECRUITMENT, PortalRouteGuard.defaultLandingTab(vendorActor))
+        assertEquals(PortalAppTab.PARTNER_PROFILE, PortalRouteGuard.defaultLandingTab(ctvActor))
         assertEquals(
             listOf(
                 PortalAppTab.JOBS,
