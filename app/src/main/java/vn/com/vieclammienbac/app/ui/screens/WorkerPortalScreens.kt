@@ -1,0 +1,579 @@
+package vn.com.vieclammienbac.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import vn.com.vieclammienbac.app.data.PortalActor
+import vn.com.vieclammienbac.app.data.PortalApiException
+import vn.com.vieclammienbac.app.data.WorkerEpisodeDetail
+import vn.com.vieclammienbac.app.data.WorkerEpisodeSummary
+import vn.com.vieclammienbac.app.data.WorkerEpisodesPage
+import vn.com.vieclammienbac.app.data.WorkerPortalProfile
+import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
+import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
+import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
+import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
+import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
+import vn.com.vieclammienbac.app.ui.theme.SemanticColors
+import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
+import vn.com.vieclammienbac.app.ui.theme.tabularNums
+
+@Composable
+fun WorkerProfileScreen(
+    actor: PortalActor,
+    workerService: WorkerPortalService,
+    selectedThemeId: String,
+    onSelectTheme: (String) -> Unit,
+    onOpenChangePassword: () -> Unit,
+    onSessionExpired: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var profile by remember { mutableStateOf<WorkerPortalProfile?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(workerService, actor.appUserId, retryNonce) {
+        loading = true
+        errorMsg = null
+        try {
+            profile = workerService.fetchProfile()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không thể tải hồ sơ người lao động."
+        } finally {
+            loading = false
+        }
+    }
+
+    val activePalette = resolveVlmbPalette(selectedThemeId)
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("worker_profile_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = profile?.displayName ?: actor.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                }
+                VlmbStatusBadge(
+                    text = "Chỉ đọc",
+                    icon = Icons.Default.Lock,
+                    containerColor = SemanticColors.SurfaceSubtle,
+                    contentColor = SemanticColors.TextSecondary,
+                    borderColor = SemanticColors.SurfaceBorder
+                )
+            }
+
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp))
+            } else if (!errorMsg.isNullOrBlank()) {
+                Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = SemanticColors.ErrorText)
+                OutlinedButton(onClick = { retryNonce++ }, shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS)) {
+                    Text("Thử lại")
+                }
+            }
+
+            val p = profile
+            WorkerProfileInfoRow(
+                "CCCD",
+                p?.cccdPlain ?: actor.workerAccount?.cccdDisplay ?: p?.cccdMasked ?: "************"
+            )
+            WorkerProfileInfoRow("Trạng thái", p?.accountState ?: actor.workerAccount?.accountState ?: "ACTIVE")
+            WorkerProfileInfoRow(
+                "Hồ sơ đã xác minh",
+                "${p?.verifiedEpisodeCount ?: actor.workerAccount?.verifiedEpisodeCount ?: 0} đợt làm việc"
+            )
+            p?.activatedAt?.let { WorkerProfileInfoRow("Kích hoạt lúc", it.take(10)) }
+        }
+
+        if (actor.mustChangePassword) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                color = SemanticColors.InfoBg,
+                border = BorderStroke(1.dp, SemanticColors.InfoBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("worker_voluntary_password_notice")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Info, contentDescription = null, tint = SemanticColors.InfoText, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Bạn có thể tự nguyện đổi mật khẩu bất cứ lúc nào để bảo mật tài khoản.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.InfoText,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenChangePassword)
+                .testTag("worker_change_password_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.LockReset, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Đổi mật khẩu (Tự nguyện)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Cập nhật mật khẩu cá nhân của NLĐ", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp)
+                .testTag("account_theme_section"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PublicSectionHeading(title = "Chủ đề màu sắc")
+            VlmbThemeColorDotsRow(
+                selectedThemeId = activePalette.id,
+                onSelectTheme = onSelectTheme,
+                dotSize = 30.dp,
+                testTagPrefix = "account_theme_"
+            )
+            Text(
+                text = "Đang dùng: ${activePalette.name}",
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.TextSecondary
+            )
+        }
+
+        OutlinedButton(
+            onClick = onLogout,
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("worker_logout_button")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = SemanticColors.ErrorText, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Đăng xuất", fontWeight = FontWeight.Bold, color = SemanticColors.ErrorText)
+        }
+    }
+}
+
+@Composable
+private fun WorkerProfileInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
+        Text(value, style = MaterialTheme.typography.bodySmall.tabularNums(), fontWeight = FontWeight.SemiBold, color = SemanticColors.TextPrimary)
+    }
+}
+
+@Composable
+fun WorkerEpisodesScreen(
+    workerService: WorkerPortalService,
+    onSessionExpired: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var pageData by remember { mutableStateOf<WorkerEpisodesPage?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var page by remember { mutableIntStateOf(1) }
+    var selectedEntryId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(workerService, page) {
+        loading = true
+        errorMsg = null
+        try {
+            pageData = workerService.fetchEpisodes(page = page)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không thể tải lịch sử làm việc."
+        } finally {
+            loading = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("worker_episodes_screen")
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                PublicSectionHeading(title = "Lịch sử làm việc")
+            }
+            if (loading) {
+                item {
+                    Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (!errorMsg.isNullOrBlank()) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                        color = SemanticColors.ErrorBg,
+                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder)
+                    ) {
+                        Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, modifier = Modifier.padding(12.dp))
+                    }
+                }
+            } else {
+                val itemsList = pageData?.episodes.orEmpty()
+                if (itemsList.isEmpty()) {
+                    item {
+                        Text(
+                            text = "Chưa có lịch sử đợt làm việc nào được liên kết.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SemanticColors.TextSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                    }
+                } else {
+                    items(itemsList, key = { it.entryId }) { ep ->
+                        WorkerEpisodeRowCard(ep = ep, onClick = { selectedEntryId = ep.entryId })
+                    }
+                }
+            }
+        }
+    }
+
+    selectedEntryId?.let { entryId ->
+        WorkerEpisodeDetailDialog(
+            entryId = entryId,
+            workerService = workerService,
+            onSessionExpired = onSessionExpired,
+            onDismiss = { selectedEntryId = null }
+        )
+    }
+}
+
+@Composable
+private fun WorkerEpisodeRowCard(
+    ep: WorkerEpisodeSummary,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+            .testTag("worker_episode_${ep.entryId}"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = ep.projectName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            VlmbStatusBadge(
+                text = when (ep.employmentStatus) {
+                    "ON" -> "Đang làm"
+                    "OFF" -> "Đã nghỉ"
+                    else -> "Chờ xác nhận"
+                },
+                containerColor = if (ep.employmentStatus == "ON") SemanticColors.SuccessBg else SemanticColors.SurfaceSubtle,
+                contentColor = if (ep.employmentStatus == "ON") SemanticColors.SuccessText else SemanticColors.TextSecondary
+            )
+        }
+        Text(
+            text = "Mã NV: ${ep.employeeCode} · ${ep.laborTypeDisplay}",
+            style = MaterialTheme.typography.bodySmall.tabularNums(),
+            color = SemanticColors.TextSecondary
+        )
+        Text(
+            text = "Ngày vào làm: ${ep.firstWorkDate}",
+            style = MaterialTheme.typography.bodySmall.tabularNums(),
+            color = SemanticColors.TextMuted
+        )
+    }
+}
+
+@Composable
+private fun WorkerEpisodeDetailDialog(
+    entryId: String,
+    workerService: WorkerPortalService,
+    onSessionExpired: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var detail by remember(entryId) { mutableStateOf<WorkerEpisodeDetail?>(null) }
+    var loading by remember(entryId) { mutableStateOf(true) }
+    var errorMsg by remember(entryId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(entryId) {
+        loading = true
+        try {
+            detail = workerService.fetchEpisodeDetail(entryId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không thể tải chi tiết đợt làm việc."
+        } finally {
+            loading = false
+        }
+    }
+
+    VlmbSafeDialogShell(
+        title = detail?.projectName ?: "Chi tiết đợt làm việc",
+        subtitle = detail?.employeeCode,
+        onDismiss = onDismiss,
+        dialogTestTag = "worker_episode_detail_dialog",
+        footer = {
+            OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f).height(44.dp)) {
+                Text("Đóng")
+            }
+        }
+    ) {
+        if (loading) {
+            CircularProgressIndicator()
+        } else if (!errorMsg.isNullOrBlank()) {
+            Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText)
+        } else {
+            detail?.let { ep ->
+                WorkerProfileInfoRow("Họ tên", ep.displayName)
+                WorkerProfileInfoRow("Ngày vào làm", ep.firstWorkDate)
+                WorkerProfileInfoRow("Loại hình", ep.laborTypeDisplay)
+                ep.recruiterName?.let { WorkerProfileInfoRow("Nhân sự phụ trách", it) }
+                ep.phoneMasked?.let { WorkerProfileInfoRow("Số điện thoại", it) }
+                ep.addressMasked?.let { WorkerProfileInfoRow("Địa chỉ", it) }
+                HorizontalDivider(color = SemanticColors.SurfaceBorder)
+                Text("Lịch sử trạng thái", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                ep.employmentStatusHistory.forEach { ev ->
+                    Text(
+                        text = "• ${ev.status} (${ev.effectiveDate ?: ev.appliedAt.take(10)})",
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WorkerPayrollComingSoonScreen(
+    onBrowseJobs: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("vlmb_payroll_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Bảng lương & Lịch sử ứng lương",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    VlmbStatusBadge(
+                        text = "Chờ triển khai",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Text(
+                text = "Hai phân hệ Bảng lương hàng tháng và Lịch sử ứng lương dành cho NLĐ hiện đang ở trạng thái Chờ triển khai.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = SemanticColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .vlmbMutedTile()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Bảng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .vlmbMutedTile()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Lịch sử ứng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
+                }
+            }
+            OutlinedButton(
+                onClick = onBrowseJobs,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .testTag("payroll_browse_jobs_button")
+            ) {
+                Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Xem việc đang tuyển", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
