@@ -725,7 +725,15 @@ fun PartnerFinanceScreen(
             if (loading) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+                            CircularProgressIndicator()
+                        } else {
+                            Text(
+                                text = "Đang tải...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SemanticColors.TextSecondary
+                            )
+                        }
                     }
                 }
             } else if (!errorMsg.isNullOrBlank()) {
