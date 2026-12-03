@@ -108,9 +108,20 @@ class HostScopedCookieJar(
         val cookie: Cookie
     )
 
+    private data class StoredWorkerCccd(
+        val appUserId: String,
+        val cccdLast4: String,
+        val cccdPlain: String
+    )
+
     private val lock = Any()
     private var loaded = false
     private val store = LinkedHashMap<HostCookieKey, StoredCookie>()
+    private val workerCccds = LinkedHashMap<String, StoredWorkerCccd>()
+
+    private fun normalizeHost(baseUrlOrHost: String): String =
+        baseUrlOrHost.trim().toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
+            ?: baseUrlOrHost.trim().lowercase(Locale.ROOT)
 
     private fun ensureLoadedLocked() {
         if (loaded) return
@@ -118,8 +129,25 @@ class HostScopedCookieJar(
         val file = storageFile ?: return
         if (!file.exists() || !file.isFile || file.length() <= 0L) return
         try {
-            val plain = cipher.decrypt(file.readBytes()).toString(Charsets.UTF_8)
-            val arr = JSONArray(plain)
+            val plain = cipher.decrypt(file.readBytes()).toString(Charsets.UTF_8).trim()
+            val arr: JSONArray
+            if (plain.startsWith("{")) {
+                val root = JSONObject(plain)
+                arr = root.optJSONArray("cookies") ?: JSONArray()
+                val cccdsObj = root.optJSONObject("worker_cccds")
+                cccdsObj?.keys()?.forEach { hostKey ->
+                    val entry = cccdsObj.optJSONObject(hostKey) ?: return@forEach
+                    val normalizedHost = hostKey.trim().lowercase(Locale.ROOT)
+                    val appUserId = entry.optString("app_user_id", "").trim()
+                    val last4 = entry.optString("cccd_last4", "").trim()
+                    val plainCccd = entry.optString("cccd_plain", "").trim()
+                    if (normalizedHost.isNotEmpty() && appUserId.isNotEmpty() && plainCccd.isNotEmpty()) {
+                        workerCccds[normalizedHost] = StoredWorkerCccd(appUserId, last4, plainCccd)
+                    }
+                }
+            } else {
+                arr = JSONArray(plain)
+            }
             val now = nowMillis()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
@@ -145,6 +173,7 @@ class HostScopedCookieJar(
             }
         } catch (_: Exception) {
             store.clear()
+            workerCccds.clear()
             runCatching { file.delete() }
         }
     }
@@ -152,8 +181,7 @@ class HostScopedCookieJar(
     private fun persistLocked() {
         val file = storageFile ?: return
         val now = nowMillis()
-        val persistentItems = store.values.filter { it.cookie.persistent && it.cookie.expiresAt > now }
-        if (persistentItems.isEmpty() && store.isEmpty()) {
+        if (store.isEmpty() && workerCccds.isEmpty()) {
             runCatching { file.delete() }
             return
         }
@@ -174,8 +202,24 @@ class HostScopedCookieJar(
                 }
             )
         }
+        val cccdsJson = JSONObject().apply {
+            workerCccds.forEach { (host, entry) ->
+                put(
+                    host,
+                    JSONObject().apply {
+                        put("app_user_id", entry.appUserId)
+                        put("cccd_last4", entry.cccdLast4)
+                        put("cccd_plain", entry.cccdPlain)
+                    }
+                )
+            }
+        }
+        val payload = JSONObject().apply {
+            put("cookies", arr)
+            put("worker_cccds", cccdsJson)
+        }
         runCatching {
-            val encrypted = cipher.encrypt(arr.toString().toByteArray(Charsets.UTF_8))
+            val encrypted = cipher.encrypt(payload.toString().toByteArray(Charsets.UTF_8))
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeBytes(encrypted)
@@ -248,15 +292,52 @@ class HostScopedCookieJar(
         return loadForRequest(httpUrl).isNotEmpty()
     }
 
+    fun saveWorkerCccdForHost(
+        baseUrlOrHost: String,
+        appUserId: String,
+        cccdLast4: String,
+        cccdPlain: String
+    ) {
+        val targetHost = normalizeHost(baseUrlOrHost)
+        val cleanUserId = appUserId.trim()
+        val cleanPlain = cccdPlain.trim()
+        if (targetHost.isEmpty() || cleanUserId.isEmpty() || cleanPlain.isEmpty()) return
+        synchronized(lock) {
+            ensureLoadedLocked()
+            workerCccds[targetHost] = StoredWorkerCccd(cleanUserId, cccdLast4.trim(), cleanPlain)
+            persistLocked()
+        }
+    }
+
+    fun loadWorkerCccdForHost(
+        baseUrlOrHost: String,
+        appUserId: String,
+        cccdLast4: String
+    ): String? {
+        val targetHost = normalizeHost(baseUrlOrHost)
+        val cleanUserId = appUserId.trim()
+        if (targetHost.isEmpty() || cleanUserId.isEmpty()) return null
+        synchronized(lock) {
+            ensureLoadedLocked()
+            val stored = workerCccds[targetHost] ?: return null
+            if (stored.appUserId != cleanUserId) return null
+            val cleanLast4 = cccdLast4.trim()
+            if (cleanLast4.isNotEmpty() && stored.cccdLast4.isNotEmpty() && stored.cccdLast4 != cleanLast4) {
+                return null
+            }
+            return stored.cccdPlain
+        }
+    }
+
     fun clearHost(baseUrlOrHost: String) {
-        val targetHost = baseUrlOrHost.trim().toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT)
-            ?: baseUrlOrHost.trim().lowercase(Locale.ROOT)
+        val targetHost = normalizeHost(baseUrlOrHost)
         if (targetHost.isEmpty()) return
         synchronized(lock) {
             ensureLoadedLocked()
             val removed = store.keys.filter { it.host == targetHost }
             removed.forEach { store.remove(it) }
-            if (removed.isNotEmpty()) persistLocked()
+            val removedCccd = workerCccds.remove(targetHost) != null
+            if (removed.isNotEmpty() || removedCccd) persistLocked()
         }
     }
 
@@ -264,6 +345,7 @@ class HostScopedCookieJar(
         synchronized(lock) {
             loaded = true
             store.clear()
+            workerCccds.clear()
             storageFile?.let { runCatching { it.delete() } }
         }
     }

@@ -86,32 +86,32 @@ class PortalAuthAndServicesContractTest {
     @Test
     fun authLoginAndChangePassword_preserveLeadingZeroCccdAndSendOriginHeader() = runBlocking {
         val server = MockWebServer()
+        val loginBodyJson = """
+            {
+              "ok": true,
+              "actor": {
+                "app_user_id": "11111111-1111-4111-8111-111111111111",
+                "display_name": "Nguyễn Văn An",
+                "capabilities": [],
+                "scopes": [],
+                "self_recruiter_suggestion": null,
+                "worker_account": {
+                  "cccd_masked": "********0123",
+                  "cccd_last4": "0123",
+                  "account_state": "ACTIVE",
+                  "must_change_password": true,
+                  "verified_episode_count": 2
+                }
+              }
+            }
+        """.trimIndent()
         server.enqueue(
             MockResponse()
                 .setResponseCode(200)
                 .addHeader("Set-Cookie", "vlmb_sid=abc; Path=/; HttpOnly")
-                .setBody(
-                    """
-                    {
-                      "ok": true,
-                      "actor": {
-                        "app_user_id": "11111111-1111-4111-8111-111111111111",
-                        "display_name": "Nguyễn Văn An",
-                        "capabilities": [],
-                        "scopes": [],
-                        "self_recruiter_suggestion": null,
-                        "worker_account": {
-                          "cccd_masked": "********0123",
-                          "cccd_last4": "0123",
-                          "account_state": "ACTIVE",
-                          "must_change_password": true,
-                          "verified_episode_count": 2
-                        }
-                      }
-                    }
-                    """.trimIndent()
-                )
+                .setBody(loginBodyJson)
         )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(loginBodyJson))
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true}"""))
         server.enqueue(MockResponse().setResponseCode(204))
         server.start()
@@ -126,6 +126,8 @@ class PortalAuthAndServicesContractTest {
         assertTrue(actor.isWorker)
         assertEquals("Nguyễn Văn An", actor.displayName)
         assertEquals("0123", actor.workerAccount?.cccdLast4)
+        assertEquals("001199000123", actor.workerAccount?.cccdPlain)
+        assertEquals("001199000123", actor.workerAccount?.cccdDisplay)
         assertTrue(actor.mustChangePassword)
 
         val loginReq = server.takeRequest()
@@ -133,6 +135,12 @@ class PortalAuthAndServicesContractTest {
         val loginBody = JSONObject(loginReq.body.readUtf8())
         assertEquals("001199000123", loginBody.getString("email"))
         assertEquals("worker", loginBody.getString("login_mode"))
+
+        // Session restore preserves unmasked 12-digit CCCD with leading 0
+        val restored = authService.fetchSession()
+        assertEquals("001199000123", restored?.workerAccount?.cccdPlain)
+        assertEquals("001199000123", restored?.workerAccount?.cccdDisplay)
+        server.takeRequest()
 
         // Change password sends exact 3 camelCase keys + cookie + Origin
         authService.changePassword("hrp12345", "NewSecret#2026", "NewSecret#2026")
@@ -146,6 +154,7 @@ class PortalAuthAndServicesContractTest {
         val logoutReq = server.takeRequest()
         assertEquals(client.origin, logoutReq.getHeader("Origin"))
         assertFalse(authService.hasStoredSessionCookies())
+        assertNull(jar.loadWorkerCccdForHost(baseUrl, "11111111-1111-4111-8111-111111111111", "0123"))
     }
 
     @Test

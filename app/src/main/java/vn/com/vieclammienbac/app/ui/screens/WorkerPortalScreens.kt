@@ -160,7 +160,10 @@ fun WorkerProfileScreen(
             }
 
             val p = profile
-            WorkerProfileInfoRow("CCCD", p?.cccdMasked ?: actor.workerAccount?.cccdMasked ?: "************")
+            WorkerProfileInfoRow(
+                "CCCD",
+                p?.cccdPlain ?: actor.workerAccount?.cccdDisplay ?: p?.cccdMasked ?: "************"
+            )
             WorkerProfileInfoRow("Trạng thái", p?.accountState ?: actor.workerAccount?.accountState ?: "ACTIVE")
             WorkerProfileInfoRow(
                 "Hồ sơ đã xác minh",

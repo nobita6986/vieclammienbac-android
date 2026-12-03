@@ -273,6 +273,7 @@ class PortalRoleFlowsRobolectricTest {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onAllNodesWithText("Nguyễn Văn An", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onNodeWithText("001199000123", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("worker_voluntary_password_notice").assertIsDisplayed()
 
         // Payroll tab -> Chờ triển khai
@@ -297,6 +298,7 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("public_job_quick_apply_$slug").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("worker_quick_apply_profile_card").assertIsDisplayed()
+        composeTestRule.onNodeWithText("CCCD: 001199000123", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("quick_apply_phone_input").assertDoesNotExist()
         composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
 

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -2102,21 +2103,23 @@ private fun QuickApplyDialog(
                 onClick = onDismiss,
                 enabled = !submitting,
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
+                    .weight(0.7f)
+                    .heightIn(min = 44.dp)
                     .testTag("quick_apply_close_button")
             ) {
-                Text("Đóng")
+                Text("Đóng", maxLines = 1, softWrap = false)
             }
 
             Button(
                 onClick = submitApplication,
                 enabled = !submitting,
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
-                    .weight(1.3f)
-                    .height(44.dp)
+                    .weight(1.8f)
+                    .heightIn(min = 44.dp)
                     .testTag("quick_apply_submit_button")
             ) {
                 if (submitting) {
@@ -2126,11 +2129,14 @@ private fun QuickApplyDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Đang gửi…", fontWeight = FontWeight.Bold)
+                    Text("Đang gửi…", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 } else {
                     Text(
                         text = if (isWorkerMode) "Xác nhận ứng tuyển" else "Gửi ứng tuyển",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2157,9 +2163,9 @@ private fun QuickApplyDialog(
                     fontWeight = FontWeight.Bold,
                     color = SemanticColors.TextPrimary
                 )
-                workerActor.workerAccount?.cccdMasked?.let { masked ->
+                workerActor.workerAccount?.cccdDisplay?.let { cccdText ->
                     Text(
-                        text = "CCCD: $masked",
+                        text = "CCCD: $cccdText",
                         style = MaterialTheme.typography.bodySmall.tabularNums(),
                         color = SemanticColors.TextSecondary
                     )

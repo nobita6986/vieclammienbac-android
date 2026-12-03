@@ -14,8 +14,12 @@ data class WorkerAccountInfo(
     val cccdLast4: String,
     val accountState: String,
     val mustChangePassword: Boolean,
-    val verifiedEpisodeCount: Int
-)
+    val verifiedEpisodeCount: Int,
+    val cccdPlain: String? = null
+) {
+    val cccdDisplay: String
+        get() = cccdPlain?.takeIf { it.isNotBlank() } ?: cccdMasked
+}
 
 data class PartnerAccountInfo(
     val partnerKind: String,
@@ -215,7 +219,8 @@ object PortalAuthContract {
                 cccdLast4 = w.optString("cccd_last4", ""),
                 accountState = w.optString("account_state", "ACTIVE"),
                 mustChangePassword = w.optBoolean("must_change_password", false),
-                verifiedEpisodeCount = w.optInt("verified_episode_count", 0)
+                verifiedEpisodeCount = w.optInt("verified_episode_count", 0),
+                cccdPlain = w.optString("cccd", "").trim().takeIf { it.isNotEmpty() }
             )
         }
 
@@ -263,7 +268,16 @@ class PortalAuthService(
             put("login_mode", "worker")
         }
         val (_, json) = httpClient.postJson("/api/auth/login", payload)
-        return PortalAuthContract.parseActorEnvelope(json)
+        val actor = PortalAuthContract.parseActorEnvelope(json)
+        val worker = actor.workerAccount ?: return actor
+        val resolvedPlain = worker.cccdPlain ?: cccd
+        httpClient.cookieJar.saveWorkerCccdForHost(
+            httpClient.normalizedBaseUrl,
+            actor.appUserId,
+            worker.cccdLast4,
+            resolvedPlain
+        )
+        return actor.copy(workerAccount = worker.copy(cccdPlain = resolvedPlain))
     }
 
     suspend fun loginPartner(rawPartnerCode: String, password: String): PortalActor {
@@ -290,7 +304,19 @@ class PortalAuthService(
     suspend fun fetchSession(): PortalActor? {
         return try {
             val json = httpClient.getJson("/api/auth/session")
-            PortalAuthContract.parseActorEnvelope(json)
+            val actor = PortalAuthContract.parseActorEnvelope(json)
+            val worker = actor.workerAccount
+            if (worker != null && worker.cccdPlain.isNullOrBlank()) {
+                val cachedPlain = httpClient.cookieJar.loadWorkerCccdForHost(
+                    httpClient.normalizedBaseUrl,
+                    actor.appUserId,
+                    worker.cccdLast4
+                )
+                if (!cachedPlain.isNullOrBlank()) {
+                    return actor.copy(workerAccount = worker.copy(cccdPlain = cachedPlain))
+                }
+            }
+            actor
         } catch (e: PortalApiException) {
             if (e.isSessionExpired || e.isForbidden) {
                 httpClient.cookieJar.clearHost(httpClient.normalizedBaseUrl)
