@@ -2,6 +2,7 @@ package vn.com.vieclammienbac.app
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -61,7 +62,8 @@ class PortalRoleFlowsRobolectricTest {
     @After
     fun tearDown() {
         clientsToClose.forEach { client ->
-            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.dispatcher.cancelAll() }
+            runCatching { client.dispatcher.executorService.shutdownNow() }
             runCatching { client.connectionPool.evictAll() }
         }
         clientsToClose.clear()
@@ -86,19 +88,18 @@ class PortalRoleFlowsRobolectricTest {
         debugInfo: () -> String = { "" },
         condition: () -> Boolean
     ) {
-        try {
-            composeTestRule.waitUntil(timeoutMillis = timeoutMillis) {
-                ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS)
-                Thread.sleep(20)
-                condition()
-            }
-        } catch (t: Throwable) {
-            val extra = debugInfo().takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""
-            val tree = runCatching {
-                composeTestRule.onRoot(useUnmergedTree = true).printToString()
-            }.getOrElse { "<tree error: ${it.message}>" }
-            throw AssertionError("$label failed$extra:\n$tree", t)
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            composeTestRule.mainClock.advanceTimeByFrame()
+            if (condition()) return
+            Thread.sleep(25)
         }
+        val extra = debugInfo().takeIf { it.isNotBlank() }?.let { " [$it]" } ?: ""
+        val tree = runCatching {
+            composeTestRule.onRoot(useUnmergedTree = true).printToString()
+        }.getOrElse { "<tree error: ${it.message}>" }
+        throw AssertionError("$label timed out after ${timeoutMillis}ms$extra:\n$tree")
     }
 
     private fun testCipher(): CookieCipher = object : CookieCipher {
@@ -875,6 +876,208 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("Đang có ca mở (Luxshare ICT)", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("attendance_punch_button").assertIsNotEnabled()
         composeTestRule.onNodeWithTag("attendance_retry_same_request_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun workerAttendance_midShiftProjectSwitch_opensNewProjectCheckInAndHidesRawProjectId() {
+        val entryUuid = "11111111-2222-4333-8444-555555555555"
+        val alphaCheckinUuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        val betaCheckinUuid = "ffffffff-1111-4222-8333-444444444444"
+        var punchedNewProject = false
+        var lastPunchBody = ""
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/attendance/context" -> if (!punchedNewProject) {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "today_vn": "2026-12-03",
+                              "open_shift": null,
+                              "server_now": "2026-12-03T07:59:30.987Z",
+                              "stale_open_shift": {
+                                "status": "PROJECT_CHANGED_MID_SHIFT",
+                                "entry_id": "$entryUuid",
+                                "event_id": "$alphaCheckinUuid",
+                                "project_id": "prj_dot2_alpha",
+                                "recorded_at": "2026-12-03T07:59:30.964Z",
+                                "shift_business_date": "2026-12-03",
+                                "current_entry_project_id": "prj_dot2_beta",
+                                "project_changed_mid_shift": true
+                              },
+                              "eligible_episodes": [{
+                                "entry_id": "$entryUuid",
+                                "location": {"address": "HCMC Site", "latitude": 10.776889, "longitude": 106.700806, "confirmed_at": "2026-12-03T07:59:25.616Z", "radius_meters": 200},
+                                "project_id": "prj_dot2_beta",
+                                "employee_code": "hrp-2026-200901",
+                                "first_work_date": "2026-12-02",
+                                "project_version": 3,
+                                "project_display_name": "Dự Án Beta (HCMC)"
+                              }],
+                              "worker_account_id": "wa-switch-1",
+                              "selection_required": false,
+                              "ineligible_episodes": [],
+                              "h_max_hours": 16,
+                              "photo_required": true,
+                              "gps_policy": {"max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60}
+                            }
+                            """.trimIndent()
+                        )
+                    } else {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "today_vn": "2026-12-03",
+                              "open_shift": {
+                                "entry_id": "$entryUuid",
+                                "event_id": "$betaCheckinUuid",
+                                "project_id": "prj_dot2_beta",
+                                "recorded_at": "2026-12-03T08:01:00.000Z",
+                                "checkout_allowed": true,
+                                "shift_business_date": "2026-12-03",
+                                "current_entry_project_id": "prj_dot2_beta",
+                                "project_changed_mid_shift": false
+                              },
+                              "server_now": "2026-12-03T08:01:00.100Z",
+                              "stale_open_shift": null,
+                              "eligible_episodes": [{
+                                "entry_id": "$entryUuid",
+                                "location": {"address": "HCMC Site", "latitude": 10.776889, "longitude": 106.700806, "confirmed_at": "2026-12-03T07:59:25.616Z", "radius_meters": 200},
+                                "project_id": "prj_dot2_beta",
+                                "employee_code": "hrp-2026-200901",
+                                "first_work_date": "2026-12-02",
+                                "project_version": 3,
+                                "project_display_name": "Dự Án Beta (HCMC)"
+                              }],
+                              "worker_account_id": "wa-switch-1",
+                              "selection_required": false,
+                              "ineligible_episodes": [],
+                              "h_max_hours": 16,
+                              "photo_required": true,
+                              "gps_policy": {"max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60}
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/attendance/history?page=1" -> if (!punchedNewProject) {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "has_more": false,
+                              "items": [{
+                                "event_id": "$alphaCheckinUuid",
+                                "checkout_event_id": null,
+                                "project": "Dự Án Alpha (Hanoi)",
+                                "recorded_at": "2026-12-03T07:59:30.964Z",
+                                "checkout_at": null,
+                                "checkin_photo_state": "AVAILABLE",
+                                "checkout_photo_state": "NONE",
+                                "status": "PROJECT_CHANGED_MID_SHIFT"
+                              }]
+                            }
+                            """.trimIndent()
+                        )
+                    } else {
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "has_more": false,
+                              "items": [
+                                {
+                                  "event_id": "$betaCheckinUuid",
+                                  "checkout_event_id": null,
+                                  "project": "Dự Án Beta (HCMC)",
+                                  "recorded_at": "2026-12-03T08:01:00.000Z",
+                                  "checkout_at": null,
+                                  "checkin_photo_state": "AVAILABLE",
+                                  "checkout_photo_state": "NONE",
+                                  "status": "OPEN"
+                                },
+                                {
+                                  "event_id": "$alphaCheckinUuid",
+                                  "checkout_event_id": null,
+                                  "project": "Dự Án Alpha (Hanoi)",
+                                  "recorded_at": "2026-12-03T07:59:30.964Z",
+                                  "checkout_at": null,
+                                  "checkin_photo_state": "AVAILABLE",
+                                  "checkout_photo_state": "NONE",
+                                  "status": "PROJECT_CHANGED_MID_SHIFT"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/attendance/punch" && request.method == "POST" -> {
+                        lastPunchBody = request.body.readUtf8()
+                        punchedNewProject = true
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"ok":true,"event_id":"$betaCheckinUuid","punch_type":"CHECK_IN","recorded_at":"2026-12-03T08:01:00.000Z","replayed":false}"""
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val worker = PortalActor(
+            appUserId = "w-1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1)
+        )
+        val fakeGps = object : AttendanceLocationProvider {
+            override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =
+                Result.success(CapturedGpsFix(10.776889, 106.700806, 8.0, "2026-12-03T08:00:55.000Z"))
+        }
+        val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_ATTENDANCE,
+                    locationProvider = fakeGps,
+                    bypassRuntimePermissionsInTest = true,
+                    directPhotoBytesForTest = fakeJpeg
+                )
+            }
+        }
+
+        waitUntilOrFail("mid_shift_new_project_ready") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_stale_open_shift_banner")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // App unlocks check-in at new project Beta and resolves Alpha project name without showing raw project_id
+        composeTestRule.onNodeWithText("Dự Án Beta (HCMC)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_punch_button").assertIsEnabled()
+        composeTestRule.onNodeWithText(
+            "Ca ngày 03/12/2026 (Dự Án Alpha (Hanoi)) chưa có lượt Ra (Đã đổi dự án giữa ca).",
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeTestRule.onNodeWithText("prj_dot2_alpha", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Đổi dự án giữa ca", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tap CHẤM CÔNG -> sends CHECK_IN (not CHECK_OUT) for Beta, then shows Beta OPEN + Alpha switched
+        composeTestRule.onNodeWithTag("attendance_punch_button").performClick()
+        waitUntilOrFail("mid_shift_beta_checked_in") {
+            punchedNewProject &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_punch_success_box")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_shift_$betaCheckinUuid")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(lastPunchBody.contains("\"punch_type\":\"CHECK_IN\""))
+        assertTrue(lastPunchBody.contains("\"entry_id\":\"$entryUuid\""))
+        assertTrue(lastPunchBody.contains("\"paired_checkin_id\":null"))
+        composeTestRule.onNodeWithText("Đang trong ca", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đổi dự án giữa ca", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

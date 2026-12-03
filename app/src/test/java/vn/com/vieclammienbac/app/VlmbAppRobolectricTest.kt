@@ -45,7 +45,6 @@ import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
 import java.net.InetAddress
-import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w480dp-h1400dp")
@@ -60,7 +59,8 @@ class VlmbAppRobolectricTest {
     @After
     fun tearDown() {
         clientsToClose.forEach { client ->
-            runCatching { client.dispatcher.executorService.shutdown() }
+            runCatching { client.dispatcher.cancelAll() }
+            runCatching { client.dispatcher.executorService.shutdownNow() }
             runCatching { client.connectionPool.evictAll() }
         }
         clientsToClose.clear()
@@ -77,18 +77,17 @@ class VlmbAppRobolectricTest {
         timeoutMillis: Long = 15_000,
         condition: () -> Boolean
     ) {
-        try {
-            composeTestRule.waitUntil(timeoutMillis = timeoutMillis) {
-                ShadowLooper.idleMainLooper(16, TimeUnit.MILLISECONDS)
-                Thread.sleep(20)
-                condition()
-            }
-        } catch (t: Throwable) {
-            val tree = runCatching {
-                composeTestRule.onRoot(useUnmergedTree = true).printToString()
-            }.getOrElse { "<tree error: ${it.message}>" }
-            throw AssertionError("$label failed:\n$tree", t)
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            composeTestRule.mainClock.advanceTimeByFrame()
+            if (condition()) return
+            Thread.sleep(25)
         }
+        val tree = runCatching {
+            composeTestRule.onRoot(useUnmergedTree = true).printToString()
+        }.getOrElse { "<tree error: ${it.message}>" }
+        throw AssertionError("$label timed out after ${timeoutMillis}ms:\n$tree")
     }
 
     private fun sampleJobItemJson(

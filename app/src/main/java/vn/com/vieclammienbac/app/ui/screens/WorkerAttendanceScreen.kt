@@ -1284,12 +1284,14 @@ fun WorkerAttendanceScreen(
                         }
 
                         ctx.staleOpenShift?.let { stale ->
-                            val staleProjectName = projectNameById[stale.projectId] ?: stale.projectId
+                            val staleProjectName = projectNameById[stale.projectId]
+                                ?: historyItems.firstOrNull { it.eventId == stale.eventId }?.project?.takeIf { it.isNotBlank() }
                             val staleStatusLabel = when (stale.status.uppercase(Locale.ROOT)) {
                                 "PROJECT_CHANGED_MID_SHIFT" -> "Đã đổi dự án giữa ca"
                                 "MISSING_CHECKOUT" -> "Thiếu lượt Ra"
                                 else -> "Chưa ghi giờ ra"
                             }
+                            val staleProjectSuffix = staleProjectName?.let { " ($it)" } ?: ""
                             Surface(
                                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                                 color = SemanticColors.WarningBg,
@@ -1299,7 +1301,7 @@ fun WorkerAttendanceScreen(
                                 Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Default.Warning, contentDescription = null, tint = SemanticColors.WarningText, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate)} ($staleProjectName) chưa có lượt Ra ($staleStatusLabel).",
+                                        text = "Ca ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(stale.shiftBusinessDate)}$staleProjectSuffix chưa có lượt Ra ($staleStatusLabel).",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SemanticColors.WarningText
                                     )
@@ -1766,6 +1768,7 @@ private fun AttendanceShiftHistoryCard(
     val (statusLabel, statusBg, statusFg) = when (shift.status) {
         "COMPLETED" -> Triple("Đủ lượt", SemanticColors.SuccessBg, SemanticColors.SuccessText)
         "OPEN" -> Triple("Đang trong ca", SemanticColors.InfoBg, SemanticColors.InfoText)
+        "PROJECT_CHANGED_MID_SHIFT" -> Triple("Đổi dự án giữa ca", SemanticColors.WarningBg, SemanticColors.WarningText)
         else -> Triple("Thiếu lượt Ra", SemanticColors.WarningBg, SemanticColors.WarningText)
     }
     val shiftDateIso = VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(shift.recordedAt)
