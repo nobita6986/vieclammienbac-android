@@ -254,13 +254,13 @@ class VlmbAppRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Fixed header with Việc làm HRPartner title & HRPartner badge
+        // Fixed header shows clean Việc làm HRPartner title without cramped badge or theme pill
         composeTestRule.onNodeWithTag("vlmb_fixed_topbar").assertIsDisplayed()
         composeTestRule.onNodeWithTag("topbar_brand_title", useUnmergedTree = true)
             .assertIsDisplayed()
         composeTestRule.onNodeWithText("Việc làm HRPartner", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("topbar_brand_badge", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("HRPartner", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("topbar_brand_badge", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("topbar_theme_picker_button").assertDoesNotExist()
 
         // Search input & filter button side-by-side; sort button removed
         composeTestRule.onNodeWithTag("public_jobs_sort_button").assertDoesNotExist()
@@ -335,20 +335,20 @@ class VlmbAppRobolectricTest {
 
         assertEquals("hr-partner", observedPaletteId)
         assertEquals(Color(0xFFEA580C), observedPrimaryColor)
+        composeTestRule.onNodeWithTag("topbar_theme_picker_button").assertDoesNotExist()
 
-        composeTestRule.onNodeWithTag("topbar_theme_picker_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("theme_picker_dialog").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("header_theme_row_indigo-corporate").performClick()
+        composeTestRule.onNodeWithTag("intro_theme_dot_indigo-corporate")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("indigo-corporate", activeThemeId)
         assertEquals("indigo-corporate", observedPaletteId)
         assertEquals(Color(0xFF333F99), observedPrimaryColor)
 
-        composeTestRule.onNodeWithTag("topbar_theme_picker_button").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("header_theme_dot_emerald-growth").performClick()
+        composeTestRule.onNodeWithTag("intro_theme_dot_emerald-growth")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("emerald-growth", activeThemeId)

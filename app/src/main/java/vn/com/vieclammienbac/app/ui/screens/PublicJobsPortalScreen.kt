@@ -125,9 +125,11 @@ import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbSkeletonCard
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.components.vlmbPressableScale
+import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
 
@@ -2301,8 +2303,11 @@ private fun QuickApplyDialog(
 }
 
 @Composable
-fun PublicIntroScreen(modifier: Modifier = Modifier) {
-    val profile = HrpCompanyProfileData.profile
+fun PublicIntroScreen(
+    modifier: Modifier = Modifier,
+    selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
+    onSelectTheme: ((String) -> Unit)? = null
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2314,6 +2319,25 @@ fun PublicIntroScreen(modifier: Modifier = Modifier) {
     ) {
         CompanyBrandHeaderCard()
         CompanyAboutSectionsContent()
+        if (onSelectTheme != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .vlmbCardSurface()
+                    .padding(16.dp)
+                    .testTag("intro_theme_picker_card"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PublicSectionHeading(title = "Chủ đề màu sắc")
+                VlmbThemeColorDotsRow(
+                    selectedThemeId = selectedThemeId,
+                    onSelectTheme = onSelectTheme,
+                    dotSize = 32.dp,
+                    testTagPrefix = "intro_theme_dot_",
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 

@@ -44,7 +44,6 @@ import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
@@ -101,7 +100,6 @@ import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.VlmbTopBarBrandIdentity
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
-import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
 
@@ -138,7 +136,6 @@ fun VlmbAppShell(
 ) {
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
-    val activePalette = LocalVlmbPalette.current
 
     val authService = remember(httpClient) { PortalAuthService(httpClient) }
     val workerService = remember(httpClient) { WorkerPortalService(httpClient) }
@@ -303,46 +300,17 @@ fun VlmbAppShell(
                         VlmbTopBarBrandIdentity(
                             modifier = Modifier.weight(1f),
                             title = "Việc làm HRPartner",
-                            brandBadgeLabel = actorSnapshot?.role?.badgeLabel ?: "HRPartner",
-                            subtitle = actorSnapshot?.displayName ?: portalHost,
+                            brandBadgeLabel = null,
+                            subtitle = if (actorSnapshot != null) {
+                                "${actorSnapshot.role?.badgeLabel?.let { "$it · " }.orEmpty()}${actorSnapshot.displayName}"
+                            } else {
+                                portalHost
+                            },
                             onLogoClick = {
                                 statusBannerError = null
                                 activeTab = PortalAppTab.JOBS
                             }
                         )
-
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    VlmbHaptics.tick(hapticFeedback)
-                                    themePickerOpen = true
-                                }
-                                .testTag("topbar_theme_picker_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .clip(CircleShape)
-                                        .background(activePalette.lightPrimary)
-                                        .border(1.dp, Color.White, CircleShape)
-                                )
-                                Icon(
-                                    imageVector = Icons.Outlined.Palette,
-                                    contentDescription = "Chọn chủ đề màu sắc",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
 
                         if (actorSnapshot != null) {
                             Surface(
@@ -428,7 +396,10 @@ fun VlmbAppShell(
                             actor = actorSnapshot,
                             onSessionExpired = handleSessionExpired
                         )
-                        PortalAppTab.INTRO -> PublicIntroScreen()
+                        PortalAppTab.INTRO -> PublicIntroScreen(
+                            selectedThemeId = selectedThemeId,
+                            onSelectTheme = onSelectTheme
+                        )
                         PortalAppTab.CONTACT -> PublicContactScreen(websiteUrl = httpClient.origin)
                         PortalAppTab.LOGIN -> PortalLoginScreen(
                             authService = authService,
@@ -533,6 +504,7 @@ fun VlmbAppShell(
                 statusBannerError = null
                 activeTab = target
             },
+            onOpenThemePicker = { themePickerOpen = true },
             onOpenChangePassword = { changePasswordOpen = true },
             onLogout = handleLogout,
             onDismiss = { accountMenuOpen = false }

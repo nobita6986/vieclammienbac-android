@@ -23,15 +23,15 @@ android {
 
   val explicitPortalUrl = readConfigValue("VLMB_PORTAL_URL") ?: readConfigValue("VLMB_PUBLIC_JOBS_URL")
   val prodPortalUrl = explicitPortalUrl ?: "https://hrpartner.vn"
-  val uatPortalUrl = explicitPortalUrl ?: "https://bi.x-ai.click"
+  val uatPortalUrl = explicitPortalUrl ?: "https://x-ai.click"
   val workerLoginEnabled = readConfigValue("VLMB_WORKER_LOGIN_ENABLED")?.toBooleanStrictOrNull() ?: true
 
   defaultConfig {
     applicationId = "vn.com.vieclammienbac.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.0.4.03122026"
+    versionCode = 5
+    versionName = "1.0.5.03122026"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

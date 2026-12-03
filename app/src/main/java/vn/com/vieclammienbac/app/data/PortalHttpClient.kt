@@ -88,7 +88,7 @@ class AndroidKeystoreAesGcmCipher(
 }
 
 /**
- * Host-only CookieJar: strips Domain= sharing semantics so cookies on `bi.x-ai.click`,
+ * Host-only CookieJar: strips Domain= sharing semantics so cookies on `x-ai.click`,
  * `hrpartner.vn`, and `bi.*` are strictly isolated per request host.
  */
 class HostScopedCookieJar(

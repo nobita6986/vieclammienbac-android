@@ -57,8 +57,8 @@ class PortalAuthAndServicesContractTest {
         val tempFile = File.createTempFile("vlmb_cookies_test", ".enc").apply { deleteOnExit() }
         val jar = HostScopedCookieJar(storageFile = tempFile, cipher = testCipher())
 
-        val uatPortalUrl = "https://bi.x-ai.click/api/auth/login".toHttpUrl()
-        val uatParentDomainUrl = "https://x-ai.click/api/auth/session".toHttpUrl()
+        val uatPortalUrl = "https://x-ai.click/api/auth/login".toHttpUrl()
+        val uatBiUrl = "https://bi.x-ai.click/api/auth/session".toHttpUrl()
         val prodPortalUrl = "https://hrpartner.vn/api/auth/session".toHttpUrl()
 
         // Even if server/proxy ever emitted Domain=.x-ai.click, host-only isolation must hold
@@ -74,13 +74,13 @@ class PortalAuthAndServicesContractTest {
         jar.saveFromResponse(uatPortalUrl, listOf(broadCookie))
 
         assertEquals(1, jar.loadForRequest(uatPortalUrl).size)
-        assertTrue("x-ai.click must NEVER receive bi.x-ai.click cookies", jar.loadForRequest(uatParentDomainUrl).isEmpty())
-        assertTrue("hrpartner.vn must NEVER receive bi.x-ai.click cookies", jar.loadForRequest(prodPortalUrl).isEmpty())
+        assertTrue("bi.x-ai.click must NEVER receive x-ai.click cookies", jar.loadForRequest(uatBiUrl).isEmpty())
+        assertTrue("hrpartner.vn must NEVER receive x-ai.click cookies", jar.loadForRequest(prodPortalUrl).isEmpty())
 
         // Persisted encrypted reload preserves host-only isolation
         val reloaded = HostScopedCookieJar(storageFile = tempFile, cipher = testCipher())
-        assertEquals(setOf("sb-session"), reloaded.cookieNamesForHost("bi.x-ai.click"))
-        assertTrue(reloaded.loadForRequest(uatParentDomainUrl).isEmpty())
+        assertEquals(setOf("sb-session"), reloaded.cookieNamesForHost("x-ai.click"))
+        assertTrue(reloaded.loadForRequest(uatBiUrl).isEmpty())
     }
 
     @Test

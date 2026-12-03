@@ -218,7 +218,7 @@ fun VlmbStatusBadge(
 fun VlmbTopBarBrandIdentity(
     modifier: Modifier = Modifier,
     title: String = "Việc làm HRPartner",
-    brandBadgeLabel: String = "HRPartner",
+    brandBadgeLabel: String? = null,
     subtitle: String = "hrpartner.vn",
     onLogoClick: (() -> Unit)? = null,
     logoTestTag: String = "topbar_brand_logo",
@@ -268,20 +268,22 @@ fun VlmbTopBarBrandIdentity(
                         .weight(1f, fill = false)
                         .testTag(titleTestTag)
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.testTag(badgeTestTag)
-                ) {
-                    Text(
-                        text = brandBadgeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                if (!brandBadgeLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag(badgeTestTag)
+                    ) {
+                        Text(
+                            text = brandBadgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
             Text(

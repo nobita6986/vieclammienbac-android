@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -74,6 +76,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -393,10 +396,13 @@ fun PortalLoginScreen(
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
+                    .heightIn(min = 44.dp)
                     .testTag("login_browse_jobs_button")
             ) {
-                Text("Xem việc làm công khai (không cần đăng nhập)")
+                Text(
+                    text = "Xem việc làm công khai (không cần đăng nhập)",
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
@@ -558,6 +564,7 @@ private data class AccountMenuShortcut(
 fun PortalAccountMenuDialog(
     actor: PortalActor,
     onNavigateTab: (PortalAppTab) -> Unit,
+    onOpenThemePicker: (() -> Unit)? = null,
     onOpenChangePassword: () -> Unit,
     onLogout: () -> Unit,
     onDismiss: () -> Unit
@@ -654,6 +661,17 @@ fun PortalAccountMenuDialog(
                 onOpenChangePassword()
             }
         )
+        if (onOpenThemePicker != null) {
+            AccountMenuRow(
+                title = "Chủ đề màu sắc",
+                icon = Icons.Default.Palette,
+                testTag = "menu_theme_picker",
+                onClick = {
+                    onDismiss()
+                    onOpenThemePicker()
+                }
+            )
+        }
     }
 }
 
