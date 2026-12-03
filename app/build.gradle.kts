@@ -21,21 +21,22 @@ android {
       ?: System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
       ?: envProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
 
-  val publicJobsPortalUrl = readConfigValue("VLMB_PUBLIC_JOBS_URL") ?: "https://vieclammienbac.com.vn"
-  val workerApiBaseUrl = readConfigValue("VLMB_WORKER_API_URL") ?: "https://bi.hrpartner.vn"
-  val workerLoginEnabled = readConfigValue("VLMB_WORKER_LOGIN_ENABLED")?.toBooleanStrictOrNull() ?: false
+  val explicitPortalUrl = readConfigValue("VLMB_PORTAL_URL") ?: readConfigValue("VLMB_PUBLIC_JOBS_URL")
+  val prodPortalUrl = explicitPortalUrl ?: "https://hrpartner.vn"
+  val uatPortalUrl = explicitPortalUrl ?: "https://hrpvietnam.vn"
+  val workerLoginEnabled = readConfigValue("VLMB_WORKER_LOGIN_ENABLED")?.toBooleanStrictOrNull() ?: true
 
   defaultConfig {
     applicationId = "vn.com.vieclammienbac.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 3
-    versionName = "1.0.3.30112026"
+    versionCode = 4
+    versionName = "1.0.4.03122026"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    buildConfigField("String", "PUBLIC_JOBS_PORTAL_URL", "\"$publicJobsPortalUrl\"")
-    buildConfigField("String", "WORKER_API_BASE_URL", "\"$workerApiBaseUrl\"")
+    buildConfigField("String", "PUBLIC_JOBS_PORTAL_URL", "\"$prodPortalUrl\"")
+    buildConfigField("String", "WORKER_API_BASE_URL", "\"$prodPortalUrl\"")
     buildConfigField("boolean", "WORKER_LOGIN_ENABLED", "$workerLoginEnabled")
   }
 
@@ -71,6 +72,8 @@ android {
     }
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
+      buildConfigField("String", "PUBLIC_JOBS_PORTAL_URL", "\"$uatPortalUrl\"")
+      buildConfigField("String", "WORKER_API_BASE_URL", "\"$uatPortalUrl\"")
     }
   }
 

@@ -1,9 +1,13 @@
 package vn.com.vieclammienbac.app.ui.screens
 
-import android.app.DatePickerDialog
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.os.Build
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,39 +26,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CardGiftcard
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EventAvailable
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -63,18 +71,38 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import vn.com.vieclammienbac.app.data.AttendanceEligibleEpisode
+import vn.com.vieclammienbac.app.data.PortalApiException
+import vn.com.vieclammienbac.app.data.WorkerAttendanceContext
+import vn.com.vieclammienbac.app.data.WorkerAttendanceHistoryItem
+import vn.com.vieclammienbac.app.data.WorkerAttendancePunchRequest
+import vn.com.vieclammienbac.app.data.WorkerAttendancePunchResult
+import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.AttendanceLocationProvider
+import vn.com.vieclammienbac.app.ui.components.AttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
+import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.components.vlmbPressableScale
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
+import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
 
 internal object VlmbAttendanceDateUtils {
     private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
@@ -101,6 +129,27 @@ internal object VlmbAttendanceDateUtils {
             cal.get(Calendar.MINUTE),
             cal.get(Calendar.SECOND)
         )
+    }
+
+    fun formatTimestampVi(isoUtc: String?): String {
+        val raw = isoUtc?.trim().orEmpty()
+        if (raw.isEmpty()) return "—"
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSX",
+            "yyyy-MM-dd'T'HH:mm:ssX"
+        )
+        for (pattern in patterns) {
+            val parsed: Date? = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply { timeZone = UTC_TZ }.parse(raw)
+            }.getOrNull()
+            if (parsed != null) {
+                return SimpleDateFormat("HH:mm dd/MM/yyyy", Locale.US).apply { timeZone = VN_TZ }
+                    .format(parsed)
+            }
+        }
+        return raw
     }
 
     private fun parseUtcNoonCalendar(isoDate: String): Calendar? {
@@ -146,10 +195,8 @@ internal object VlmbAttendanceDateUtils {
         return formatCalendarIso(cal)
     }
 
-    fun dayOfMonth(isoDate: String): Int {
-        val cal = parseUtcNoonCalendar(isoDate) ?: return 1
-        return cal.get(Calendar.DAY_OF_MONTH)
-    }
+    fun dayOfMonth(isoDate: String): Int =
+        parseUtcNoonCalendar(isoDate)?.get(Calendar.DAY_OF_MONTH) ?: 1
 
     fun weekdayShortLabelVi(isoDate: String): String {
         val cal = parseUtcNoonCalendar(isoDate) ?: return "T2"
@@ -188,39 +235,24 @@ internal object VlmbAttendanceDateUtils {
         val dateVi = formatIsoDateVi(isoDate)
         return if (dowLabel.isNotBlank()) "$dowLabel, $dateVi" else dateVi
     }
-
-    fun formatMonthYearVi(isoDate: String): String {
-        val cal = parseUtcNoonCalendar(isoDate) ?: return isoDate
-        return String.format(
-            Locale.US,
-            "Tháng %02d, %04d",
-            cal.get(Calendar.MONTH) + 1,
-            cal.get(Calendar.YEAR)
-        )
-    }
-
-    fun splitYearMonthDay(isoDate: String, fallbackIso: String): Triple<Int, Int, Int> {
-        val safeIso = if (isValidIsoDate(isoDate)) isoDate.trim() else fallbackIso
-        val parts = safeIso.split('-')
-        val year = parts.getOrNull(0)?.toIntOrNull() ?: 2026
-        val monthZero = (parts.getOrNull(1)?.toIntOrNull() ?: 1) - 1
-        val day = parts.getOrNull(2)?.toIntOrNull() ?: 1
-        return Triple(year, monthZero.coerceIn(0, 11), day.coerceIn(1, 31))
-    }
 }
 
-/**
- * Worker attendance screen modeled after mini-bi-android's AttendanceScreen:
- * - Hero Check-in Card with live Vietnam digital clock (static on Robolectric) and Phase 2 preview
- * - 7-day (T2..CN) week strip selector updating the daily attendance history card below.
- */
 @Composable
 fun WorkerAttendanceScreen(
+    workerService: WorkerPortalService?,
+    onSessionExpired: () -> Unit = {},
     onBrowseJobs: (() -> Unit)? = null,
+    locationProvider: AttendanceLocationProvider = DefaultAttendanceLocationProvider,
+    photoPreparer: AttendancePhotoPreparer = DefaultAttendancePhotoPreparer,
+    bypassRuntimePermissionsInTest: Boolean = false,
+    directPhotoBytesForTest: ByteArray? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
+
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(isRobolectric) {
         if (!isRobolectric) {
@@ -230,11 +262,212 @@ fun WorkerAttendanceScreen(
             }
         }
     }
-
     val todayIso = remember(nowEpochMs) { VlmbAttendanceDateUtils.todayIsoVietnam(nowEpochMs) }
     val liveClockText = remember(nowEpochMs) { VlmbAttendanceDateUtils.formatTimeHmsVietnam(nowEpochMs) }
-    var selectedDateIso by rememberSaveable { mutableStateOf(todayIso) }
-    var phase2NoticeExpanded by rememberSaveable { mutableStateOf(false) }
+
+    var attContext by remember { mutableStateOf<WorkerAttendanceContext?>(null) }
+    var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var historyItems by remember { mutableStateOf<List<WorkerAttendanceHistoryItem>>(emptyList()) }
+    var historyPage by remember { mutableIntStateOf(1) }
+    var historyHasMore by remember { mutableStateOf(false) }
+
+    var loadingContext by remember { mutableStateOf(true) }
+    var loadingMoreHistory by remember { mutableStateOf(false) }
+    var contextError by remember { mutableStateOf<String?>(null) }
+    var contextForbidden by remember { mutableStateOf(false) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+
+    var punching by remember { mutableStateOf(false) }
+    var punchResult by remember { mutableStateOf<WorkerAttendancePunchResult?>(null) }
+    var punchError by remember { mutableStateOf<String?>(null) }
+    var pendingRetryPunch by remember { mutableStateOf<WorkerAttendancePunchRequest?>(null) }
+
+    var pendingPhotoFile by remember { mutableStateOf<File?>(null) }
+    var pendingPunchTypeForCapture by remember { mutableStateOf("CHECK_IN") }
+    var pendingEntryIdForCapture by remember { mutableStateOf<String?>(null) }
+    var pendingPairedCheckinIdForCapture by remember { mutableStateOf<String?>(null) }
+
+    var previewPhotoEventId by remember { mutableStateOf<String?>(null) }
+    var previewPhotoBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var previewPhotoLoading by remember { mutableStateOf(false) }
+    var previewPhotoError by remember { mutableStateOf<String?>(null) }
+    var previewPhotoExpired by remember { mutableStateOf(false) }
+
+    LaunchedEffect(workerService, refreshNonce) {
+        if (workerService == null) {
+            loadingContext = false
+            return@LaunchedEffect
+        }
+        loadingContext = true
+        contextError = null
+        contextForbidden = false
+        try {
+            val ctxDeferred = scope.async { workerService.fetchAttendanceContext() }
+            val histDeferred = scope.async { workerService.fetchAttendanceHistory(1) }
+            val ctx = ctxDeferred.await()
+            val hist = histDeferred.await()
+            attContext = ctx
+            historyItems = hist.items
+            historyHasMore = hist.hasMore
+            historyPage = 1
+            if (selectedEntryId == null || ctx.eligibleEpisodes.none { it.entryId == selectedEntryId }) {
+                selectedEntryId = ctx.openShift?.entryId ?: ctx.eligibleEpisodes.firstOrNull()?.entryId
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            contextForbidden = e.isForbidden
+            contextError = e.message
+        } catch (_: Exception) {
+            contextError = "Không thể tải dữ liệu chấm công. Vui lòng thử lại."
+        } finally {
+            loadingContext = false
+        }
+    }
+
+    val executePunchWithLocationAndPhoto: (String, String?, String?, ByteArray?) -> Unit =
+        execPunch@{ punchType, entryId, pairedCheckinId, photoBytes ->
+            val service = workerService ?: return@execPunch
+            punching = true
+            punchError = null
+            punchResult = null
+            scope.launch {
+                try {
+                    val gpsResult = locationProvider.captureFreshFix(context)
+                    val gps = gpsResult.getOrElse { err ->
+                        punchError = err.message ?: "Không lấy được vị trí GPS."
+                        return@launch
+                    }
+                    val req = WorkerAttendancePunchRequest(
+                        clientRequestId = UUID.randomUUID().toString(),
+                        punchType = punchType,
+                        latitude = gps.latitude,
+                        longitude = gps.longitude,
+                        accuracyMeters = gps.accuracyMeters,
+                        gpsCapturedAtUtc = gps.capturedAtIsoUtc,
+                        entryId = entryId,
+                        pairedCheckinId = pairedCheckinId,
+                        photoJpegBytes = photoBytes
+                    )
+                    pendingRetryPunch = req
+                    val res = service.recordAttendancePunch(req)
+                    punchResult = res
+                    pendingRetryPunch = null
+                    refreshNonce++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: PortalApiException) {
+                    if (e.isSessionExpired) {
+                        onSessionExpired()
+                        return@launch
+                    }
+                    punchError = e.message
+                } catch (_: Exception) {
+                    punchError = "Mất kết nối khi gửi chấm công. Bấm Thử gửi lại để giữ nguyên lượt chấm công."
+                } finally {
+                    punching = false
+                }
+            }
+        }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { captureOk ->
+        val file = pendingPhotoFile
+        pendingPhotoFile = null
+        if (!captureOk || file == null) {
+            punchError = "Đã hủy chụp ảnh chấm công."
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val prepared = photoPreparer.readAndCompressJpeg(file)
+            prepared.onSuccess { bytes ->
+                executePunchWithLocationAndPhoto(
+                    pendingPunchTypeForCapture,
+                    pendingEntryIdForCapture,
+                    pendingPairedCheckinIdForCapture,
+                    bytes
+                )
+            }.onFailure { err ->
+                punchError = err.message ?: "Không đọc được ảnh chấm công."
+            }
+        }
+    }
+
+    val proceedAfterPermissions: (String, String?, String?, Boolean) -> Unit =
+        proceed@{ punchType, entryId, pairedId, photoRequired ->
+            pendingPunchTypeForCapture = punchType
+            pendingEntryIdForCapture = entryId
+            pendingPairedCheckinIdForCapture = pairedId
+            if (!photoRequired) {
+                executePunchWithLocationAndPhoto(punchType, entryId, pairedId, null)
+            } else if (directPhotoBytesForTest != null) {
+                executePunchWithLocationAndPhoto(punchType, entryId, pairedId, directPhotoBytesForTest)
+            } else {
+                val (file, uri) = photoPreparer.createTempCaptureFile(context)
+                pendingPhotoFile = file
+                takePictureLauncher.launch(uri)
+            }
+        }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val ctx = attContext
+        val photoRequired = ctx?.photoRequired ?: true
+        val fineOk = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val coarseOk = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val camOk = !photoRequired || grants[Manifest.permission.CAMERA] == true
+        if (!fineOk && !coarseOk) {
+            punchError = "Cần cấp quyền Vị trí để xác thực bán kính 200 m tại dự án."
+            return@rememberLauncherForActivityResult
+        }
+        if (!camOk) {
+            punchError = "Cần cấp quyền Camera để chụp ảnh chấm công."
+            return@rememberLauncherForActivityResult
+        }
+        proceedAfterPermissions(
+            pendingPunchTypeForCapture,
+            pendingEntryIdForCapture,
+            pendingPairedCheckinIdForCapture,
+            photoRequired
+        )
+    }
+
+    val beginPunchFlow: (String, String?, String?) -> Unit = { punchType, entryId, pairedId ->
+        VlmbHaptics.tick(haptic)
+        val photoRequired = attContext?.photoRequired ?: true
+        pendingPunchTypeForCapture = punchType
+        pendingEntryIdForCapture = entryId
+        pendingPairedCheckinIdForCapture = pairedId
+        pendingRetryPunch = null
+        punchError = null
+        punchResult = null
+
+        val hasLocation = bypassRuntimePermissionsInTest ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCamera = bypassRuntimePermissionsInTest || !photoRequired ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+        if (hasLocation && hasCamera) {
+            proceedAfterPermissions(punchType, entryId, pairedId, photoRequired)
+        } else {
+            val needed = buildList {
+                if (!hasLocation) {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                }
+                if (photoRequired && !hasCamera) add(Manifest.permission.CAMERA)
+            }.toTypedArray()
+            permissionLauncher.launch(needed)
+        }
+    }
+
     val checkInButtonInteraction = remember { MutableInteractionSource() }
 
     LazyColumn(
@@ -267,28 +500,16 @@ fun WorkerAttendanceScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ghi nhận Chấm công",
+                        text = "Chấm công NLĐ",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = SemanticColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        color = SemanticColors.TextPrimary
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.testTag("attendance_today_date_pill")
-                    ) {
-                        Text(
-                            text = VlmbAttendanceDateUtils.formatVietnameseWeekdayAndDate(todayIso),
-                            style = MaterialTheme.typography.labelSmall.tabularNums(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
+                    VlmbStatusBadge(
+                        text = VlmbAttendanceDateUtils.formatVietnameseWeekdayAndDate(todayIso),
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        contentColor = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 Column(
@@ -301,8 +522,8 @@ fun WorkerAttendanceScreen(
                 ) {
                     Text(
                         text = liveClockText,
-                        fontSize = 36.sp,
-                        lineHeight = 40.sp,
+                        fontSize = 34.sp,
+                        lineHeight = 38.sp,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.displaySmall.tabularNums(),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -310,176 +531,238 @@ fun WorkerAttendanceScreen(
                         modifier = Modifier.testTag("attendance_live_digital_clock")
                     )
                     Text(
-                        text = "Giờ Việt Nam (GMT+7) · Sẵn sàng ghi nhận lượt chấm công mới",
-                        style = MaterialTheme.typography.labelSmall.tabularNums(),
-                        color = SemanticColors.TextSecondary,
-                        textAlign = TextAlign.Center
+                        text = "Giờ Việt Nam (GMT+7)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.TextSecondary
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbMutedTile()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("attendance_reward_preview_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CardGiftcard,
-                        contentDescription = null,
-                        tint = SemanticColors.SuccessLight,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Chấm công tích điểm thưởng · Sẵn sàng Đợt 2",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SemanticColors.SuccessText,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Mỗi ngày công hợp lệ tích điểm đổi quà phúc lợi dành riêng cho NLĐ.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SemanticColors.TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                if (loadingContext) {
+                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = null,
-                        tint = SemanticColors.SuccessLight,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbMutedTile()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("attendance_location_preview_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "Định vị tại dự án & chụp ảnh xác thực sẽ kích hoạt ở Đợt 2",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SemanticColors.TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Phiên bản v1.0 không yêu cầu cấp quyền Vị trí hay Camera.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SemanticColors.TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        VlmbHaptics.tick(haptic)
-                        phase2NoticeExpanded = !phase2NoticeExpanded
-                    },
-                    interactionSource = checkInButtonInteraction,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .vlmbPressableScale(interactionSource = checkInButtonInteraction)
-                        .testTag("attendance_checkin_preview_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.EventAvailable,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Chấm công tích điểm (Mở ở Đợt 2)",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                AnimatedVisibility(visible = phase2NoticeExpanded) {
+                } else if (!contextError.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                        color = SemanticColors.ErrorBg,
+                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("attendance_phase2_notice_card")
+                            .testTag(if (contextForbidden) "attendance_forbidden_banner" else "attendance_error_banner")
                     ) {
-                        Column(
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(contextError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = SemanticColors.ErrorText)
+                            if (!contextForbidden) {
+                                OutlinedButton(onClick = { refreshNonce++ }) {
+                                    Text("Thử lại")
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val ctx = attContext
+                    if (ctx != null) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .vlmbMutedTile()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Bán kính ${ctx.gpsPolicy.maxRadiusMeters} m · Sai số GPS <= ${ctx.gpsPolicy.maxAccuracyMeters} m" +
+                                    if (ctx.photoRequired) " · Yêu cầu chụp ảnh" else " · Không bắt buộc ảnh",
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                color = SemanticColors.TextSecondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        if (ctx.eligibleEpisodes.size > 1 && ctx.openShift == null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Chọn dự án chấm công:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                ctx.eligibleEpisodes.forEach { ep ->
+                                    EpisodeChoiceRow(
+                                        episode = ep,
+                                        selected = ep.entryId == selectedEntryId,
+                                        onClick = { selectedEntryId = ep.entryId }
+                                    )
+                                }
+                            }
+                        } else if (ctx.eligibleEpisodes.size == 1) {
+                            val only = ctx.eligibleEpisodes.first()
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.InfoBg.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, SemanticColors.InfoBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_active_project_card")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Dự án: ${only.projectDisplayName}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = SemanticColors.InfoText)
+                                    only.location.address?.let {
+                                        Text(it, style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
+                                    }
+                                }
+                            }
+                        } else if (ctx.eligibleEpisodes.isEmpty() && ctx.openShift == null) {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_no_eligible_episodes")
+                            ) {
                                 Text(
-                                    text = "Sắp kích hoạt ở Đợt 2",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = "Hiện chưa có dự án nào đủ điều kiện chấm công (hoặc dự án chưa xác nhận tọa độ).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.WarningText,
+                                    modifier = Modifier.padding(12.dp)
                                 )
                             }
-                            Text(
-                                text = "Tính năng chấm công tại dự án và tích điểm thưởng sẽ tự động mở khi cổng tài khoản Người lao động ra mắt ở Đợt 2. Bạn vẫn có thể xem việc làm và ứng tuyển nhanh ngay hôm nay.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SemanticColors.TextSecondary
-                            )
-                            if (onBrowseJobs != null) {
-                                OutlinedButton(
-                                    onClick = {
-                                        VlmbHaptics.tick(haptic)
-                                        onBrowseJobs()
-                                    },
-                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(38.dp)
-                                        .testTag("attendance_browse_jobs_button")
-                                ) {
-                                    Text("Xem việc làm đang tuyển", fontWeight = FontWeight.SemiBold)
+                        }
+
+                        val openShift = ctx.openShift
+                        if (openShift != null) {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.SuccessBg,
+                                border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_open_shift_banner")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Đang có ca mở (${openShift.projectId})", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = SemanticColors.SuccessText)
+                                    Text("Đã vào lúc: ${VlmbAttendanceDateUtils.formatTimestampVi(openShift.recordedAt)}", style = MaterialTheme.typography.bodySmall.tabularNums(), color = SemanticColors.SuccessText)
+                                }
+                            }
+                        }
+
+                        ctx.staleOpenShift?.let { stale ->
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(Icons.Default.Warning, contentDescription = null, tint = SemanticColors.WarningText, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Ca ngày ${stale.shiftBusinessDate} chưa có lượt Ra (${stale.status}).",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SemanticColors.WarningText
+                                    )
+                                }
+                            }
+                        }
+
+                        val canPunchOut = openShift != null && openShift.checkoutAllowed
+                        val canPunchIn = openShift == null && selectedEntryId != null && ctx.eligibleEpisodes.isNotEmpty()
+                        val punchType = if (canPunchOut) "CHECK_OUT" else "CHECK_IN"
+
+                        Button(
+                            onClick = {
+                                if (openShift != null && openShift.checkoutAllowed) {
+                                    beginPunchFlow("CHECK_OUT", openShift.entryId, openShift.eventId)
+                                } else if (canPunchIn) {
+                                    beginPunchFlow("CHECK_IN", selectedEntryId, null)
+                                }
+                            },
+                            enabled = !punching && (canPunchOut || canPunchIn),
+                            interactionSource = checkInButtonInteraction,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .vlmbPressableScale(interactionSource = checkInButtonInteraction, enabled = canPunchOut || canPunchIn)
+                                .testTag("attendance_punch_button")
+                        ) {
+                            if (punching) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, color = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Đang gửi chấm công…", fontWeight = FontWeight.Bold)
+                            } else {
+                                Icon(Icons.Default.EventAvailable, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (punchType == "CHECK_OUT") "Chấm công Ra (CHECK_OUT)" else "Chấm công Vào (CHECK_IN)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (!punchError.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.ErrorBg,
+                                border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_punch_error_box")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(punchError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = SemanticColors.ErrorText)
+                                    val pendingReq = pendingRetryPunch
+                                    if (pendingReq != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val svc = workerService ?: return@OutlinedButton
+                                                punching = true
+                                                punchError = null
+                                                scope.launch {
+                                                    try {
+                                                        punchResult = svc.recordAttendancePunch(pendingReq)
+                                                        pendingRetryPunch = null
+                                                        refreshNonce++
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (e: PortalApiException) {
+                                                        if (e.isSessionExpired) {
+                                                            onSessionExpired()
+                                                            return@launch
+                                                        }
+                                                        punchError = e.message
+                                                    } catch (_: Exception) {
+                                                        punchError = "Vẫn mất kết nối. Bấm Thử gửi lại để giữ nguyên mã lượt."
+                                                    } finally {
+                                                        punching = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !punching,
+                                            modifier = Modifier.testTag("attendance_retry_same_request_button")
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Thử gửi lại (cùng lượt)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        punchResult?.let { ok ->
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.SuccessBg,
+                                border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+                                modifier = Modifier.fillMaxWidth().testTag("attendance_punch_success_box")
+                            ) {
+                                Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SemanticColors.SuccessText)
+                                    Column {
+                                        Text(
+                                            text = if (ok.punchType == "CHECK_OUT") "Đã ghi nhận chấm công Ra" else "Đã ghi nhận chấm công Vào",
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.SuccessText
+                                        )
+                                        Text(
+                                            text = "Thời gian: ${VlmbAttendanceDateUtils.formatTimestampVi(ok.recordedAt)}" +
+                                                if (ok.replayed) " (Đã đồng bộ trước đó)" else "",
+                                            style = MaterialTheme.typography.bodySmall.tabularNums(),
+                                            color = SemanticColors.SuccessText
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -494,325 +777,146 @@ fun WorkerAttendanceScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Lịch sử chấm công theo ngày",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SemanticColors.TextPrimary
-                )
-                VlmbStatusBadge(
-                    text = VlmbAttendanceDateUtils.formatIsoDateVi(selectedDateIso),
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-        }
-
-        item {
-            VlmbWeekStripDateSelector(
-                selectedDateIso = selectedDateIso,
-                todayIso = todayIso,
-                onSelectDate = { pickedIso -> selectedDateIso = pickedIso },
-                tagPrefix = "attendance_week_strip"
-            )
-        }
-
-        item {
-            WorkerDailyAttendanceHistoryCard(
-                selectedDateIso = selectedDateIso,
-                todayIso = todayIso
-            )
-        }
-    }
-}
-
-@Composable
-private fun VlmbWeekStripDateSelector(
-    selectedDateIso: String,
-    todayIso: String,
-    onSelectDate: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    tagPrefix: String = "attendance_week_strip"
-) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val safeTodayIso = remember(todayIso) {
-        if (VlmbAttendanceDateUtils.isValidIsoDate(todayIso)) {
-            todayIso.trim()
-        } else {
-            VlmbAttendanceDateUtils.todayIsoVietnam()
-        }
-    }
-    val validSelectedIso = remember(selectedDateIso, safeTodayIso) {
-        selectedDateIso.trim().takeIf { VlmbAttendanceDateUtils.isValidIsoDate(it) } ?: safeTodayIso
-    }
-    val currentWeekMondayIso = remember(safeTodayIso) {
-        VlmbAttendanceDateUtils.mondayOfWeek(safeTodayIso, safeTodayIso)
-    }
-
-    var displayedMondayIso by remember {
-        mutableStateOf(VlmbAttendanceDateUtils.mondayOfWeek(validSelectedIso, safeTodayIso))
-    }
-
-    LaunchedEffect(validSelectedIso, safeTodayIso) {
-        displayedMondayIso = VlmbAttendanceDateUtils.mondayOfWeek(validSelectedIso, safeTodayIso)
-    }
-
-    val weekDates = remember(displayedMondayIso) {
-        (0..6).map { offset -> VlmbAttendanceDateUtils.addDays(displayedMondayIso, offset) }
-    }
-    val headerAnchorIso = remember(displayedMondayIso, validSelectedIso, weekDates) {
-        if (validSelectedIso in weekDates) {
-            validSelectedIso
-        } else {
-            VlmbAttendanceDateUtils.addDays(displayedMondayIso, 3)
-        }
-    }
-    val monthHeaderLabel = remember(headerAnchorIso) {
-        VlmbAttendanceDateUtils.formatMonthYearVi(headerAnchorIso)
-    }
-    val nextWeekMondayIso = remember(displayedMondayIso) {
-        VlmbAttendanceDateUtils.addDays(displayedMondayIso, 7)
-    }
-    val canAdvanceWeek = nextWeekMondayIso <= currentWeekMondayIso
-    val isTodayActive = validSelectedIso == safeTodayIso
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .vlmbCardSurface(cornerRadius = VlmbDesignTokens.RadiusCard)
-            .padding(horizontal = 10.dp, vertical = 10.dp)
-            .testTag(tagPrefix),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = SemanticColors.SurfaceSubtle,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            VlmbHaptics.tick(haptic)
-                            displayedMondayIso = VlmbAttendanceDateUtils.addDays(displayedMondayIso, -7)
-                        }
-                        .testTag("${tagPrefix}_prev_week")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.ChevronLeft,
-                            contentDescription = "Tuần trước",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = SemanticColors.SurfaceSubtle,
-                    border = BorderStroke(1.dp, SemanticColors.SurfaceBorder.copy(alpha = 0.8f)),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            VlmbHaptics.tick(haptic)
-                            val (initYear, initMonthZero, initDay) = VlmbAttendanceDateUtils.splitYearMonthDay(
-                                validSelectedIso,
-                                safeTodayIso
-                            )
-                            DatePickerDialog(
-                                context,
-                                { _, year, monthZeroBased, dayOfMonth ->
-                                    val picked = String.format(
-                                        Locale.US,
-                                        "%04d-%02d-%02d",
-                                        year,
-                                        monthZeroBased + 1,
-                                        dayOfMonth
-                                    )
-                                    displayedMondayIso = VlmbAttendanceDateUtils.mondayOfWeek(picked, safeTodayIso)
-                                    onSelectDate(picked)
-                                },
-                                initYear,
-                                initMonthZero,
-                                initDay
-                            ).show()
-                        }
-                        .testTag("${tagPrefix}_month_picker")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = monthHeaderLabel,
-                            style = MaterialTheme.typography.labelMedium.tabularNums(),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isTodayActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                    } else {
-                        SemanticColors.SurfaceSubtle
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (isTodayActive) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        } else {
-                            SemanticColors.SurfaceBorder
-                        }
-                    ),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            VlmbHaptics.tick(haptic)
-                            displayedMondayIso = currentWeekMondayIso
-                            onSelectDate(safeTodayIso)
-                        }
-                        .testTag("${tagPrefix}_today_chip")
-                ) {
-                    Text(
-                        text = "Hôm nay",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isTodayActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = SemanticColors.SurfaceSubtle,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(CircleShape)
-                        .alpha(if (canAdvanceWeek) 1f else 0.35f)
-                        .clickable(enabled = canAdvanceWeek) {
-                            VlmbHaptics.tick(haptic)
-                            displayedMondayIso = nextWeekMondayIso
-                        }
-                        .testTag("${tagPrefix}_next_week")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = "Tuần kế tiếp",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
+                PublicSectionHeading(title = "Lịch sử chấm công")
+                if (onBrowseJobs != null) {
+                    TextButton(onClick = onBrowseJobs) {
+                        Text("Việc đang tuyển")
                     }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            weekDates.forEach { dayIso ->
-                val weekdayLabel = VlmbAttendanceDateUtils.weekdayShortLabelVi(dayIso)
-                val dayNum = VlmbAttendanceDateUtils.dayOfMonth(dayIso)
-                val isSelected = validSelectedIso == dayIso
-                val isToday = dayIso == safeTodayIso
-                val isFuture = dayIso > safeTodayIso
-                val cellShape = RoundedCornerShape(VlmbDesignTokens.RadiusMD)
-
-                val bgColor = when {
-                    isSelected -> MaterialTheme.colorScheme.primary
-                    isToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                    else -> SemanticColors.SurfaceSubtle.copy(alpha = 0.65f)
-                }
-                val borderModifier = if (!isSelected && isToday) {
-                    Modifier.border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-                        shape = cellShape
-                    )
-                } else {
-                    Modifier
-                }
-
+        if (!loadingContext && historyItems.isEmpty() && contextError.isNullOrBlank()) {
+            item {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .alpha(if (isFuture && !isSelected) 0.72f else 1f)
-                        .clip(cellShape)
-                        .background(bgColor, cellShape)
-                        .then(borderModifier)
-                        .clickable {
-                            VlmbHaptics.tick(haptic)
-                            onSelectDate(dayIso)
-                        }
-                        .padding(vertical = 6.dp, horizontal = 2.dp)
-                        .testTag("${tagPrefix}_day_$dayIso"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .fillMaxWidth()
+                        .vlmbCardSurface()
+                        .padding(16.dp)
+                        .testTag("attendance_history_empty"),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = weekdayLabel,
-                        fontSize = 10.sp,
-                        fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Medium,
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
-                            isToday -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1
-                    )
-                    Text(
-                        text = dayNum.toString(),
-                        style = MaterialTheme.typography.labelLarge.tabularNums(),
-                        fontWeight = FontWeight.Bold,
-                        color = when {
-                            isSelected -> MaterialTheme.colorScheme.onPrimary
-                            isToday -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 1
-                    )
-                    val dotColor = when {
-                        isSelected && isToday -> MaterialTheme.colorScheme.onPrimary
-                        isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                        else -> Color.Transparent
+                    Text("Chưa có lượt chấm công nào được ghi nhận.", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
+                }
+            }
+        }
+
+        items(historyItems, key = { it.eventId }) { shift ->
+            AttendanceShiftHistoryCard(
+                shift = shift,
+                onViewPhoto = { targetEventId ->
+                    val svc = workerService ?: return@AttendanceShiftHistoryCard
+                    previewPhotoEventId = targetEventId
+                    previewPhotoBytes = null
+                    previewPhotoError = null
+                    previewPhotoExpired = false
+                    previewPhotoLoading = true
+                    scope.launch {
+                        try {
+                            previewPhotoBytes = svc.fetchAttendancePhoto(targetEventId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: PortalApiException) {
+                            if (e.isSessionExpired) {
+                                previewPhotoEventId = null
+                                onSessionExpired()
+                                return@launch
+                            }
+                            if (e.isExpiredPhoto) {
+                                previewPhotoExpired = true
+                                previewPhotoError = WorkerPortalService.EXPIRED_PHOTO_NOTICE
+                            } else {
+                                previewPhotoError = e.message
+                            }
+                        } catch (_: Exception) {
+                            previewPhotoError = "Không tải được ảnh chấm công."
+                        } finally {
+                            previewPhotoLoading = false
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp)
-                            .background(dotColor, CircleShape)
-                    )
+                }
+            )
+        }
+
+        if (historyHasMore) {
+            item {
+                OutlinedButton(
+                    onClick = {
+                        val svc = workerService ?: return@OutlinedButton
+                        if (loadingMoreHistory) return@OutlinedButton
+                        loadingMoreHistory = true
+                        scope.launch {
+                            try {
+                                val next = svc.fetchAttendanceHistory(historyPage + 1)
+                                historyItems = (historyItems + next.items).distinctBy { it.eventId }
+                                historyHasMore = next.hasMore
+                                historyPage++
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: PortalApiException) {
+                                if (e.isSessionExpired) onSessionExpired()
+                            } finally {
+                                loadingMoreHistory = false
+                            }
+                        }
+                    },
+                    enabled = !loadingMoreHistory,
+                    modifier = Modifier.fillMaxWidth().testTag("attendance_history_load_more")
+                ) {
+                    Text(if (loadingMoreHistory) "Đang tải thêm…" else "Tải thêm lịch sử")
+                }
+            }
+        }
+    }
+
+    previewPhotoEventId?.let {
+        VlmbSafeDialogShell(
+            title = "Ảnh xác thực chấm công",
+            onDismiss = { previewPhotoEventId = null },
+            dialogTestTag = "attendance_photo_dialog",
+            footer = {
+                OutlinedButton(
+                    onClick = { previewPhotoEventId = null },
+                    modifier = Modifier.weight(1f).height(44.dp)
+                ) {
+                    Text("Đóng")
+                }
+            }
+        ) {
+            when {
+                previewPhotoLoading -> CircularProgressIndicator()
+                previewPhotoExpired || !previewPhotoError.isNullOrBlank() -> {
+                    Surface(
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                        color = if (previewPhotoExpired) SemanticColors.WarningBg else SemanticColors.ErrorBg,
+                        border = BorderStroke(
+                            1.dp,
+                            if (previewPhotoExpired) SemanticColors.WarningBorder else SemanticColors.ErrorBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("attendance_photo_dialog_message")
+                    ) {
+                        Text(
+                            text = previewPhotoError.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (previewPhotoExpired) SemanticColors.WarningText else SemanticColors.ErrorText,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                previewPhotoBytes != null -> {
+                    val bmp = remember(previewPhotoBytes) {
+                        previewPhotoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+                    }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = "Ảnh chấm công",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                        )
+                    } else {
+                        Text("Không hiển thị được ảnh.", color = SemanticColors.ErrorText)
+                    }
                 }
             }
         }
@@ -820,61 +924,117 @@ private fun VlmbWeekStripDateSelector(
 }
 
 @Composable
-private fun WorkerDailyAttendanceHistoryCard(
-    selectedDateIso: String,
-    todayIso: String
+private fun EpisodeChoiceRow(
+    episode: AttendanceEligibleEpisode,
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
-    val selectedDayLabel = remember(selectedDateIso) {
-        VlmbAttendanceDateUtils.formatVietnameseWeekdayAndDate(selectedDateIso)
+    val shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f) else SemanticColors.SurfaceSubtle)
+            .border(1.dp, if (selected) MaterialTheme.colorScheme.primary else SemanticColors.SurfaceBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("attendance_episode_choice_${episode.entryId}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(episode.projectDisplayName, fontWeight = FontWeight.Bold, color = SemanticColors.TextPrimary)
+            episode.location.address?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary) }
+        }
+        if (selected) {
+            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        }
     }
-    val isToday = selectedDateIso == todayIso
-    val isFuture = selectedDateIso > todayIso
+}
 
+@Composable
+private fun AttendanceShiftHistoryCard(
+    shift: WorkerAttendanceHistoryItem,
+    onViewPhoto: (String) -> Unit
+) {
+    val (statusLabel, statusBg, statusFg) = when (shift.status) {
+        "COMPLETED" -> Triple("Đủ lượt", SemanticColors.SuccessBg, SemanticColors.SuccessText)
+        "OPEN" -> Triple("Đang trong ca", SemanticColors.InfoBg, SemanticColors.InfoText)
+        else -> Triple("Thiếu lượt Ra", SemanticColors.WarningBg, SemanticColors.WarningText)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .vlmbCardSurface()
-            .padding(18.dp)
-            .testTag("attendance_daily_history_card"),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(14.dp)
+            .testTag("attendance_shift_${shift.eventId}"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            modifier = Modifier.size(44.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Schedule,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            Text(
+                text = shift.project,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            VlmbStatusBadge(text = statusLabel, containerColor = statusBg, contentColor = statusFg)
         }
         Text(
-            text = selectedDayLabel,
-            style = MaterialTheme.typography.titleSmall.tabularNums(),
-            fontWeight = FontWeight.Bold,
-            color = SemanticColors.TextPrimary,
-            textAlign = TextAlign.Center
+            text = "Giờ vào: ${VlmbAttendanceDateUtils.formatTimestampVi(shift.recordedAt)}",
+            style = MaterialTheme.typography.bodySmall.tabularNums(),
+            color = SemanticColors.TextPrimary
         )
-        Text(
-            text = when {
-                isFuture -> "Chưa đến ngày $selectedDayLabel. Lịch sử chấm công sẽ hiển thị khi tới ngày làm việc ở Đợt 2."
-                isToday -> "Chưa có dữ liệu chấm công hôm nay. Khi tính năng Chấm công Đợt 2 kích hoạt, các lượt check-in tại dự án sẽ xuất hiện tại đây."
-                else -> "Chưa có dữ liệu chấm công trong ngày $selectedDayLabel."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = SemanticColors.TextSecondary,
-            textAlign = TextAlign.Center
-        )
-        VlmbStatusBadge(
-            text = if (isFuture) "Sắp tới · Đợt 2" else "Sẵn sàng Đợt 2",
-            containerColor = SemanticColors.SurfaceSubtle,
-            contentColor = SemanticColors.TextSecondary,
-            borderColor = SemanticColors.SurfaceBorder
-        )
+        shift.checkoutAt?.let { outTime ->
+            Text(
+                text = "Giờ ra: ${VlmbAttendanceDateUtils.formatTimestampVi(outTime)}",
+                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                color = SemanticColors.TextPrimary
+            )
+        }
+
+        val hasExpired = shift.checkinPhotoState == "EXPIRED" || shift.checkoutPhotoState == "EXPIRED"
+        if (hasExpired) {
+            Text(
+                text = WorkerPortalService.EXPIRED_PHOTO_NOTICE,
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.TextMuted,
+                modifier = Modifier.testTag("attendance_photo_expired_notice_${shift.eventId}")
+            )
+        }
+
+        val showCheckinPhoto = shift.checkinPhotoState == "AVAILABLE"
+        val showCheckoutPhoto = shift.checkoutPhotoState == "AVAILABLE" && shift.checkoutEventId != null
+        if (showCheckinPhoto || showCheckoutPhoto) {
+            HorizontalDivider(color = SemanticColors.SurfaceBorder.copy(alpha = 0.6f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showCheckinPhoto) {
+                    OutlinedButton(
+                        onClick = { onViewPhoto(shift.eventId) },
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier.testTag("attendance_photo_in_${shift.eventId}")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Xem ảnh vào", maxLines = 1)
+                    }
+                }
+                if (showCheckoutPhoto) {
+                    OutlinedButton(
+                        onClick = { onViewPhoto(shift.checkoutEventId!!) },
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier.testTag("attendance_photo_out_${shift.eventId}")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Xem ảnh ra", maxLines = 1)
+                    }
+                }
+            }
+        }
     }
 }

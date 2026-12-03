@@ -1,4 +1,4 @@
-# Việc làm Miền Bắc Android — Fixed 2-Shard Unit Test Manifest
+# Việc làm HRPartner Android — Fixed 2-Shard Unit Test Manifest
 # Format: <shard_number>:<fully_qualified_test_class>
 #
 # Rules enforced by `java scripts/CiTestShards.java --verify`:
@@ -7,8 +7,10 @@
 # 3. No stale/non-existent or non-@Test class may remain in this manifest.
 # 4. Every shard (1..2) must contain at least one test class.
 
-# Shard 1: Public Jobs API Contract, Validation, Idempotency & Phase 2 Scaffold Tests
+# Shard 1: Public Jobs, Auth, Cookie Isolation, Worker & Partner Service Contracts
 1:vn.com.vieclammienbac.app.PublicJobsPortalContractTest
+1:vn.com.vieclammienbac.app.PortalAuthAndServicesContractTest
 
-# Shard 2: Compose UI Robolectric Navigation, Account & Quick Apply Integration Tests
+# Shard 2: Compose UI Robolectric Guest, Worker, Attendance, CTV & Vendor End-to-End Flows
 2:vn.com.vieclammienbac.app.VlmbAppRobolectricTest
+2:vn.com.vieclammienbac.app.PortalRoleFlowsRobolectricTest

@@ -211,14 +211,14 @@ fun VlmbStatusBadge(
 }
 
 /**
- * Fixed top-bar brand lockup for "Việc làm Miền Bắc" across every tab & sub-screen.
+ * Fixed top-bar brand lockup for "Việc làm HRPartner" across every tab & sub-screen.
  */
 @Composable
 fun VlmbTopBarBrandIdentity(
     modifier: Modifier = Modifier,
-    title: String = "Việc làm Miền Bắc",
+    title: String = "Việc làm HRPartner",
     brandBadgeLabel: String = "HRPartner",
-    subtitle: String = "vieclammienbac.com.vn",
+    subtitle: String = "hrpartner.vn",
     onLogoClick: (() -> Unit)? = null,
     logoTestTag: String = "topbar_brand_logo",
     titleTestTag: String = "topbar_brand_title",

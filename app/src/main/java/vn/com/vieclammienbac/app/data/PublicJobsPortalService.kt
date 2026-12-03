@@ -255,8 +255,8 @@ object HrpCompanyProfileData {
         ),
         email = "nhanluchrp@gmail.com",
         emailMailtoUri = "mailto:nhanluchrp@gmail.com",
-        website = "https://vieclammienbac.com.vn",
-        zaloOaLabel = "Zalo OA Việc làm Miền Bắc",
+        website = "https://hrpartner.vn",
+        zaloOaLabel = "Zalo OA HRPartner",
         zaloOaUrl = "https://zalo.me/513711630796103098",
         facebookFanpageLabel = "Fanpage Facebook",
         facebookFanpageUrl = "https://www.facebook.com/profile.php?id=61592484350338",
@@ -565,6 +565,37 @@ object PublicJobsContract {
         return JSONObject().apply {
             put("applicant_name", normalizedName)
             put("applicant_phone", normalizedPhone)
+            put("idempotency_key", idempotencyKey)
+        }
+    }
+
+    fun buildWorkerProfileApplyPayload(
+        supplementalPhone: String? = null,
+        idempotencyKey: String
+    ): JSONObject {
+        if (!isValidIdempotencyKey(idempotencyKey)) {
+            throw PublicJobsApiException(
+                statusCode = 400,
+                backendCode = "INVALID_IDEMPOTENCY_KEY",
+                message = "Mã phiên gửi đơn ứng tuyển không hợp lệ. Vui lòng thử lại."
+            )
+        }
+        val cleanPhone = supplementalPhone?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedPhone = if (cleanPhone != null) {
+            normalizeVietnamPhone(cleanPhone) ?: throw PublicJobsApiException(
+                statusCode = 422,
+                backendCode = "APPLICATION_VALIDATION_FAILED",
+                field = "applicant_phone",
+                message = "Số điện thoại Việt Nam chưa hợp lệ (VD: 0912345678 hoặc +84912345678)."
+            )
+        } else {
+            null
+        }
+        return JSONObject().apply {
+            put("use_worker_profile", true)
+            if (normalizedPhone != null) {
+                put("applicant_phone", normalizedPhone)
+            }
             put("idempotency_key", idempotencyKey)
         }
     }
@@ -982,6 +1013,18 @@ object PublicJobsContract {
                     message = message
                 )
             }
+            statusCode == 401 -> PublicJobsApiException(
+                statusCode = 401,
+                backendCode = normalizedCode ?: "UNAUTHENTICATED",
+                field = field,
+                message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+            )
+            statusCode == 403 -> PublicJobsApiException(
+                statusCode = 403,
+                backendCode = normalizedCode ?: "CSRF_REJECTED",
+                field = field,
+                message = "Yêu cầu bị từ chối bảo mật. Vui lòng thử lại."
+            )
             statusCode == 404 -> {
                 val resolvedCode = normalizedCode ?: "NOT_FOUND"
                 val message = when (resolvedCode) {
@@ -1134,22 +1177,14 @@ class PublicJobsPortalService(
     client: OkHttpClient? = null
 ) {
     val normalizedBaseUrl: String = PublicJobsContract.normalizeBaseUrl(baseUrl)
+    val origin: String = PortalHttpClient.resolveOrigin(normalizedBaseUrl)
 
-    // Strictly isolated standalone client: CookieJar.NO_COOKIES, zero BI cookies or auth headers.
-    val okHttpClient: OkHttpClient = if (client == null) {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .cookieJar(CookieJar.NO_COOKIES)
-            .build()
-    } else if (client.cookieJar == CookieJar.NO_COOKIES) {
-        client
-    } else {
-        client.newBuilder()
-            .cookieJar(CookieJar.NO_COOKIES)
-            .build()
-    }
+    val okHttpClient: OkHttpClient = client ?: OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .cookieJar(CookieJar.NO_COOKIES)
+        .build()
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -1191,10 +1226,32 @@ class PublicJobsPortalService(
             applicantPhone = applicantPhone,
             idempotencyKey = idempotencyKey
         )
+        return executeApply(path, payload, idempotencyKey)
+    }
+
+    suspend fun submitWorkerProfileQuickApply(
+        slug: String,
+        supplementalPhone: String? = null,
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+    ): QuickApplySubmitResult {
+        val path = PublicJobsContract.buildApplyPath(slug)
+        val payload = PublicJobsContract.buildWorkerProfileApplyPayload(
+            supplementalPhone = supplementalPhone,
+            idempotencyKey = idempotencyKey
+        )
+        return executeApply(path, payload, idempotencyKey)
+    }
+
+    private suspend fun executeApply(
+        path: String,
+        payload: JSONObject,
+        idempotencyKey: String
+    ): QuickApplySubmitResult {
         val request = Request.Builder()
             .url(resolveUrl(path))
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
+            .header("Origin", origin)
             .header("Idempotency-Key", idempotencyKey)
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()

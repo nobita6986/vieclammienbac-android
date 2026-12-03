@@ -1,10 +1,7 @@
 package vn.com.vieclammienbac.app
 
 import kotlinx.coroutines.runBlocking
-import okhttp3.Cookie
 import okhttp3.CookieJar
-import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
@@ -21,11 +18,15 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
+import vn.com.vieclammienbac.app.data.PartnerAccountInfo
+import vn.com.vieclammienbac.app.data.PortalActor
+import vn.com.vieclammienbac.app.data.PortalAppTab
+import vn.com.vieclammienbac.app.data.PortalRouteGuard
 import vn.com.vieclammienbac.app.data.PublicJobsApiException
 import vn.com.vieclammienbac.app.data.PublicJobsContract
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.PublicJobsQuery
-import vn.com.vieclammienbac.app.data.WorkerAuthenticatedTab
+import vn.com.vieclammienbac.app.data.WorkerAccountInfo
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
 import androidx.compose.ui.graphics.Color
@@ -453,16 +454,8 @@ class PublicJobsPortalContractTest {
         val appId = "77777777-7777-4777-8777-777777777777"
         val fixedKey = "12345678-1234-4123-8123-1234567890ab"
 
-        val rogueCookieJar = object : CookieJar {
-            private val stored = mutableListOf<Cookie>()
-            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                stored.addAll(cookies)
-            }
-            override fun loadForRequest(url: HttpUrl): List<Cookie> = stored
-        }
         val service = PublicJobsPortalService(
-            baseUrl = server.url("/").toString().trimEnd('/'),
-            client = OkHttpClient.Builder().cookieJar(rogueCookieJar).build()
+            baseUrl = server.url("/").toString().trimEnd('/')
         )
         assertEquals(CookieJar.NO_COOKIES, service.okHttpClient.cookieJar)
 
@@ -543,6 +536,7 @@ class PublicJobsPortalContractTest {
             assertEquals("POST", req.method)
             assertEquals("/api/public/jobs/$slug/apply", req.path)
             assertEquals(fixedKey, req.getHeader("Idempotency-Key"))
+            assertFalse(req.getHeader("Origin").isNullOrBlank())
             assertNull(req.getHeader("Cookie"))
             assertNull(req.getHeader("Authorization"))
             val headerNames = req.headers.names().map { it.lowercase() }
@@ -655,8 +649,8 @@ class PublicJobsPortalContractTest {
         assertEquals("tel:0964984866", profile.hotlines[1].telUri)
         assertEquals("nhanluchrp@gmail.com", profile.email)
         assertEquals("mailto:nhanluchrp@gmail.com", profile.emailMailtoUri)
-        assertEquals("https://vieclammienbac.com.vn", profile.website)
-        assertEquals("Zalo OA Việc làm Miền Bắc", profile.zaloOaLabel)
+        assertEquals("https://hrpartner.vn", profile.website)
+        assertEquals("Zalo OA HRPartner", profile.zaloOaLabel)
         assertEquals("https://zalo.me/513711630796103098", profile.zaloOaUrl)
         assertEquals("Fanpage Facebook", profile.facebookFanpageLabel)
         assertEquals("https://www.facebook.com/profile.php?id=61592484350338", profile.facebookFanpageUrl)
@@ -682,27 +676,76 @@ class PublicJobsPortalContractTest {
 
     @Test
     fun buildConfigAndPhase2Scaffold_matchV1ReleaseDefaults() {
-        assertFalse(BuildConfig.WORKER_LOGIN_ENABLED)
+        assertTrue(BuildConfig.WORKER_LOGIN_ENABLED)
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.3.30112026", BuildConfig.VERSION_NAME)
-        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.4.03122026", BuildConfig.VERSION_NAME)
+        assertEquals(4, BuildConfig.VERSION_CODE)
 
         assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
         assertEquals(5, VlmbThemes.size)
         assertEquals("hr-partner", VlmbThemes.first().id)
         assertEquals(Color(0xFFEA580C), VlmbThemes.first().lightPrimary)
 
+        val workerActor = PortalActor(
+            appUserId = "u-worker",
+            displayName = "NLĐ Demo",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1)
+        )
+        val ctvActor = PortalActor(
+            appUserId = "u-ctv",
+            displayName = "CTV Demo",
+            partnerAccount = PartnerAccountInfo("COLLABORATOR", "CTV01", "ACTIVE", false)
+        )
+        val vendorActor = PortalActor(
+            appUserId = "u-vendor",
+            displayName = "Vendor Demo",
+            partnerAccount = PartnerAccountInfo("VENDOR", "VD01", "ACTIVE", false)
+        )
+
+        val guestTabs = PortalRouteGuard.tabsForRole(null)
+        val workerTabs = PortalRouteGuard.tabsForRole(workerActor)
+        val collaboratorTabs = PortalRouteGuard.tabsForRole(ctvActor)
+        val vendorTabs = PortalRouteGuard.tabsForRole(vendorActor)
+
+        assertEquals(
+            listOf(PortalAppTab.JOBS, PortalAppTab.INTRO, PortalAppTab.CONTACT, PortalAppTab.LOGIN),
+            guestTabs
+        )
         assertEquals(
             listOf(
-                WorkerAuthenticatedTab.JOBS,
-                WorkerAuthenticatedTab.ATTENDANCE_REWARDS,
-                WorkerAuthenticatedTab.INCOME,
-                WorkerAuthenticatedTab.WORK_HISTORY,
-                WorkerAuthenticatedTab.ACCOUNT
+                PortalAppTab.JOBS,
+                PortalAppTab.WORKER_ATTENDANCE,
+                PortalAppTab.WORKER_EPISODES,
+                PortalAppTab.WORKER_PAYROLL,
+                PortalAppTab.WORKER_PROFILE
             ),
-            WorkerAuthenticatedTab.entries
+            workerTabs
+        )
+        assertEquals(
+            listOf(
+                PortalAppTab.JOBS,
+                PortalAppTab.PARTNER_PROFILE,
+                PortalAppTab.INTRO,
+                PortalAppTab.CONTACT
+            ),
+            collaboratorTabs
+        )
+        assertEquals(
+            listOf(
+                PortalAppTab.JOBS,
+                PortalAppTab.PARTNER_RECRUITMENT,
+                PortalAppTab.PARTNER_WORKERS,
+                PortalAppTab.PARTNER_FINANCE,
+                PortalAppTab.PARTNER_PROFILE
+            ),
+            vendorTabs
+        )
+        assertTrue(
+            listOf(guestTabs, workerTabs, collaboratorTabs, vendorTabs).all {
+                it.firstOrNull() == PortalAppTab.JOBS
+            }
         )
     }
 }

@@ -20,141 +20,266 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import vn.com.vieclammienbac.app.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import vn.com.vieclammienbac.app.R
+import vn.com.vieclammienbac.app.data.DeepLinkDecision
+import vn.com.vieclammienbac.app.data.PartnerPortalService
+import vn.com.vieclammienbac.app.data.PortalActor
+import vn.com.vieclammienbac.app.data.PortalAppTab
+import vn.com.vieclammienbac.app.data.PortalAuthService
+import vn.com.vieclammienbac.app.data.PortalHttpClient
+import vn.com.vieclammienbac.app.data.PortalRouteGuard
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
+import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.AttendanceLocationProvider
+import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbShellBottomBar
 import vn.com.vieclammienbac.app.ui.components.VlmbShellNavItem
-import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.VlmbTopBarBrandIdentity
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
-import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.VlmbThemes
-import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 
-enum class VlmbDestination(val route: String, val label: String) {
-    JOBS("jobs", "Việc làm"),
-    PAYROLL("payroll", "Bảng lương"),
-    ATTENDANCE("attendance", "Chấm Công"),
-    ABOUT("about", "Về HRP"),
-    ACCOUNT("account", "Tài khoản")
-}
-
-private fun VlmbDestination.toNavItem(): VlmbShellNavItem<VlmbDestination> = when (this) {
-    VlmbDestination.JOBS -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.Work,
-        unselectedIcon = Icons.Outlined.WorkOutline
-    )
-    VlmbDestination.PAYROLL -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.AccountBalanceWallet,
-        unselectedIcon = Icons.Outlined.AccountBalanceWallet
-    )
-    VlmbDestination.ATTENDANCE -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.EventAvailable,
-        unselectedIcon = Icons.Outlined.EventAvailable
-    )
-    VlmbDestination.ABOUT -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.Info,
-        unselectedIcon = Icons.Outlined.Info
-    )
-    VlmbDestination.ACCOUNT -> VlmbShellNavItem(
-        id = this,
-        route = route,
-        label = label,
-        selectedIcon = Icons.Filled.Person,
-        unselectedIcon = Icons.Outlined.PersonOutline
-    )
+private fun PortalAppTab.toNavItem(): VlmbShellNavItem<PortalAppTab> = when (this) {
+    PortalAppTab.JOBS -> VlmbShellNavItem(this, route, label, Icons.Filled.Work, Icons.Outlined.WorkOutline)
+    PortalAppTab.INTRO -> VlmbShellNavItem(this, route, label, Icons.Filled.Info, Icons.Outlined.Info)
+    PortalAppTab.CONTACT -> VlmbShellNavItem(this, route, label, Icons.Filled.Phone, Icons.Outlined.Phone)
+    PortalAppTab.LOGIN -> VlmbShellNavItem(this, route, label, Icons.AutoMirrored.Filled.Login, Icons.AutoMirrored.Outlined.Login)
+    PortalAppTab.WORKER_ATTENDANCE -> VlmbShellNavItem(this, route, label, Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable)
+    PortalAppTab.WORKER_EPISODES -> VlmbShellNavItem(this, route, label, Icons.Filled.History, Icons.Outlined.History)
+    PortalAppTab.WORKER_PAYROLL -> VlmbShellNavItem(this, route, label, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
+    PortalAppTab.WORKER_PROFILE -> VlmbShellNavItem(this, route, label, Icons.Filled.Badge, Icons.Outlined.Badge)
+    PortalAppTab.PARTNER_RECRUITMENT -> VlmbShellNavItem(this, route, label, Icons.Filled.Analytics, Icons.Outlined.Analytics)
+    PortalAppTab.PARTNER_WORKERS -> VlmbShellNavItem(this, route, label, Icons.Filled.Groups, Icons.Outlined.Groups)
+    PortalAppTab.PARTNER_FINANCE -> VlmbShellNavItem(this, route, label, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
+    PortalAppTab.PARTNER_PROFILE -> VlmbShellNavItem(this, route, label, Icons.Filled.Badge, Icons.Outlined.Badge)
 }
 
 @Composable
 fun VlmbAppShell(
-    portalService: PublicJobsPortalService,
+    httpClient: PortalHttpClient = remember { PortalHttpClient() },
+    portalService: PublicJobsPortalService = remember(httpClient) {
+        PublicJobsPortalService(baseUrl = httpClient.normalizedBaseUrl, client = httpClient.okHttpClient)
+    },
     selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
     onSelectTheme: (String) -> Unit = {},
-    workerLoginEnabled: Boolean = BuildConfig.WORKER_LOGIN_ENABLED,
-    initialDestination: VlmbDestination = VlmbDestination.JOBS,
-    onSignInSubmit: ((String, String) -> Unit)? = null
+    initialActor: PortalActor? = null,
+    initialTab: PortalAppTab? = null,
+    deepLinkPath: String? = null,
+    onConsumeDeepLink: () -> Unit = {},
+    locationProvider: AttendanceLocationProvider = DefaultAttendanceLocationProvider,
+    bypassRuntimePermissionsInTest: Boolean = false,
+    directPhotoBytesForTest: ByteArray? = null
 ) {
+    val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
-    var activeDestination by rememberSaveable { mutableStateOf(initialDestination) }
-    var themePickerOpen by remember { mutableStateOf(false) }
-    val navItems = remember { VlmbDestination.entries.map { it.toNavItem() } }
     val activePalette = LocalVlmbPalette.current
+
+    val authService = remember(httpClient) { PortalAuthService(httpClient) }
+    val workerService = remember(httpClient) { WorkerPortalService(httpClient) }
+    val partnerService = remember(httpClient) { PartnerPortalService(httpClient) }
+
+    val portalHost = remember(httpClient.normalizedBaseUrl) {
+        httpClient.normalizedBaseUrl.toHttpUrlOrNull()?.host ?: "hrpartner.vn"
+    }
+
+    var currentActor by remember { mutableStateOf(initialActor) }
+    var bootstrappingSession by remember {
+        mutableStateOf(initialActor == null && authService.hasStoredSessionCookies())
+    }
+    var sessionEpoch by remember { mutableIntStateOf(0) }
+    var activeTab by rememberSaveable {
+        mutableStateOf(initialTab ?: PortalRouteGuard.defaultLandingTab(initialActor))
+    }
+    var themePickerOpen by remember { mutableStateOf(false) }
+    var accountMenuOpen by remember { mutableStateOf(false) }
+    var changePasswordOpen by remember { mutableStateOf(false) }
+    var statusBannerError by remember { mutableStateOf<String?>(null) }
+    var sessionExpiredNotice by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(authService) {
+        if (initialActor != null) {
+            bootstrappingSession = false
+            return@LaunchedEffect
+        }
+        if (!authService.hasStoredSessionCookies()) {
+            bootstrappingSession = false
+            return@LaunchedEffect
+        }
+        try {
+            val restored = authService.fetchSession()
+            if (restored != null) {
+                currentActor = restored
+                sessionEpoch++
+                activeTab = PortalRouteGuard.defaultLandingTab(restored)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep guest fallback on startup network error
+        } finally {
+            bootstrappingSession = false
+        }
+    }
+
+    LaunchedEffect(deepLinkPath, bootstrappingSession, currentActor) {
+        if (bootstrappingSession) return@LaunchedEffect
+        val rawPath = deepLinkPath?.trim().orEmpty()
+        if (rawPath.isEmpty()) return@LaunchedEffect
+        when (val decision = PortalRouteGuard.resolveDeepLink(rawPath, currentActor)) {
+            is DeepLinkDecision.OpenTab -> activeTab = decision.tab
+            is DeepLinkDecision.Denied -> {
+                statusBannerError = decision.message
+                activeTab = decision.fallbackTab
+            }
+        }
+        onConsumeDeepLink()
+    }
+
+    val handleSessionExpired: () -> Unit = {
+        httpClient.cookieJar.clearHost(httpClient.normalizedBaseUrl)
+        currentActor = null
+        sessionEpoch++
+        accountMenuOpen = false
+        changePasswordOpen = false
+        sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        statusBannerError = null
+        activeTab = PortalAppTab.LOGIN
+    }
+
+    val handleLogout: () -> Unit = {
+        scope.launch {
+            runCatching { authService.logout() }
+            currentActor = null
+            sessionEpoch++
+            accountMenuOpen = false
+            changePasswordOpen = false
+            sessionExpiredNotice = null
+            statusBannerError = null
+            activeTab = PortalAppTab.JOBS
+        }
+    }
+
+    if (bootstrappingSession) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .testTag("portal_bootstrap_splash"),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 32.dp)
+                    .vlmbCardSurface()
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_vlmb_icon),
+                        contentDescription = "Việc làm HRPartner",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(6.dp)
+                    )
+                }
+                Text(
+                    text = "Việc làm HRPartner",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                Text(
+                    text = "Đang kiểm tra phiên đăng nhập…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        return
+    }
+
+    val actorSnapshot = currentActor
+    val allowedTabs = remember(actorSnapshot) { PortalRouteGuard.tabsForRole(actorSnapshot) }
+    val resolvedTab = if (activeTab in allowedTabs) {
+        activeTab
+    } else {
+        PortalRouteGuard.defaultLandingTab(actorSnapshot)
+    }
+    val navItems = remember(allowedTabs) { allowedTabs.map { it.toNavItem() } }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -173,12 +298,17 @@ fun VlmbAppShell(
                             .statusBarsPadding()
                             .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         VlmbTopBarBrandIdentity(
                             modifier = Modifier.weight(1f),
-                            brandBadgeLabel = "HRPartner",
-                            onLogoClick = { activeDestination = VlmbDestination.JOBS }
+                            title = "Việc làm HRPartner",
+                            brandBadgeLabel = actorSnapshot?.role?.badgeLabel ?: "HRPartner",
+                            subtitle = actorSnapshot?.displayName ?: portalHost,
+                            onLogoClick = {
+                                statusBannerError = null
+                                activeTab = PortalAppTab.JOBS
+                            }
                         )
 
                         Surface(
@@ -194,9 +324,9 @@ fun VlmbAppShell(
                                 .testTag("topbar_theme_picker_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -213,6 +343,28 @@ fun VlmbAppShell(
                                 )
                             }
                         }
+
+                        if (actorSnapshot != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = SemanticColors.SurfaceSubtle,
+                                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        VlmbHaptics.tick(hapticFeedback)
+                                        accountMenuOpen = true
+                                    }
+                                    .testTag("topbar_account_menu_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Menu,
+                                    contentDescription = "Mở menu tài khoản",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(8.dp).size(18.dp)
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -221,36 +373,144 @@ fun VlmbAppShell(
         bottomBar = {
             VlmbShellBottomBar(
                 items = navItems,
-                selectedId = activeDestination,
-                onSelect = { activeDestination = it },
+                selectedId = resolvedTab,
+                onSelect = { tab ->
+                    statusBannerError = null
+                    activeTab = tab
+                },
                 hapticFeedback = hapticFeedback,
                 itemTestTagPrefix = "vlmb_bottom_nav_"
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .consumeWindowInsets(innerPadding)
                 .imePadding()
         ) {
-            when (activeDestination) {
-                VlmbDestination.JOBS -> PublicJobsPortalContent(service = portalService)
-                VlmbDestination.PAYROLL -> WorkerPayrollComingSoonScreen(
-                    onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
-                )
-                VlmbDestination.ATTENDANCE -> WorkerAttendanceScreen(
-                    onBrowseJobs = { activeDestination = VlmbDestination.JOBS }
-                )
-                VlmbDestination.ABOUT -> PublicAboutScreen()
-                VlmbDestination.ACCOUNT -> WorkerAccountScreen(
-                    loginEnabled = workerLoginEnabled,
-                    selectedThemeId = selectedThemeId,
-                    onSelectTheme = onSelectTheme,
-                    onBrowseJobs = { activeDestination = VlmbDestination.JOBS },
-                    onSignInSubmit = onSignInSubmit
-                )
+            if (!statusBannerError.isNullOrBlank()) {
+                Surface(
+                    color = SemanticColors.ErrorBg,
+                    border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("portal_access_denied_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = statusBannerError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.ErrorText,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { statusBannerError = null },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Đóng", tint = SemanticColors.ErrorText, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            key(sessionEpoch) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (resolvedTab) {
+                        PortalAppTab.JOBS -> PublicJobsPortalContent(
+                            service = portalService,
+                            actor = actorSnapshot,
+                            onSessionExpired = handleSessionExpired
+                        )
+                        PortalAppTab.INTRO -> PublicIntroScreen()
+                        PortalAppTab.CONTACT -> PublicContactScreen(websiteUrl = httpClient.origin)
+                        PortalAppTab.LOGIN -> PortalLoginScreen(
+                            authService = authService,
+                            sessionExpiredNotice = sessionExpiredNotice,
+                            onLoginSuccess = { loggedActor ->
+                                currentActor = loggedActor
+                                sessionEpoch++
+                                sessionExpiredNotice = null
+                                statusBannerError = null
+                                activeTab = PortalRouteGuard.defaultLandingTab(loggedActor)
+                            },
+                            onBrowseJobs = {
+                                statusBannerError = null
+                                activeTab = PortalAppTab.JOBS
+                            }
+                        )
+                        PortalAppTab.WORKER_ATTENDANCE -> if (actorSnapshot?.isWorker == true) {
+                            WorkerAttendanceScreen(
+                                workerService = workerService,
+                                onSessionExpired = handleSessionExpired,
+                                onBrowseJobs = { activeTab = PortalAppTab.JOBS },
+                                locationProvider = locationProvider,
+                                bypassRuntimePermissionsInTest = bypassRuntimePermissionsInTest,
+                                directPhotoBytesForTest = directPhotoBytesForTest
+                            )
+                        }
+                        PortalAppTab.WORKER_EPISODES -> if (actorSnapshot?.isWorker == true) {
+                            WorkerEpisodesScreen(
+                                workerService = workerService,
+                                onSessionExpired = handleSessionExpired
+                            )
+                        }
+                        PortalAppTab.WORKER_PAYROLL -> if (actorSnapshot?.isWorker == true) {
+                            WorkerPayrollComingSoonScreen(
+                                onBrowseJobs = { activeTab = PortalAppTab.JOBS }
+                            )
+                        }
+                        PortalAppTab.WORKER_PROFILE -> if (actorSnapshot?.isWorker == true) {
+                            WorkerProfileScreen(
+                                actor = actorSnapshot,
+                                workerService = workerService,
+                                selectedThemeId = selectedThemeId,
+                                onSelectTheme = onSelectTheme,
+                                onOpenChangePassword = { changePasswordOpen = true },
+                                onSessionExpired = handleSessionExpired,
+                                onLogout = handleLogout
+                            )
+                        }
+                        PortalAppTab.PARTNER_RECRUITMENT -> if (actorSnapshot?.isVendor == true) {
+                            PartnerRecruitmentScreen(
+                                partnerService = partnerService,
+                                onSessionExpired = handleSessionExpired
+                            )
+                        }
+                        PortalAppTab.PARTNER_WORKERS -> if (actorSnapshot?.isVendor == true) {
+                            PartnerWorkersScreen(
+                                partnerService = partnerService,
+                                onSessionExpired = handleSessionExpired
+                            )
+                        }
+                        PortalAppTab.PARTNER_FINANCE -> if (actorSnapshot?.isVendor == true) {
+                            PartnerFinanceScreen(
+                                partnerService = partnerService,
+                                onSessionExpired = handleSessionExpired
+                            )
+                        }
+                        PortalAppTab.PARTNER_PROFILE -> if (actorSnapshot?.isPartner == true) {
+                            PartnerProfileScreen(
+                                actor = actorSnapshot,
+                                partnerService = partnerService,
+                                selectedThemeId = selectedThemeId,
+                                onSelectTheme = onSelectTheme,
+                                onProfileUpdated = { newDisplayName ->
+                                    currentActor = actorSnapshot.copy(displayName = newDisplayName)
+                                },
+                                onOpenChangePassword = { changePasswordOpen = true },
+                                onSessionExpired = handleSessionExpired,
+                                onLogout = handleLogout
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -263,6 +523,28 @@ fun VlmbAppShell(
                 themePickerOpen = false
             },
             onDismiss = { themePickerOpen = false }
+        )
+    }
+
+    if (accountMenuOpen && actorSnapshot != null) {
+        PortalAccountMenuDialog(
+            actor = actorSnapshot,
+            onNavigateTab = { target ->
+                statusBannerError = null
+                activeTab = target
+            },
+            onOpenChangePassword = { changePasswordOpen = true },
+            onLogout = handleLogout,
+            onDismiss = { accountMenuOpen = false }
+        )
+    }
+
+    if (changePasswordOpen && actorSnapshot != null) {
+        PortalChangePasswordDialog(
+            authService = authService,
+            isWorkerVoluntaryNotice = actorSnapshot.isWorker,
+            onSessionExpired = handleSessionExpired,
+            onDismiss = { changePasswordOpen = false }
         )
     }
 }
@@ -356,471 +638,6 @@ private fun VlmbThemePickerDialog(
                             )
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-private data class WorkerFeatureHighlight(
-    val icon: ImageVector,
-    val title: String,
-    val description: String
-)
-
-private val PAYROLL_UPCOMING_HIGHLIGHTS = listOf(
-    WorkerFeatureHighlight(
-        icon = Icons.Default.AccountBalanceWallet,
-        title = "Tra cứu lịch sử ứng lương",
-        description = "Theo dõi các lần đề xuất và giải ngân tạm ứng lương theo từng kỳ."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.AutoMirrored.Filled.ReceiptLong,
-        title = "Xem bảng lương hàng tháng",
-        description = "Hiển thị rõ lương cơ bản, chuyên cần, phụ cấp, tăng ca và thực lĩnh."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.Default.History,
-        title = "Đối soát thu nhập mọi lúc",
-        description = "Lưu trữ lịch sử thu nhập từng tháng để NLĐ dễ dàng kiểm tra và đối chiếu."
-    )
-)
-
-private val WORKER_UPCOMING_FEATURES = listOf(
-    WorkerFeatureHighlight(
-        icon = Icons.Default.EventAvailable,
-        title = "Chấm công tại dự án tích điểm thưởng",
-        description = "Check-in tại dự án đang làm việc và tích điểm đổi quà phúc lợi."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.Default.History,
-        title = "Lịch sử làm việc",
-        description = "Theo dõi ca làm, dự án đã tham gia và ngày công theo từng tháng."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.Default.AccountBalanceWallet,
-        title = "Lịch sử ứng lương",
-        description = "Tra cứu trạng thái và lịch sử các lần tạm ứng lương minh bạch."
-    ),
-    WorkerFeatureHighlight(
-        icon = Icons.AutoMirrored.Filled.ReceiptLong,
-        title = "Bảng lương",
-        description = "Xem chi tiết thu nhập, phụ cấp và quyết toán lương hàng kỳ."
-    )
-)
-
-@Composable
-fun WorkerPayrollComingSoonScreen(
-    onBrowseJobs: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    WorkerUpcomingModuleScreen(
-        testTag = "vlmb_payroll_screen",
-        icon = Icons.Default.AccountBalanceWallet,
-        title = "Bảng lương & Ứng lương NLĐ",
-        subtitle = "Mục Bảng lương sẽ kết nối trực tiếp với hồ sơ NLĐ để theo dõi lịch sử ứng lương và bảng lương hàng tháng ngay khi mở cổng tài khoản Đợt 2.",
-        highlightsTitle = "Tính năng bảng lương sắp có",
-        highlights = PAYROLL_UPCOMING_HIGHLIGHTS,
-        onBrowseJobs = onBrowseJobs,
-        browseButtonTestTag = "payroll_browse_jobs_button",
-        modifier = modifier
-    )
-}
-
-@Composable
-private fun WorkerUpcomingModuleScreen(
-    testTag: String,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    highlightsTitle: String,
-    highlights: List<WorkerFeatureHighlight>,
-    onBrowseJobs: () -> Unit,
-    browseButtonTestTag: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .testTag(testTag),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SemanticColors.TextPrimary
-                    )
-                    VlmbStatusBadge(
-                        text = "Sắp ra mắt",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = SemanticColors.TextSecondary
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PublicSectionHeading(title = highlightsTitle)
-            highlights.forEach { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusMD)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = SemanticColors.TextPrimary
-                        )
-                        Text(
-                            text = item.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SemanticColors.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            OutlinedButton(
-                onClick = onBrowseJobs,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .testTag(browseButtonTestTag)
-            ) {
-                Text("Xem việc làm đang tuyển", fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-/**
- * Simple NLĐ account screen:
- * - Never shows any internal role selector (HRP / Vendor-CTV / NLĐ).
- * - Includes 1-tap "Chủ đề màu sắc" selector synchronized with the header palette picker.
- * - In v1.0 (`loginEnabled == false`), shows upcoming NLĐ utilities with no dead login button.
- * - When `loginEnabled == true` (Phase 2), renders a 1-step NLĐ login form.
- */
-@Composable
-fun WorkerAccountScreen(
-    loginEnabled: Boolean = BuildConfig.WORKER_LOGIN_ENABLED,
-    selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
-    onSelectTheme: (String) -> Unit = {},
-    onBrowseJobs: () -> Unit,
-    onSignInSubmit: ((String, String) -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val activePalette = resolveVlmbPalette(selectedThemeId)
-
-    var identifier by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
-    var identifierError by remember { mutableStateOf<String?>(null) }
-    var passwordError by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .testTag("worker_account_screen"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                color = Color.White,
-                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(104.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_vlmb_logo_full),
-                    contentDescription = "Việc làm Miền Bắc",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(10.dp)
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Tài khoản Người lao động",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SemanticColors.TextPrimary
-                )
-                VlmbStatusBadge(
-                    text = if (loginEnabled) "Đang mở" else "Sắp ra mắt",
-                    containerColor = if (loginEnabled) SemanticColors.SuccessBg else MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = if (loginEnabled) SemanticColors.SuccessText else MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-
-            Text(
-                text = if (loginEnabled) {
-                    "Đăng nhập bằng Số điện thoại hoặc Mã NLĐ để theo dõi công, điểm thưởng và bảng lương."
-                } else {
-                    "Cổng việc làm v1.0 cho phép xem tin tuyển dụng và ứng tuyển nhanh không cần đăng nhập. Hệ thống tài khoản NLĐ sẽ được mở ở bản cập nhật tiếp theo."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = SemanticColors.TextSecondary
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp)
-                .testTag("account_theme_section"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            PublicSectionHeading(title = "Chủ đề màu sắc")
-            VlmbThemeColorDotsRow(
-                selectedThemeId = activePalette.id,
-                onSelectTheme = onSelectTheme,
-                dotSize = 30.dp,
-                testTagPrefix = "account_theme_"
-            )
-            Text(
-                text = "Đang dùng: ${activePalette.name} (${activePalette.subtitle})",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium,
-                color = SemanticColors.TextSecondary,
-                modifier = Modifier.testTag("account_active_theme_label")
-            )
-        }
-
-        if (loginEnabled) {
-            val submitForm = {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-                val cleanId = identifier.trim()
-                val cleanPass = password
-                identifierError = if (cleanId.isEmpty()) "Vui lòng nhập SĐT hoặc Mã NLĐ." else null
-                passwordError = if (cleanPass.isEmpty()) "Vui lòng nhập mật khẩu." else null
-                if (identifierError == null && passwordError == null) {
-                    onSignInSubmit?.invoke(cleanId, cleanPass)
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbCardSurface()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PublicSectionHeading(title = "Đăng nhập NLĐ")
-
-                OutlinedTextField(
-                    value = identifier,
-                    onValueChange = {
-                        identifier = it
-                        identifierError = null
-                    },
-                    label = { Text("SĐT hoặc Mã NLĐ") },
-                    placeholder = { Text("VD: 0912345678 hoặc NLD00123") },
-                    isError = identifierError != null,
-                    supportingText = identifierError?.let { msg -> { Text(msg) } },
-                    singleLine = true,
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Text,
-                        imeAction = ImeAction.Next
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("worker_login_identifier_input")
-                )
-
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        passwordError = null
-                    },
-                    label = { Text("Mật khẩu") },
-                    isError = passwordError != null,
-                    supportingText = passwordError?.let { msg -> { Text(msg) } },
-                    singleLine = true,
-                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                            Icon(
-                                imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                contentDescription = if (passwordVisible) "Ẩn mật khẩu" else "Hiện mật khẩu"
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { submitForm() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("worker_login_password_input")
-                )
-
-                Button(
-                    onClick = submitForm,
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .testTag("worker_login_submit_button")
-                ) {
-                    Text("Đăng nhập", fontWeight = FontWeight.Bold)
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbCardSurface()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                PublicSectionHeading(title = "Tiện ích NLĐ sắp ra mắt")
-
-                WORKER_UPCOMING_FEATURES.forEach { feature ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusMD)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = feature.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = feature.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SemanticColors.TextPrimary
-                            )
-                            Text(
-                                text = feature.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = SemanticColors.TextSecondary
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(2.dp))
-
-                OutlinedButton(
-                    onClick = onBrowseJobs,
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .testTag("worker_account_browse_jobs_button")
-                ) {
-                    Text("Xem việc làm đang tuyển", fontWeight = FontWeight.SemiBold)
                 }
             }
         }

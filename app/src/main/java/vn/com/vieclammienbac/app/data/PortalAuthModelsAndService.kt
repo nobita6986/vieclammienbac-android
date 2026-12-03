@@ -1,0 +1,333 @@
+package vn.com.vieclammienbac.app.data
+
+import org.json.JSONObject
+import java.util.Locale
+
+enum class PortalRole(val badgeLabel: String) {
+    WORKER("NLĐ"),
+    VENDOR("Vendor"),
+    COLLABORATOR("CTV")
+}
+
+data class WorkerAccountInfo(
+    val cccdMasked: String,
+    val cccdLast4: String,
+    val accountState: String,
+    val mustChangePassword: Boolean,
+    val verifiedEpisodeCount: Int
+)
+
+data class PartnerAccountInfo(
+    val partnerKind: String,
+    val partnerCode: String,
+    val accountState: String,
+    val mustChangePassword: Boolean
+)
+
+data class PortalActor(
+    val appUserId: String,
+    val displayName: String,
+    val workerAccount: WorkerAccountInfo? = null,
+    val partnerAccount: PartnerAccountInfo? = null
+) {
+    val isWorker: Boolean get() = workerAccount != null && partnerAccount == null
+    val isVendor: Boolean get() = partnerAccount?.partnerKind == "VENDOR"
+    val isCollaborator: Boolean get() = partnerAccount?.partnerKind == "COLLABORATOR"
+    val isPartner: Boolean get() = isVendor || isCollaborator
+
+    val role: PortalRole?
+        get() = when {
+            isWorker -> PortalRole.WORKER
+            isVendor -> PortalRole.VENDOR
+            isCollaborator -> PortalRole.COLLABORATOR
+            else -> null
+        }
+
+    val mustChangePassword: Boolean
+        get() = workerAccount?.mustChangePassword == true ||
+            partnerAccount?.mustChangePassword == true
+}
+
+enum class PortalAppTab(val route: String, val label: String) {
+    JOBS("jobs", "Việc làm"),
+    INTRO("intro", "Giới thiệu"),
+    CONTACT("contact", "Liên hệ"),
+    LOGIN("login", "Đăng nhập"),
+
+    // Worker ("NLĐ")
+    WORKER_ATTENDANCE("worker_attendance", "Chấm công"),
+    WORKER_EPISODES("worker_history", "Lịch sử"),
+    WORKER_PAYROLL("worker_payroll", "Bảng lương"),
+    WORKER_PROFILE("worker_profile", "Hồ sơ"),
+
+    // Vendor
+    PARTNER_RECRUITMENT("partner_recruitment", "Tuyển dụng"),
+    PARTNER_WORKERS("partner_workers", "NLĐ"),
+    PARTNER_FINANCE("partner_finance", "Công nợ"),
+
+    // Shared Partner (Vendor + CTV)
+    PARTNER_PROFILE("partner_profile", "Hồ sơ")
+}
+
+sealed interface DeepLinkDecision {
+    data class OpenTab(val tab: PortalAppTab) : DeepLinkDecision
+    data class Denied(val fallbackTab: PortalAppTab, val message: String) : DeepLinkDecision
+}
+
+object PortalRouteGuard {
+
+    fun tabsForRole(actor: PortalActor?): List<PortalAppTab> = when {
+        actor == null -> listOf(
+            PortalAppTab.JOBS,
+            PortalAppTab.INTRO,
+            PortalAppTab.CONTACT,
+            PortalAppTab.LOGIN
+        )
+        actor.isWorker -> listOf(
+            PortalAppTab.JOBS,
+            PortalAppTab.WORKER_ATTENDANCE,
+            PortalAppTab.WORKER_EPISODES,
+            PortalAppTab.WORKER_PAYROLL,
+            PortalAppTab.WORKER_PROFILE
+        )
+        actor.isVendor -> listOf(
+            PortalAppTab.JOBS,
+            PortalAppTab.PARTNER_RECRUITMENT,
+            PortalAppTab.PARTNER_WORKERS,
+            PortalAppTab.PARTNER_FINANCE,
+            PortalAppTab.PARTNER_PROFILE
+        )
+        actor.isCollaborator -> listOf(
+            PortalAppTab.JOBS,
+            PortalAppTab.PARTNER_PROFILE,
+            PortalAppTab.INTRO,
+            PortalAppTab.CONTACT
+        )
+        else -> listOf(PortalAppTab.JOBS)
+    }
+
+    fun defaultLandingTab(actor: PortalActor?): PortalAppTab = when {
+        actor == null -> PortalAppTab.JOBS
+        actor.isWorker -> PortalAppTab.WORKER_PROFILE
+        actor.isVendor -> PortalAppTab.PARTNER_RECRUITMENT
+        actor.isCollaborator -> PortalAppTab.PARTNER_PROFILE
+        else -> PortalAppTab.JOBS
+    }
+
+    fun resolveDeepLink(rawPath: String?, actor: PortalActor?): DeepLinkDecision {
+        val clean = rawPath?.trim()?.substringBefore('?')?.trimEnd('/').orEmpty()
+            .lowercase(Locale.ROOT)
+        if (clean.isEmpty() || clean == "/" || clean.startsWith("/viec-lam")) {
+            return DeepLinkDecision.OpenTab(PortalAppTab.JOBS)
+        }
+        if (clean == "/gioi-thieu") return DeepLinkDecision.OpenTab(PortalAppTab.INTRO)
+        if (clean == "/lien-he") return DeepLinkDecision.OpenTab(PortalAppTab.CONTACT)
+        if (clean == "/login") {
+            return DeepLinkDecision.OpenTab(
+                if (actor == null) PortalAppTab.LOGIN else defaultLandingTab(actor)
+            )
+        }
+
+        if (clean.startsWith("/worker")) {
+            if (actor == null) {
+                return DeepLinkDecision.Denied(PortalAppTab.LOGIN, "Vui lòng đăng nhập tài khoản NLĐ để tiếp tục.")
+            }
+            if (!actor.isWorker) {
+                return DeepLinkDecision.Denied(defaultLandingTab(actor), "Tài khoản này không có quyền truy cập khu vực NLĐ.")
+            }
+            val target = when {
+                clean.startsWith("/worker/attendance") -> PortalAppTab.WORKER_ATTENDANCE
+                clean.startsWith("/worker/history") || clean.startsWith("/worker/episodes") -> PortalAppTab.WORKER_EPISODES
+                clean.startsWith("/worker/payroll") || clean.startsWith("/worker/salary-advances") -> PortalAppTab.WORKER_PAYROLL
+                else -> PortalAppTab.WORKER_PROFILE
+            }
+            return DeepLinkDecision.OpenTab(target)
+        }
+
+        if (clean.startsWith("/partner")) {
+            if (actor == null) {
+                return DeepLinkDecision.Denied(PortalAppTab.LOGIN, "Vui lòng đăng nhập tài khoản Vendor / CTV để tiếp tục.")
+            }
+            if (!actor.isPartner) {
+                return DeepLinkDecision.Denied(defaultLandingTab(actor), "Tài khoản NLĐ không có quyền truy cập cổng Đối tác.")
+            }
+            val isVendorOnlyRoute = clean.startsWith("/partner/finance") ||
+                clean.startsWith("/partner/recruitment") ||
+                clean.startsWith("/partner/workers")
+            if (actor.isCollaborator && isVendorOnlyRoute) {
+                return DeepLinkDecision.Denied(
+                    fallbackTab = PortalAppTab.PARTNER_PROFILE,
+                    message = "Tài khoản CTV không có quyền truy cập mục này."
+                )
+            }
+            val target = when {
+                clean.startsWith("/partner/finance") -> PortalAppTab.PARTNER_FINANCE
+                clean.startsWith("/partner/recruitment") -> PortalAppTab.PARTNER_RECRUITMENT
+                clean.startsWith("/partner/workers") -> PortalAppTab.PARTNER_WORKERS
+                else -> PortalAppTab.PARTNER_PROFILE
+            }
+            return DeepLinkDecision.OpenTab(target)
+        }
+
+        return DeepLinkDecision.Denied(defaultLandingTab(actor), "Trang này không khả dụng trên app Việc làm HRPartner.")
+    }
+}
+
+object PortalAuthContract {
+    private val CCCD_PATTERN = Regex("^[0-9]{12}$")
+    private val PARTNER_CODE_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
+
+    fun normalizeWorkerCccd(raw: String): String? {
+        val cleaned = raw.replace(Regex("[\\s.-]+"), "")
+        return cleaned.takeIf { CCCD_PATTERN.matches(it) }
+    }
+
+    fun isValidPartnerCode(raw: String): Boolean {
+        val normalized = raw.trim().lowercase(Locale.ROOT)
+        return normalized != "__system_vendor__" && PARTNER_CODE_PATTERN.matches(normalized)
+    }
+
+    fun parseActorEnvelope(json: JSONObject): PortalActor {
+        if (!json.optBoolean("ok", false)) {
+            throw PortalApiException(200, "CONTRACT_INVALID", message = "Phản hồi xác thực không hợp lệ.")
+        }
+        val actorObj = json.optJSONObject("actor")
+            ?: throw PortalApiException(200, "ACTOR_MISSING", message = "Thiếu thông tin tài khoản từ máy chủ.")
+        val appUserId = actorObj.optString("app_user_id", "").trim()
+        val displayName = actorObj.optString("display_name", "").trim()
+        if (appUserId.isEmpty() || displayName.isEmpty()) {
+            throw PortalApiException(200, "ACTOR_INVALID", message = "Thông tin tài khoản không hợp lệ.")
+        }
+
+        val workerObj = actorObj.optJSONObject("worker_account")
+        val partnerObj = actorObj.optJSONObject("partner_account")
+        if ((workerObj != null && partnerObj != null) || (workerObj == null && partnerObj == null)) {
+            throw PortalApiException(
+                403,
+                "ACCOUNT_NOT_AVAILABLE",
+                message = "Tài khoản HRP nội bộ vui lòng đăng nhập trên ứng dụng HRP BI."
+            )
+        }
+
+        val worker = workerObj?.let { w ->
+            WorkerAccountInfo(
+                cccdMasked = w.optString("cccd_masked", "************"),
+                cccdLast4 = w.optString("cccd_last4", ""),
+                accountState = w.optString("account_state", "ACTIVE"),
+                mustChangePassword = w.optBoolean("must_change_password", false),
+                verifiedEpisodeCount = w.optInt("verified_episode_count", 0)
+            )
+        }
+
+        val partner = partnerObj?.let { p ->
+            val kind = p.optString("partner_kind", "").trim().uppercase(Locale.ROOT)
+            if (kind != "VENDOR" && kind != "COLLABORATOR") {
+                throw PortalApiException(403, "ACCOUNT_NOT_AVAILABLE", message = "Loại đối tác không hợp lệ.")
+            }
+            PartnerAccountInfo(
+                partnerKind = kind,
+                partnerCode = p.optString("partner_code", "").trim(),
+                accountState = p.optString("account_state", "ACTIVE"),
+                mustChangePassword = p.optBoolean("must_change_password", false)
+            )
+        }
+
+        return PortalActor(
+            appUserId = appUserId,
+            displayName = displayName,
+            workerAccount = worker,
+            partnerAccount = partner
+        )
+    }
+}
+
+class PortalAuthService(
+    private val httpClient: PortalHttpClient
+) {
+    fun hasStoredSessionCookies(): Boolean =
+        httpClient.cookieJar.hasCookiesForBaseUrl(httpClient.normalizedBaseUrl)
+
+    suspend fun loginWorker(rawCccd: String, password: String): PortalActor {
+        val cccd = PortalAuthContract.normalizeWorkerCccd(rawCccd)
+            ?: throw PortalApiException(
+                400,
+                "WORKER_CCCD_INVALID",
+                message = "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+            )
+        if (password.isEmpty()) {
+            throw PortalApiException(400, "AUTH_REQUEST_INVALID", message = "Vui lòng nhập mật khẩu.")
+        }
+        val payload = JSONObject().apply {
+            put("email", cccd)
+            put("password", password)
+            put("login_mode", "worker")
+        }
+        val (_, json) = httpClient.postJson("/api/auth/login", payload)
+        return PortalAuthContract.parseActorEnvelope(json)
+    }
+
+    suspend fun loginPartner(rawPartnerCode: String, password: String): PortalActor {
+        val code = rawPartnerCode.trim().lowercase(Locale.ROOT)
+        if (!PortalAuthContract.isValidPartnerCode(code)) {
+            throw PortalApiException(
+                400,
+                "AUTH_REQUEST_INVALID",
+                message = "Mã Vendor / CTV không hợp lệ."
+            )
+        }
+        if (password.isEmpty()) {
+            throw PortalApiException(400, "AUTH_REQUEST_INVALID", message = "Vui lòng nhập mật khẩu.")
+        }
+        val payload = JSONObject().apply {
+            put("email", code)
+            put("password", password)
+            put("login_mode", "partner")
+        }
+        val (_, json) = httpClient.postJson("/api/auth/login", payload)
+        return PortalAuthContract.parseActorEnvelope(json)
+    }
+
+    suspend fun fetchSession(): PortalActor? {
+        return try {
+            val json = httpClient.getJson("/api/auth/session")
+            PortalAuthContract.parseActorEnvelope(json)
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired || e.isForbidden) {
+                httpClient.cookieJar.clearHost(httpClient.normalizedBaseUrl)
+                null
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun logout() {
+        try {
+            httpClient.postJson("/api/auth/logout", bodyJson = null)
+        } finally {
+            httpClient.cookieJar.clearHost(httpClient.normalizedBaseUrl)
+        }
+    }
+
+    suspend fun changePassword(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ) {
+        if (currentPassword.isEmpty()) {
+            throw PortalApiException(400, "PASSWORD_CHANGE_INVALID", message = "Vui lòng nhập mật khẩu hiện tại.")
+        }
+        if (newPassword.length < 8) {
+            throw PortalApiException(400, "PASSWORD_CHANGE_INVALID", message = "Mật khẩu mới phải có ít nhất 8 ký tự.")
+        }
+        if (newPassword != confirmPassword) {
+            throw PortalApiException(400, "PASSWORD_CHANGE_INVALID", message = "Xác nhận mật khẩu mới không khớp.")
+        }
+        val payload = JSONObject().apply {
+            put("currentPassword", currentPassword)
+            put("newPassword", newPassword)
+            put("confirmPassword", confirmPassword)
+        }
+        httpClient.postJson("/api/auth/change-password", payload)
+    }
+}

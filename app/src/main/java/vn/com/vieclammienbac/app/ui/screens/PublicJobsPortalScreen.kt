@@ -107,6 +107,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.R
 import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
+import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PublicJobCardViewModel
 import vn.com.vieclammienbac.app.data.PublicJobDetailResult
 import vn.com.vieclammienbac.app.data.PublicJobItem
@@ -140,8 +141,11 @@ private data class QuickApplyTarget(
 @Composable
 fun PublicJobsPortalContent(
     service: PublicJobsPortalService,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actor: PortalActor? = null,
+    onSessionExpired: () -> Unit = {}
 ) {
+    val canApply = actor?.isPartner != true
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -348,6 +352,7 @@ fun PublicJobsPortalContent(
                             PublicJobSummaryCard(
                                 orderNumber = orderNumber,
                                 card = card,
+                                showQuickApply = canApply,
                                 onOpenDetail = { detailSlug = card.publicSlug },
                                 onQuickApply = {
                                     quickApplyTarget = QuickApplyTarget(
@@ -402,6 +407,7 @@ fun PublicJobsPortalContent(
         PublicJobDetailDialog(
             slug = activeSlug,
             service = service,
+            showQuickApply = canApply,
             onSelectRelatedSlug = { relatedSlug -> detailSlug = relatedSlug },
             onQuickApply = { item ->
                 quickApplyTarget = QuickApplyTarget(
@@ -418,6 +424,11 @@ fun PublicJobsPortalContent(
         QuickApplyDialog(
             target = target,
             service = service,
+            workerActor = actor?.takeIf { it.isWorker },
+            onSessionExpired = {
+                quickApplyTarget = null
+                onSessionExpired()
+            },
             onDismiss = { quickApplyTarget = null }
         )
     }
@@ -634,6 +645,7 @@ private fun PublicJobsHeaderBar(
 private fun PublicJobSummaryCard(
     orderNumber: Int,
     card: PublicJobCardViewModel,
+    showQuickApply: Boolean = true,
     onOpenDetail: () -> Unit,
     onQuickApply: () -> Unit
 ) {
@@ -823,25 +835,27 @@ private fun PublicJobSummaryCard(
                 )
             }
 
-            Button(
-                onClick = {
-                    VlmbHaptics.tick(haptic)
-                    onQuickApply()
-                },
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .testTag("public_job_quick_apply_${card.publicSlug}")
-            ) {
-                Text(
-                    text = "Ứng tuyển ngay",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            if (showQuickApply) {
+                Button(
+                    onClick = {
+                        VlmbHaptics.tick(haptic)
+                        onQuickApply()
+                    },
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .testTag("public_job_quick_apply_${card.publicSlug}")
+                ) {
+                    Text(
+                        text = "Ứng tuyển ngay",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -1328,6 +1342,7 @@ private data class DetailKeyValueRowData(
 private fun PublicJobDetailDialog(
     slug: String,
     service: PublicJobsPortalService,
+    showQuickApply: Boolean = true,
     onSelectRelatedSlug: (String) -> Unit,
     onQuickApply: (PublicJobItem) -> Unit,
     onDismiss: () -> Unit
@@ -1375,26 +1390,28 @@ private fun PublicJobDetailDialog(
             ) {
                 Text("Đóng", fontWeight = FontWeight.SemiBold)
             }
-            val activeItem = detailResult?.item
-            Button(
-                onClick = {
-                    if (activeItem != null) {
-                        onDismiss()
-                        onQuickApply(activeItem)
-                    }
-                },
-                enabled = activeItem != null && !loading,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                modifier = Modifier
-                    .weight(1.4f)
-                    .height(44.dp)
-                    .testTag("public_job_detail_quick_apply_button")
-            ) {
-                Text(
-                    text = "Ứng tuyển ngay",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+            if (showQuickApply) {
+                val activeItem = detailResult?.item
+                Button(
+                    onClick = {
+                        if (activeItem != null) {
+                            onDismiss()
+                            onQuickApply(activeItem)
+                        }
+                    },
+                    enabled = activeItem != null && !loading,
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .height(44.dp)
+                        .testTag("public_job_detail_quick_apply_button")
+                ) {
+                    Text(
+                        text = "Ứng tuyển ngay",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     ) {
@@ -1930,14 +1947,18 @@ private fun PublicJobDetailDialog(
 private fun QuickApplyDialog(
     target: QuickApplyTarget,
     service: PublicJobsPortalService,
+    workerActor: PortalActor? = null,
+    onSessionExpired: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val isWorkerMode = workerActor?.isWorker == true
 
     var nameInput by remember(target.slug) { mutableStateOf("") }
     var phoneInput by remember(target.slug) { mutableStateOf("") }
+    var needSupplementalPhone by remember(target.slug) { mutableStateOf(false) }
     var nameError by remember(target.slug) { mutableStateOf<String?>(null) }
     var phoneError by remember(target.slug) { mutableStateOf<String?>(null) }
     var serverError by remember(target.slug) { mutableStateOf<String?>(null) }
@@ -1945,16 +1966,16 @@ private fun QuickApplyDialog(
     var submitting by remember(target.slug) { mutableStateOf(false) }
     var submitResult by remember(target.slug) { mutableStateOf<QuickApplySubmitResult?>(null) }
 
-    // Retain the exact same idempotencyKey across retries/replays while (jobSlug, normalizedName, normalizedPhone) is unchanged.
+    // Retain the exact same idempotencyKey across retries and 422 supplemental-phone completion for the same application.
     var idempotencyKey by remember(target.slug) { mutableStateOf(PublicJobsContract.newIdempotencyKey()) }
-    var lastSubmittedFingerprint by remember(target.slug) {
+    var lastCompletedFingerprint by remember(target.slug) {
         mutableStateOf<Triple<String, String, String>?>(null)
     }
 
     val handleInputChanged: (String, String) -> Unit = { nextName, nextPhone ->
-        val normName = PublicJobsContract.normalizeApplicantName(nextName)
-        val normPhone = PublicJobsContract.normalizeVietnamPhone(nextPhone)
-        val last = lastSubmittedFingerprint
+        val normName = if (isWorkerMode) "worker" else PublicJobsContract.normalizeApplicantName(nextName).orEmpty()
+        val normPhone = PublicJobsContract.normalizeVietnamPhone(nextPhone).orEmpty()
+        val last = lastCompletedFingerprint
         if (last != null && (normName != last.second || normPhone != last.third)) {
             submitResult = null
         }
@@ -1970,6 +1991,59 @@ private fun QuickApplyDialog(
         serverError = null
         serverErrorField = null
 
+        if (isWorkerMode) {
+            val supplemental = if (needSupplementalPhone) {
+                val normalized = PublicJobsContract.normalizeVietnamPhone(phoneInput)
+                if (normalized == null) {
+                    phoneError = "Số điện thoại Việt Nam chưa hợp lệ (VD: 0912345678 hoặc +84912345678)."
+                    return@submit
+                }
+                normalized
+            } else {
+                null
+            }
+            val currentFingerprint = Triple(target.slug, "worker", supplemental.orEmpty())
+            val keyForRequest = if (
+                lastCompletedFingerprint != null &&
+                lastCompletedFingerprint != currentFingerprint
+            ) {
+                PublicJobsContract.newIdempotencyKey().also { idempotencyKey = it }
+            } else {
+                idempotencyKey
+            }
+            submitting = true
+            scope.launch {
+                try {
+                    val result = service.submitWorkerProfileQuickApply(
+                        slug = target.slug,
+                        supplementalPhone = supplemental,
+                        idempotencyKey = keyForRequest
+                    )
+                    submitResult = result
+                    lastCompletedFingerprint = currentFingerprint
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: PublicJobsApiException) {
+                    if (e.statusCode == 401) {
+                        onSessionExpired()
+                        return@launch
+                    }
+                    if (e.statusCode == 422 && e.field == "applicant_phone") {
+                        needSupplementalPhone = true
+                        serverError = "Hồ sơ của bạn chưa có số điện thoại. Vui lòng bổ sung số điện thoại để hoàn tất."
+                    } else {
+                        serverError = e.message
+                    }
+                    serverErrorField = e.field
+                } catch (_: Exception) {
+                    serverError = PublicJobsContract.ERROR_PUBLIC_JOBS_UNAVAILABLE
+                } finally {
+                    submitting = false
+                }
+            }
+            return@submit
+        }
+
         val normalizedName = PublicJobsContract.normalizeApplicantName(nameInput)
         val normalizedPhone = PublicJobsContract.normalizeVietnamPhone(phoneInput)
         if (normalizedName == null) {
@@ -1982,24 +2056,25 @@ private fun QuickApplyDialog(
 
         val currentFingerprint = Triple(target.slug, normalizedName, normalizedPhone)
         val keyForRequest = if (
-            lastSubmittedFingerprint != null &&
-            lastSubmittedFingerprint != currentFingerprint
+            lastCompletedFingerprint != null &&
+            lastCompletedFingerprint != currentFingerprint
         ) {
             PublicJobsContract.newIdempotencyKey().also { idempotencyKey = it }
         } else {
             idempotencyKey
         }
-        lastSubmittedFingerprint = currentFingerprint
 
         submitting = true
         scope.launch {
             try {
-                submitResult = service.submitQuickApply(
+                val result = service.submitQuickApply(
                     slug = target.slug,
                     applicantName = normalizedName,
                     applicantPhone = normalizedPhone,
                     idempotencyKey = keyForRequest
                 )
+                submitResult = result
+                lastCompletedFingerprint = currentFingerprint
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PublicJobsApiException) {
@@ -2014,7 +2089,7 @@ private fun QuickApplyDialog(
     }
 
     VlmbSafeDialogShell(
-        title = "Ứng tuyển nhanh",
+        title = if (isWorkerMode) "Xác nhận ứng tuyển" else "Ứng tuyển nhanh",
         subtitle = "${target.customerName} · ${target.locationDisplay}",
         onDismiss = onDismiss,
         dialogTestTag = "quick_apply_dialog",
@@ -2051,62 +2126,109 @@ private fun QuickApplyDialog(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Đang gửi…", fontWeight = FontWeight.Bold)
                 } else {
-                    Text("Gửi ứng tuyển", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isWorkerMode) "Xác nhận ứng tuyển" else "Gửi ứng tuyển",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
     ) {
-        OutlinedTextField(
-            value = nameInput,
-            onValueChange = { updated ->
-                nameInput = updated
-                nameError = null
-                if (serverErrorField == "applicant_name") {
-                    serverError = null
-                    serverErrorField = null
+        if (workerActor != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusMD)
+                    .padding(12.dp)
+                    .testTag("worker_quick_apply_profile_card"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Ứng tuyển bằng hồ sơ NLĐ",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = workerActor.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.TextPrimary
+                )
+                workerActor.workerAccount?.cccdMasked?.let { masked ->
+                    Text(
+                        text = "CCCD: $masked",
+                        style = MaterialTheme.typography.bodySmall.tabularNums(),
+                        color = SemanticColors.TextSecondary
+                    )
                 }
-                handleInputChanged(updated, phoneInput)
-            },
-            label = { Text("Họ và tên") },
-            placeholder = { Text("VD: Nguyễn Văn A") },
-            isError = nameError != null || serverErrorField == "applicant_name",
-            supportingText = nameError?.let { msg -> { Text(msg) } },
-            singleLine = true,
-            enabled = !submitting,
-            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("quick_apply_name_input")
-        )
+                Text(
+                    text = if (needSupplementalPhone) {
+                        "Vui lòng bổ sung số điện thoại để hệ thống tiếp nhận đơn ứng tuyển."
+                    } else {
+                        "Hệ thống sẽ sử dụng họ tên và số điện thoại đã lưu trong hồ sơ NLĐ của bạn."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.TextSecondary
+                )
+            }
+        }
 
-        OutlinedTextField(
-            value = phoneInput,
-            onValueChange = { updated ->
-                phoneInput = updated
-                phoneError = null
-                if (serverErrorField == "applicant_phone") {
-                    serverError = null
-                    serverErrorField = null
-                }
-                handleInputChanged(nameInput, updated)
-            },
-            label = { Text("Số điện thoại") },
-            placeholder = { Text("VD: 0912345678") },
-            isError = phoneError != null || serverErrorField == "applicant_phone",
-            supportingText = phoneError?.let { msg -> { Text(msg) } },
-            singleLine = true,
-            enabled = !submitting,
-            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Phone,
-                imeAction = ImeAction.Done
-            ),
-            keyboardActions = KeyboardActions(onDone = { submitApplication() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("quick_apply_phone_input")
-        )
+        if (!isWorkerMode) {
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { updated ->
+                    nameInput = updated
+                    nameError = null
+                    if (serverErrorField == "applicant_name") {
+                        serverError = null
+                        serverErrorField = null
+                    }
+                    handleInputChanged(updated, phoneInput)
+                },
+                label = { Text("Họ và tên") },
+                placeholder = { Text("VD: Nguyễn Văn A") },
+                isError = nameError != null || serverErrorField == "applicant_name",
+                supportingText = nameError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !submitting,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_apply_name_input")
+            )
+        }
+
+        if (!isWorkerMode || needSupplementalPhone) {
+            OutlinedTextField(
+                value = phoneInput,
+                onValueChange = { updated ->
+                    phoneInput = updated
+                    phoneError = null
+                    if (serverErrorField == "applicant_phone") {
+                        serverError = null
+                        serverErrorField = null
+                    }
+                    handleInputChanged(nameInput, updated)
+                },
+                label = { Text(if (isWorkerMode) "Số điện thoại bổ sung" else "Số điện thoại") },
+                placeholder = { Text("VD: 0912345678") },
+                isError = phoneError != null || serverErrorField == "applicant_phone",
+                supportingText = phoneError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !submitting,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitApplication() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_apply_phone_input")
+            )
+        }
 
         if (!serverError.isNullOrBlank()) {
             Surface(
@@ -2178,14 +2300,47 @@ private fun QuickApplyDialog(
     }
 }
 
-/**
- * Merged Giới thiệu + Liên hệ screen for the 5-tab v1.0.2 layout.
- */
 @Composable
-fun PublicAboutScreen(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
+fun PublicIntroScreen(modifier: Modifier = Modifier) {
     val profile = HrpCompanyProfileData.profile
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("public_intro_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CompanyBrandHeaderCard()
+        CompanyAboutSectionsContent()
+    }
+}
 
+@Composable
+fun PublicContactScreen(
+    websiteUrl: String = HrpCompanyProfileData.profile.website,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("public_contact_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        CompanyBrandHeaderCard()
+        CompanyContactChannelsCard(websiteUrl = websiteUrl)
+    }
+}
+
+@Composable
+fun PublicAboutScreen(
+    websiteUrl: String = HrpCompanyProfileData.profile.website,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2195,209 +2350,223 @@ fun PublicAboutScreen(modifier: Modifier = Modifier) {
             .testTag("public_about_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Logo đầy đủ + Thông tin pháp lý CÔNG TY TNHH HRP VIỆT NAM
+        CompanyBrandHeaderCard()
+        CompanyContactChannelsCard(websiteUrl = websiteUrl)
+        CompanyAboutSectionsContent()
+    }
+}
+
+@Composable
+private fun CompanyBrandHeaderCard() {
+    val profile = HrpCompanyProfileData.profile
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            color = Color.White,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(116.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_vlmb_logo_full),
+                contentDescription = "Việc làm HRPartner",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = profile.legalName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = SemanticColors.TextPrimary
+            )
+            Text(
+                text = profile.englishName,
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.TextSecondary
+            )
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            VlmbStatusBadge(
+                text = "MST: ${profile.taxCode}",
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Text(
+                text = profile.tagline,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = SemanticColors.TextSecondary
+            )
+        }
+
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.LocationOn,
+                contentDescription = null,
+                tint = SemanticColors.TextMuted,
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(16.dp)
+            )
+            Text(
+                text = profile.address,
+                style = MaterialTheme.typography.bodyMedium,
+                color = SemanticColors.TextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompanyContactChannelsCard(websiteUrl: String) {
+    val context = LocalContext.current
+    val profile = HrpCompanyProfileData.profile
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(16.dp)
+            .testTag("public_contact_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PublicSectionHeading(title = "Kênh liên hệ trực tiếp")
+
+        profile.hotlines.forEach { hotline ->
+            PublicContactActionRow(
+                icon = Icons.Default.Phone,
+                label = "Hotline",
+                value = hotline.display,
+                testTag = "public_contact_hotline_${hotline.digits}",
+                onClick = { launchExternalIntent(context, Intent.ACTION_DIAL, hotline.telUri) }
+            )
+        }
+
+        PublicContactActionRow(
+            icon = Icons.Default.Email,
+            label = "Email",
+            value = profile.email,
+            testTag = "public_contact_email",
+            onClick = { launchExternalIntent(context, Intent.ACTION_SENDTO, profile.emailMailtoUri) }
+        )
+
+        PublicContactActionRow(
+            icon = Icons.Default.Language,
+            label = "Website",
+            value = websiteUrl,
+            testTag = "public_contact_website",
+            onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, websiteUrl) }
+        )
+
+        PublicContactActionRow(
+            icon = Icons.AutoMirrored.Filled.Chat,
+            label = "Zalo OA",
+            value = profile.zaloOaLabel,
+            testTag = "public_contact_zalo_oa",
+            badgeContainerColor = SemanticColors.ZaloBg,
+            badgeContentColor = SemanticColors.ZaloBlue,
+            onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.zaloOaUrl) }
+        )
+
+        PublicContactActionRow(
+            icon = Icons.Default.Business,
+            label = "Facebook",
+            value = profile.facebookFanpageLabel,
+            testTag = "public_contact_facebook",
+            badgeContainerColor = SemanticColors.FacebookBg,
+            badgeContentColor = SemanticColors.FacebookBlue,
+            onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.facebookFanpageUrl) }
+        )
+
+        PublicContactActionRow(
+            icon = Icons.Default.Map,
+            label = "Bản đồ Google Maps",
+            value = "Mở chỉ đường tới văn phòng HRP Việt Nam",
+            testTag = "public_contact_map",
+            onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.mapExternalUrl) }
+        )
+    }
+}
+
+@Composable
+private fun CompanyAboutSectionsContent() {
+    val profile = HrpCompanyProfileData.profile
+    profile.aboutSections.forEach { section ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .vlmbCardSurface()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                color = Color.White,
-                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            PublicSectionHeading(title = section.title)
+            section.paragraphs.forEach { paragraph ->
+                Text(
+                    text = paragraph,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = SemanticColors.TextSecondary
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        PublicSectionHeading(title = "Lĩnh vực hoạt động & Dịch vụ")
+        profile.services.forEachIndexed { idx, serviceName ->
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(128.dp)
+                    .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_vlmb_logo_full),
-                    contentDescription = "Việc làm Miền Bắc",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "${idx + 1}",
+                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Text(
-                    text = profile.legalName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = SemanticColors.TextPrimary
-                )
-                Text(
-                    text = profile.englishName,
+                    text = serviceName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = SemanticColors.TextSecondary
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VlmbStatusBadge(
-                    text = "MST: ${profile.taxCode}",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Text(
-                    text = profile.tagline,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = SemanticColors.TextSecondary
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.LocationOn,
-                    contentDescription = null,
-                    tint = SemanticColors.TextMuted,
-                    modifier = Modifier
-                        .padding(top = 2.dp)
-                        .size(16.dp)
-                )
-                Text(
-                    text = profile.address,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SemanticColors.TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    color = SemanticColors.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-            }
-        }
-
-        // 2. Kênh liên hệ trực tiếp (Hotline, Email, Website, Zalo OA, Fanpage Facebook, Google Maps)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp)
-                .testTag("public_contact_section"),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PublicSectionHeading(title = "Kênh liên hệ trực tiếp")
-
-            profile.hotlines.forEach { hotline ->
-                PublicContactActionRow(
-                    icon = Icons.Default.Phone,
-                    label = "Hotline",
-                    value = hotline.display,
-                    testTag = "public_contact_hotline_${hotline.digits}",
-                    onClick = { launchExternalIntent(context, Intent.ACTION_DIAL, hotline.telUri) }
-                )
-            }
-
-            PublicContactActionRow(
-                icon = Icons.Default.Email,
-                label = "Email",
-                value = profile.email,
-                testTag = "public_contact_email",
-                onClick = { launchExternalIntent(context, Intent.ACTION_SENDTO, profile.emailMailtoUri) }
-            )
-
-            PublicContactActionRow(
-                icon = Icons.Default.Language,
-                label = "Website",
-                value = profile.website,
-                testTag = "public_contact_website",
-                onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.website) }
-            )
-
-            PublicContactActionRow(
-                icon = Icons.AutoMirrored.Filled.Chat,
-                label = "Zalo OA",
-                value = profile.zaloOaLabel,
-                testTag = "public_contact_zalo_oa",
-                badgeContainerColor = SemanticColors.ZaloBg,
-                badgeContentColor = SemanticColors.ZaloBlue,
-                onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.zaloOaUrl) }
-            )
-
-            PublicContactActionRow(
-                icon = Icons.Default.Business,
-                label = "Facebook",
-                value = profile.facebookFanpageLabel,
-                testTag = "public_contact_facebook",
-                badgeContainerColor = SemanticColors.FacebookBg,
-                badgeContentColor = SemanticColors.FacebookBlue,
-                onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.facebookFanpageUrl) }
-            )
-
-            PublicContactActionRow(
-                icon = Icons.Default.Map,
-                label = "Bản đồ Google Maps",
-                value = "Mở chỉ đường tới văn phòng HRP Việt Nam",
-                testTag = "public_contact_map",
-                onClick = { launchExternalIntent(context, Intent.ACTION_VIEW, profile.mapExternalUrl) }
-            )
-        }
-
-        // 3. Giới thiệu & Dịch vụ
-        profile.aboutSections.forEach { section ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbCardSurface()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                PublicSectionHeading(title = section.title)
-                section.paragraphs.forEach { paragraph ->
-                    Text(
-                        text = paragraph,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SemanticColors.TextSecondary
-                    )
-                }
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            PublicSectionHeading(title = "Lĩnh vực hoạt động & Dịch vụ")
-            profile.services.forEachIndexed { idx, serviceName ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.size(22.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "${idx + 1}",
-                                style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    Text(
-                        text = serviceName,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = SemanticColors.TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
             }
         }
     }

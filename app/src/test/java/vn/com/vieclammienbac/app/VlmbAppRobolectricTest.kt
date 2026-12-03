@@ -31,10 +31,13 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import vn.com.vieclammienbac.app.data.HostScopedCookieJar
+import vn.com.vieclammienbac.app.data.PortalAppTab
+import vn.com.vieclammienbac.app.data.PortalHttpClient
+import vn.com.vieclammienbac.app.data.PortalRouteGuard
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
 import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
-import vn.com.vieclammienbac.app.ui.screens.VlmbDestination
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
 import vn.com.vieclammienbac.app.ui.theme.LocalVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
@@ -169,7 +172,7 @@ class VlmbAppRobolectricTest {
     """.trimIndent()
 
     @Test
-    fun appShell_launchesOnJobsTab_keepsHRPartnerHeaderAndNavigatesFiveTabs() {
+    fun appShell_launchesOnJobsTab_keepsHRPartnerHeaderAndNavigatesFourGuestTabs() {
         val server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -187,13 +190,15 @@ class VlmbAppRobolectricTest {
         server.start()
         serversToClose.add(server)
 
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
             VlmbTheme(darkTheme = false) {
                 VlmbAppShell(
-                    portalService = service,
-                    workerLoginEnabled = false
+                    httpClient = httpClient,
+                    portalService = service
                 )
             }
         }
@@ -201,12 +206,11 @@ class VlmbAppRobolectricTest {
         assertEquals(
             listOf(
                 "jobs" to "Việc làm",
-                "payroll" to "Bảng lương",
-                "attendance" to "Chấm Công",
-                "about" to "Về HRP",
-                "account" to "Tài khoản"
+                "intro" to "Giới thiệu",
+                "contact" to "Liên hệ",
+                "login" to "Đăng nhập"
             ),
-            VlmbDestination.entries.map { it.route to it.label }
+            PortalRouteGuard.tabsForRole(null).map { it.route to it.label }
         )
 
         val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
@@ -217,17 +221,16 @@ class VlmbAppRobolectricTest {
         }
         composeTestRule.waitForIdle()
 
-        // Fixed header with HRPartner badge & vieclammienbac.com.vn subtitle (no NLĐ badge)
+        // Fixed header with Việc làm HRPartner title & HRPartner badge
         composeTestRule.onNodeWithTag("vlmb_fixed_topbar").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("topbar_brand_title", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("topbar_brand_title", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithText("Việc làm HRPartner", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("topbar_brand_badge", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("HRPartner", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("NLĐ", useUnmergedTree = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("vieclammienbac.com.vn", useUnmergedTree = true).assertIsDisplayed()
 
         // Search input & filter button side-by-side; sort button removed
         composeTestRule.onNodeWithTag("public_jobs_sort_button").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Mới cập nhật", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("public_jobs_search_input").assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_jobs_filter_button").assertIsDisplayed()
         composeTestRule.onNodeWithText("Lọc", useUnmergedTree = true).assertIsDisplayed()
@@ -237,92 +240,46 @@ class VlmbAppRobolectricTest {
         composeTestRule.onNodeWithTag("public_job_index_1", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("#1", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_job_description_$slug", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Lắp ráp linh kiện điện tử phòng sạch", useUnmergedTree = true)
-            .assertIsDisplayed()
 
-        // All 5 footer tabs present with exact labels
+        // Guest 4-tab footer navigation
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_payroll").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_attendance").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_about").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_account").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Việc làm", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Bảng lương", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Chấm Công", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Về HRP", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tài khoản", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_intro").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_contact").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_login").assertIsDisplayed()
 
-        // Tab 2: Bảng lương
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_payroll").performClick()
+        // Tab 2: Giới thiệu
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_intro").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Bảng lương & Ứng lương NLĐ", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Sắp ra mắt", useUnmergedTree = true).assertIsDisplayed()
-
-        // Tab 3: Chấm Công
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_attendance").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("vlmb_attendance_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_live_digital_clock").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_week_strip").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_daily_history_card").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_checkin_preview_button")
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("attendance_phase2_notice_card")
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        val todayIso = VlmbAttendanceDateUtils.todayIsoVietnam()
-        val mondayIso = VlmbAttendanceDateUtils.mondayOfWeek(todayIso, todayIso)
-        val otherDayIso = if (todayIso == mondayIso) {
-            VlmbAttendanceDateUtils.addDays(mondayIso, 1)
-        } else {
-            mondayIso
-        }
-        composeTestRule.onNodeWithTag("attendance_week_strip_day_$otherDayIso")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText(
-            VlmbAttendanceDateUtils.formatVietnameseWeekdayAndDate(otherDayIso),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_week_strip_today_chip").performClick()
-        composeTestRule.waitForIdle()
-
-        // Tab 4: Về HRP (merged with Contact channels: Website, Zalo OA, Fanpage Facebook, Hotlines, Map)
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_about").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("public_about_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_intro_screen").assertIsDisplayed()
         composeTestRule.onNodeWithText("CÔNG TY TNHH HRP VIỆT NAM", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("MST: 2500754513", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("0211 2216999", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("0964 984 866", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("https://vieclammienbac.com.vn", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("public_contact_zalo_oa").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Zalo OA Việc làm Miền Bắc", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("public_contact_facebook").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Fanpage Facebook", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("public_contact_map").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("HRP Việt Nam – Kết nối doanh nghiệp và người lao động", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
 
-        // Tab 5: Tài khoản
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_account").performClick()
+        // Tab 3: Liên hệ
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_contact").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("worker_account_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithText("HRPartner", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_zalo_oa").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_facebook").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_map").performScrollTo().assertIsDisplayed()
+
+        // Tab 4: Đăng nhập (dual-mode Worker / Vendor-CTV, strictly zero HRP tab)
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_login").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("portal_login_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_type_WORKER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_type_PARTNER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_type_HRP").assertDoesNotExist()
     }
 
     @Test
-    fun themePicker_defaultsToHrPartnerOrangeAndSwitchesFromHeaderAndAccount() {
+    fun themePicker_defaultsToHrPartnerOrangeAndSwitchesFromHeader() {
         val server = MockWebServer().apply { start() }
         serversToClose.add(server)
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         var activeThemeId by mutableStateOf(DEFAULT_VLMB_THEME_ID)
         var observedPrimaryColor: Color? = null
@@ -333,24 +290,19 @@ class VlmbAppRobolectricTest {
                 observedPaletteId = LocalVlmbPalette.current.id
                 observedPrimaryColor = LocalVlmbPalette.current.lightPrimary
                 VlmbAppShell(
+                    httpClient = httpClient,
                     portalService = service,
                     selectedThemeId = activeThemeId,
                     onSelectTheme = { activeThemeId = it },
-                    workerLoginEnabled = false,
-                    initialDestination = VlmbDestination.ACCOUNT
+                    initialTab = PortalAppTab.INTRO
                 )
             }
         }
         composeTestRule.waitForIdle()
 
-        // Default theme is HRPartner Orange (#EA580C)
         assertEquals("hr-partner", observedPaletteId)
         assertEquals(Color(0xFFEA580C), observedPrimaryColor)
-        composeTestRule.onNodeWithTag("account_active_theme_label", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Đang dùng: HRPartner (HRP Brand Orange)", useUnmergedTree = true)
-            .assertIsDisplayed()
 
-        // Switch via header palette dialog
         composeTestRule.onNodeWithTag("topbar_theme_picker_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("theme_picker_dialog").assertIsDisplayed()
@@ -361,100 +313,14 @@ class VlmbAppRobolectricTest {
         assertEquals("indigo-corporate", observedPaletteId)
         assertEquals(Color(0xFF333F99), observedPrimaryColor)
 
-        // Switch via Account color dots
-        composeTestRule.onNodeWithTag("account_theme_emerald-growth").performClick()
+        composeTestRule.onNodeWithTag("topbar_theme_picker_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("header_theme_dot_emerald-growth").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("emerald-growth", activeThemeId)
         assertEquals("emerald-growth", observedPaletteId)
         assertEquals(Color(0xFF047857), observedPrimaryColor)
-    }
-
-    @Test
-    fun workerAccountScreen_whenLoginDisabled_showsUpcomingUtilitiesWithoutRoleSelector() {
-        val server = MockWebServer().apply { start() }
-        serversToClose.add(server)
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
-
-        composeTestRule.setContent {
-            VlmbTheme(darkTheme = false) {
-                VlmbAppShell(
-                    portalService = service,
-                    workerLoginEnabled = false,
-                    initialDestination = VlmbDestination.ACCOUNT
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("worker_account_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("account_theme_section").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Chấm công tại dự án tích điểm thưởng", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Lịch sử làm việc", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithText("Lịch sử ứng lương", useUnmergedTree = true)
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeTestRule.onNode(
-            hasText("Bảng lương") and hasAnyAncestor(hasTestTag("worker_account_screen")),
-            useUnmergedTree = true
-        )
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        // No dead login button, and strictly NO internal role selector (HRP / Vendor-CTV / NLĐ)
-        composeTestRule.onNodeWithTag("worker_login_submit_button").assertDoesNotExist()
-        composeTestRule.onNodeWithText("Vendor", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("CTV", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("Nhân sự HRP", substring = true, useUnmergedTree = true).assertDoesNotExist()
-
-        composeTestRule.onNodeWithTag("worker_account_browse_jobs_button")
-            .performScrollTo()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("public_jobs_screen").assertIsDisplayed()
-    }
-
-    @Test
-    fun workerAccountScreen_whenLoginEnabled_rendersSimpleOneStepLoginWithoutRoleSelector() {
-        val server = MockWebServer().apply { start() }
-        serversToClose.add(server)
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
-        var submittedIdentifier: String? = null
-        var submittedPassword: String? = null
-
-        composeTestRule.setContent {
-            VlmbTheme(darkTheme = false) {
-                VlmbAppShell(
-                    portalService = service,
-                    workerLoginEnabled = true,
-                    initialDestination = VlmbDestination.ACCOUNT,
-                    onSignInSubmit = { id, pass ->
-                        submittedIdentifier = id
-                        submittedPassword = pass
-                    }
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onNodeWithTag("worker_login_identifier_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("worker_login_password_input").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithTag("worker_login_submit_button").performScrollTo().assertIsDisplayed()
-
-        composeTestRule.onNodeWithText("Vendor", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("CTV", substring = true, useUnmergedTree = true).assertDoesNotExist()
-
-        composeTestRule.onNodeWithTag("worker_login_identifier_input").performTextReplacement(" 0964984866 ")
-        composeTestRule.onNodeWithTag("worker_login_password_input").performTextReplacement("secret123")
-        composeTestRule.onNodeWithTag("worker_login_submit_button").performClick()
-        composeTestRule.waitForIdle()
-
-        assertEquals("0964984866", submittedIdentifier)
-        assertEquals("secret123", submittedPassword)
     }
 
     @Test
@@ -495,11 +361,13 @@ class VlmbAppRobolectricTest {
         server.start()
         serversToClose.add(server)
 
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
             VlmbTheme(darkTheme = false) {
-                VlmbAppShell(portalService = service)
+                VlmbAppShell(httpClient = httpClient, portalService = service)
             }
         }
 
@@ -597,11 +465,13 @@ class VlmbAppRobolectricTest {
         server.start()
         serversToClose.add(server)
 
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
             VlmbTheme(darkTheme = false) {
-                VlmbAppShell(portalService = service)
+                VlmbAppShell(httpClient = httpClient, portalService = service)
             }
         }
 
@@ -686,11 +556,13 @@ class VlmbAppRobolectricTest {
         server.start()
         serversToClose.add(server)
 
-        val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar())
+        val service = PublicJobsPortalService(baseUrl = baseUrl, client = httpClient.okHttpClient)
 
         composeTestRule.setContent {
             VlmbTheme(darkTheme = false) {
-                VlmbAppShell(portalService = service)
+                VlmbAppShell(httpClient = httpClient, portalService = service)
             }
         }
 
