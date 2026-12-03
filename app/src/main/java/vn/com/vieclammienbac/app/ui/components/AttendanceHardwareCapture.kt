@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.LocationRequest
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -15,6 +16,11 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.FileProvider
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.Granularity
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -53,6 +59,11 @@ interface AttendanceLocationProvider {
     suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix>
     suspend fun captureFreshFix(context: Context, maxGpsAgeSeconds: Int): Result<CapturedGpsFix> =
         captureFreshFix(context)
+    suspend fun captureFreshFix(
+        context: Context,
+        maxGpsAgeSeconds: Int,
+        maxAccuracyMeters: Int
+    ): Result<CapturedGpsFix> = captureFreshFix(context, maxGpsAgeSeconds)
 }
 
 interface AttendancePhotoPreparer {
@@ -68,14 +79,14 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
     private const val MAX_CACHE_CAP_MS = 45_000L
     private const val CACHE_UPLOAD_BUFFER_MS = 15_000L
 
-    private fun enabledLocationProviders(manager: LocationManager): List<String> = buildList {
+    private fun enabledProvidersInHighAccuracyOrder(manager: LocationManager): List<String> = buildList {
+        if (runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            add(LocationManager.GPS_PROVIDER)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             runCatching { manager.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
         ) {
             add(LocationManager.FUSED_PROVIDER)
-        }
-        if (runCatching { manager.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
-            add(LocationManager.GPS_PROVIDER)
         }
         if (runCatching { manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
             add(LocationManager.NETWORK_PROVIDER)
@@ -84,26 +95,46 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
 
     override fun isLocationEnabled(context: Context): Boolean {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-        return enabledLocationProviders(manager).isNotEmpty()
+        return enabledProvidersInHighAccuracyOrder(manager).isNotEmpty()
     }
 
     override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =
-        captureFreshFix(context, maxGpsAgeSeconds = 60)
+        captureFreshFix(context, maxGpsAgeSeconds = 60, maxAccuracyMeters = 50)
+
+    override suspend fun captureFreshFix(context: Context, maxGpsAgeSeconds: Int): Result<CapturedGpsFix> =
+        captureFreshFix(context, maxGpsAgeSeconds = maxGpsAgeSeconds, maxAccuracyMeters = 50)
 
     @SuppressLint("MissingPermission")
-    override suspend fun captureFreshFix(context: Context, maxGpsAgeSeconds: Int): Result<CapturedGpsFix> =
-        captureFreshFixInternal(
-            context = context,
-            maxGpsAgeSeconds = maxGpsAgeSeconds,
-            primaryTimeoutMs = PRIMARY_FIX_TIMEOUT_MS,
-            fallbackTimeoutMs = FALLBACK_FIX_TIMEOUT_MS,
-            singleTimeoutMs = SINGLE_PROVIDER_TIMEOUT_MS
-        )
+    override suspend fun captureFreshFix(
+        context: Context,
+        maxGpsAgeSeconds: Int,
+        maxAccuracyMeters: Int
+    ): Result<CapturedGpsFix> = captureFreshFixInternal(
+        context = context,
+        maxGpsAgeSeconds = maxGpsAgeSeconds,
+        maxAccuracyMeters = maxAccuracyMeters,
+        primaryTimeoutMs = PRIMARY_FIX_TIMEOUT_MS,
+        fallbackTimeoutMs = FALLBACK_FIX_TIMEOUT_MS,
+        singleTimeoutMs = SINGLE_PROVIDER_TIMEOUT_MS
+    )
+
+    private fun isValidFix(location: Location?): Boolean =
+        location != null && !(location.latitude == 0.0 && location.longitude == 0.0)
+
+    private fun isAcceptableAccuracy(location: Location?, maxAccuracyMeters: Int): Boolean =
+        isValidFix(location) && location!!.accuracy <= maxAccuracyMeters.toFloat()
+
+    private fun pickMoreAccurate(current: Location?, candidate: Location?): Location? {
+        if (!isValidFix(candidate)) return current
+        if (!isValidFix(current)) return candidate
+        return if (candidate!!.accuracy < current!!.accuracy) candidate else current
+    }
 
     @SuppressLint("MissingPermission")
     internal suspend fun captureFreshFixInternal(
         context: Context,
         maxGpsAgeSeconds: Int = 60,
+        maxAccuracyMeters: Int = 50,
         primaryTimeoutMs: Long = PRIMARY_FIX_TIMEOUT_MS,
         fallbackTimeoutMs: Long = FALLBACK_FIX_TIMEOUT_MS,
         singleTimeoutMs: Long = SINGLE_PROVIDER_TIMEOUT_MS
@@ -111,23 +142,11 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             ?: return Result.failure(IllegalStateException("Thiết bị không hỗ trợ dịch vụ định vị GPS."))
 
-        val enabledProviders = enabledLocationProviders(manager)
+        val enabledProviders = enabledProvidersInHighAccuracyOrder(manager)
         if (enabledProviders.isEmpty()) {
             return Result.failure(
                 IllegalStateException("Vui lòng bật Vị trí (GPS) trên điện thoại để chấm công.")
             )
-        }
-
-        val primary = enabledProviders.first()
-        val hasNetworkFallback = LocationManager.NETWORK_PROVIDER in enabledProviders &&
-            primary != LocationManager.NETWORK_PROVIDER
-        val resolvedPrimaryTimeoutMs = if (hasNetworkFallback) primaryTimeoutMs else singleTimeoutMs
-
-        var fresh = requestProviderWithTimeout(context, manager, primary, resolvedPrimaryTimeoutMs)
-            ?.takeUnless { it.latitude == 0.0 && it.longitude == 0.0 }
-        if (fresh == null && hasNetworkFallback) {
-            fresh = requestProviderWithTimeout(context, manager, LocationManager.NETWORK_PROVIDER, fallbackTimeoutMs)
-                ?.takeUnless { it.latitude == 0.0 && it.longitude == 0.0 }
         }
 
         val safePolicyAgeMs = maxGpsAgeSeconds.coerceAtLeast(1) * 1000L
@@ -135,19 +154,38 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
             .coerceIn(5_000L, MAX_CACHE_CAP_MS)
             .coerceAtMost(safePolicyAgeMs)
 
-        val resolved = fresh ?: enabledProviders
-            .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
-            .filter { loc ->
-                val ageMs = System.currentTimeMillis() - loc.time
-                !(loc.latitude == 0.0 && loc.longitude == 0.0) && ageMs in 0..maxCacheAgeMs
-            }
-            .minByOrNull { it.accuracy }
+        var bestCandidate = pickMoreAccurate(
+            null,
+            requestPlayServicesHighAccuracyLocation(context, maxCacheAgeMs, primaryTimeoutMs)
+        )
 
-        if (resolved == null) {
-            return Result.failure(
-                IllegalStateException("Không lấy được tọa độ GPS mới. Vui lòng ra nơi thoáng và thử lại.")
-            )
+        if (!isAcceptableAccuracy(bestCandidate, maxAccuracyMeters)) {
+            for (provider in enabledProviders) {
+                val timeoutMs = when {
+                    enabledProviders.size == 1 -> singleTimeoutMs
+                    provider == LocationManager.NETWORK_PROVIDER -> fallbackTimeoutMs
+                    else -> primaryTimeoutMs
+                }
+                val fix = requestProviderWithTimeout(context, manager, provider, timeoutMs)
+                bestCandidate = pickMoreAccurate(bestCandidate, fix)
+                if (isAcceptableAccuracy(bestCandidate, maxAccuracyMeters)) break
+            }
         }
+
+        if (!isAcceptableAccuracy(bestCandidate, maxAccuracyMeters)) {
+            val cachedBest = enabledProviders
+                .mapNotNull { provider -> runCatching { manager.getLastKnownLocation(provider) }.getOrNull() }
+                .filter { loc ->
+                    val ageMs = System.currentTimeMillis() - loc.time
+                    isValidFix(loc) && ageMs in 0..maxCacheAgeMs
+                }
+                .minByOrNull { it.accuracy }
+            bestCandidate = pickMoreAccurate(bestCandidate, cachedBest)
+        }
+
+        val resolved = bestCandidate ?: return Result.failure(
+            IllegalStateException("Không lấy được tọa độ GPS mới. Vui lòng ra nơi thoáng và thử lại.")
+        )
         val safeTimestampMs = resolved.time.takeIf { it > 0L } ?: System.currentTimeMillis()
         return Result.success(
             CapturedGpsFix(
@@ -160,21 +198,72 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
         )
     }
 
+    @SuppressLint("MissingPermission")
+    private suspend fun requestPlayServicesHighAccuracyLocation(
+        context: Context,
+        maxCacheAgeMs: Long,
+        timeoutMs: Long
+    ): Location? {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return null
+        return withTimeoutOrNull(timeoutMs) {
+            runCatching {
+                val client = LocationServices.getFusedLocationProviderClient(context)
+                val request = CurrentLocationRequest.Builder()
+                    .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+                    .setGranularity(Granularity.GRANULARITY_FINE)
+                    .setMaxUpdateAgeMillis(maxCacheAgeMs)
+                    .setDurationMillis(timeoutMs)
+                    .build()
+                suspendCancellableCoroutine<Location?> { cont ->
+                    val tokenSource = CancellationTokenSource()
+                    cont.invokeOnCancellation { tokenSource.cancel() }
+                    client.getCurrentLocation(request, tokenSource.token)
+                        .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                        .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
+                }
+            }.getOrNull()
+        }
+    }
+
     private suspend fun requestProviderWithTimeout(
         context: Context,
         manager: LocationManager,
         provider: String,
         timeoutMs: Long
     ): Location? = withTimeoutOrNull(timeoutMs) {
-        requestCurrentLocationFromProvider(context, manager, provider)
+        requestCurrentLocationFromProvider(context, manager, provider, timeoutMs)
     }
 
     @SuppressLint("MissingPermission")
     private suspend fun requestCurrentLocationFromProvider(
         context: Context,
         manager: LocationManager,
-        provider: String
+        provider: String,
+        timeoutMs: Long
     ): Location? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            return suspendCancellableCoroutine { cont ->
+                val signal = CancellationSignal()
+                cont.invokeOnCancellation { signal.cancel() }
+                runCatching {
+                    val request = LocationRequest.Builder(0L)
+                        .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
+                        .setDurationMillis(timeoutMs)
+                        .build()
+                    manager.getCurrentLocation(
+                        provider,
+                        request,
+                        signal,
+                        context.mainExecutor
+                    ) { loc ->
+                        if (cont.isActive) cont.resume(loc)
+                    }
+                }.onFailure {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return suspendCancellableCoroutine { cont ->
                 val signal = CancellationSignal()

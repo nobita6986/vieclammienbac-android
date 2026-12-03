@@ -656,11 +656,12 @@ fun <T> VlmbShellBottomBar(
                 ) {
                     items.forEach { item ->
                         val selected = selectedId == item.id
+                        val activePillContainer = MaterialTheme.colorScheme.primaryContainer
                         val pillColor by animateColorAsState(
                             targetValue = if (selected) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                activePillContainer
                             } else {
-                                Color.Transparent
+                                activePillContainer.copy(alpha = 0f)
                             },
                             animationSpec = tween(durationMillis = 180),
                             label = "bottom_nav_pill_${item.route}"

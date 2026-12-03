@@ -164,7 +164,10 @@ fun WorkerProfileScreen(
                 "CCCD",
                 p?.cccdPlain ?: actor.workerAccount?.cccdDisplay ?: p?.cccdMasked ?: "************"
             )
-            WorkerProfileInfoRow("Trạng thái", p?.accountState ?: actor.workerAccount?.accountState ?: "ACTIVE")
+            WorkerProfileInfoRow(
+                "Trạng thái",
+                formatWorkerAccountStateVi(p?.accountState ?: actor.workerAccount?.accountState)
+            )
             WorkerProfileInfoRow(
                 "Hồ sơ đã xác minh",
                 "${p?.verifiedEpisodeCount ?: actor.workerAccount?.verifiedEpisodeCount ?: 0} đợt làm việc"
@@ -257,6 +260,14 @@ fun WorkerProfileScreen(
             Text("Đăng xuất", fontWeight = FontWeight.Bold, color = SemanticColors.ErrorText)
         }
     }
+}
+
+internal fun formatWorkerAccountStateVi(rawState: String?): String = when (rawState?.trim()?.uppercase(java.util.Locale.ROOT)) {
+    null, "", "ACTIVE" -> "Đang hoạt động"
+    "PENDING", "PENDING_ACTIVATION" -> "Chờ kích hoạt"
+    "LOCKED", "SUSPENDED" -> "Đang tạm khóa"
+    "DISABLED", "INACTIVE" -> "Ngừng hoạt động"
+    else -> "Đang hoạt động"
 }
 
 @Composable

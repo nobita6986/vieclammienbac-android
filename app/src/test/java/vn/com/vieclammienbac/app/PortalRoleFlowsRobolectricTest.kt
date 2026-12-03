@@ -316,6 +316,8 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onAllNodesWithText("Nguyễn Văn An", useUnmergedTree = true).onFirst().assertIsDisplayed()
         composeTestRule.onNodeWithText("001199000123", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đang hoạt động", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("ACTIVE", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("worker_voluntary_password_notice").assertIsDisplayed()
 
         // Payroll tab -> Chờ triển khai
@@ -483,7 +485,8 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("attendance_punch_success_box").assertDoesNotExist()
         composeTestRule.onNodeWithText("CHẤM CÔNG", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Ghi giờ vào", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ghi giờ vào", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Ghi giờ ra", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("CHECK_IN", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("<=", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
@@ -513,6 +516,7 @@ class PortalRoleFlowsRobolectricTest {
         }
         assertEquals(2, punchRequestIds.size)
         assertTrue("Fresh GPS retry must generate new client_request_id", punchRequestIds[0] != punchRequestIds[1])
+        composeTestRule.onNodeWithText("Đã ghi nhận giờ chấm công", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -637,6 +641,7 @@ class PortalRoleFlowsRobolectricTest {
         assertEquals(3, punchRequestIds.size)
         assertEquals("Retry 2 must reuse exact same client_request_id", punchRequestIds[0], punchRequestIds[1])
         assertEquals("Retry 3 must reuse exact same client_request_id", punchRequestIds[0], punchRequestIds[2])
+        composeTestRule.onNodeWithText("Đã ghi nhận giờ chấm công", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Thời gian: 09:01 03/12/2026 (Đã đồng bộ trước đó)", useUnmergedTree = true)
             .assertIsDisplayed()
     }

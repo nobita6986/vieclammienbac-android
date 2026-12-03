@@ -396,7 +396,7 @@ fun WorkerAttendanceScreen(
         prefetchedGpsLoading = true
         prefetchedGpsError = null
         try {
-            val res = locationProvider.captureFreshFix(context, ctx.gpsPolicy.maxGpsAgeSeconds)
+            val res = locationProvider.captureFreshFix(context, ctx.gpsPolicy.maxGpsAgeSeconds, ctx.gpsPolicy.maxAccuracyMeters)
             res.onSuccess { fix ->
                 if (fix.accuracyMeters > ctx.gpsPolicy.maxAccuracyMeters) {
                     prefetchedGps = null
@@ -487,7 +487,7 @@ fun WorkerAttendanceScreen(
                 reusableFix
             } else {
                 punchStatusLabel = "Đang lấy vị trí…"
-                val gpsResult = locationProvider.captureFreshFix(context, maxGpsAgeSeconds)
+                val gpsResult = locationProvider.captureFreshFix(context, maxGpsAgeSeconds, maxAccuracyMeters)
                 val captured = gpsResult.getOrElse {
                     prefetchedGps = null
                     pendingCapturedPhotoBytes = photoBytes
@@ -1089,10 +1089,9 @@ fun WorkerAttendanceScreen(
 
                         val canPunchOut = openShift != null && openShift.checkoutAllowed
                         val canPunchIn = openShift == null && selectedEntryId != null && ctx.eligibleEpisodes.isNotEmpty()
-                        val nextActionLabel = when {
-                            canPunchOut -> "Ghi giờ ra"
-                            canPunchIn -> "Ghi giờ vào"
-                            openShift != null && !openShift.checkoutAllowed -> "Không thể ghi giờ ra do đã đổi dự án"
+                        val blockedReasonLabel = when {
+                            canPunchOut || canPunchIn -> null
+                            openShift != null && !openShift.checkoutAllowed -> "Không thể chấm công do đã đổi dự án"
                             else -> "Chưa có đợt làm việc hợp lệ"
                         }
 
@@ -1146,12 +1145,12 @@ fun WorkerAttendanceScreen(
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.testTag("attendance_punch_status_label")
                                 )
-                            } else {
+                            } else if (blockedReasonLabel != null) {
                                 Text(
-                                    text = nextActionLabel,
+                                    text = blockedReasonLabel,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (canPunchOut || canPunchIn) SemanticColors.TextPrimary else SemanticColors.TextSecondary,
+                                    color = SemanticColors.TextSecondary,
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.testTag("attendance_next_action_label")
                                 )
@@ -1246,7 +1245,7 @@ fun WorkerAttendanceScreen(
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = SemanticColors.SuccessText)
                                     Column {
                                         Text(
-                                            text = if (ok.punchType == "CHECK_OUT") "Đã ghi nhận chấm công Ra" else "Đã ghi nhận chấm công Vào",
+                                            text = "Đã ghi nhận giờ chấm công",
                                             fontWeight = FontWeight.Bold,
                                             color = SemanticColors.SuccessText
                                         )

@@ -43,6 +43,7 @@ import vn.com.vieclammienbac.app.data.WorkerAttendancePunchRequest
 import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import java.io.File
 import java.io.FileOutputStream
 
@@ -553,5 +554,58 @@ class PortalAuthAndServicesContractTest {
         )
         assertTrue(accepted.isSuccess)
         assertEquals(21.314, accepted.getOrThrow().latitude, 0.0001)
+    }
+
+    @Test
+    fun defaultAttendanceLocationProvider_prefersSharperGpsFixOverCoarse100mCache() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val shadow = Shadows.shadowOf(manager)
+
+        shadow.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        shadow.setProviderEnabled(LocationManager.NETWORK_PROVIDER, true)
+
+        val now = System.currentTimeMillis()
+        shadow.setLastKnownLocation(
+            LocationManager.NETWORK_PROVIDER,
+            Location(LocationManager.NETWORK_PROVIDER).apply {
+                latitude = 21.300
+                longitude = 105.600
+                accuracy = 100f
+                time = now - 3_000L
+            }
+        )
+        shadow.setLastKnownLocation(
+            LocationManager.GPS_PROVIDER,
+            Location(LocationManager.GPS_PROVIDER).apply {
+                latitude = 21.315
+                longitude = 105.685
+                accuracy = 12f
+                time = now - 4_000L
+            }
+        )
+
+        val resolved = DefaultAttendanceLocationProvider.captureFreshFixInternal(
+            context = context,
+            maxGpsAgeSeconds = 60,
+            maxAccuracyMeters = 50,
+            primaryTimeoutMs = 20L,
+            fallbackTimeoutMs = 20L,
+            singleTimeoutMs = 20L
+        )
+        assertTrue(resolved.isSuccess)
+        val fix = resolved.getOrThrow()
+        assertEquals(21.315, fix.latitude, 0.0001)
+        assertEquals(12.0, fix.accuracyMeters, 0.1)
+    }
+
+    @Test
+    fun formatWorkerAccountStateVi_mapsBackendStatesForWorkers() {
+        assertEquals("Đang hoạt động", formatWorkerAccountStateVi("ACTIVE"))
+        assertEquals("Đang hoạt động", formatWorkerAccountStateVi(null))
+        assertEquals("Chờ kích hoạt", formatWorkerAccountStateVi("PENDING"))
+        assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("LOCKED"))
+        assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("SUSPENDED"))
+        assertEquals("Ngừng hoạt động", formatWorkerAccountStateVi("DISABLED"))
     }
 }
