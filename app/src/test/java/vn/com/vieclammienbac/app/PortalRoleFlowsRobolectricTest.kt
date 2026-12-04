@@ -1,6 +1,11 @@
 package vn.com.vieclammienbac.app
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -13,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
 import okhttp3.OkHttpClient
@@ -321,6 +328,9 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("Đang hoạt động", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("ACTIVE", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("worker_voluntary_password_notice").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_profile_contact_section").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_hotline_02112216999").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_hotline_0366060116").assertIsDisplayed()
 
         // Payroll tab -> Chờ triển khai
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").performClick()
@@ -1081,14 +1091,53 @@ class PortalRoleFlowsRobolectricTest {
     }
 
     @Test
-    fun ctvDeepLinkToVendorFinanceIsBlockedWithoutCallingFinanceApi_andSessionExpiry401RedirectsToLogin() {
+    fun ctvOpensFinanceDirectlyAndMenuHidesVendorTabs_whileRecruitmentWorkersDeniedAnd401RedirectsToLogin() {
         val requestedPaths = CopyOnWriteArrayList<String>()
-        val server = MockWebServer()
-        server.dispatcher = object : Dispatcher() {
+        val server = startLoopbackServer(object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 requestedPaths.add(path)
                 return when {
+                    path.startsWith("/api/partner/finance") && !path.contains("/transactions") && !path.contains("/monthly") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "overview": {
+                                "authorization_date": "2026-12-03",
+                                "partner": {
+                                  "partner_kind": "COLLABORATOR",
+                                  "partner_id": "ctv-1",
+                                  "display_name": "CTV Minh Anh",
+                                  "tax_type": "TNCN"
+                                },
+                                "periods": [
+                                  {
+                                    "period_id": "per-2026-12",
+                                    "period_code": "2026-12",
+                                    "label": "Kỳ 12/2026",
+                                    "start_date": "2026-12-01",
+                                    "end_date": "2026-12-31",
+                                    "status": "OPEN"
+                                  }
+                                ],
+                                "summary": {
+                                  "payable_minor": "8000000",
+                                  "sub_ledger_advance_minor": "0",
+                                  "shared_advance_balance_minor": "0",
+                                  "shared_advance_movement_count": 0,
+                                  "sub_ledger_count": 1,
+                                  "has_any_ledger": true,
+                                  "overdue_payable_minor": "2000000",
+                                  "overdue_entry_count": 1
+                                },
+                                "sub_ledgers": [],
+                                "available_projects": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
                     path == "/api/partner/profile" && request.method == "GET" -> MockResponse()
                         .setResponseCode(200)
                         .setBody("""{"ok":true,"profile":{"display_name":"CTV Minh Anh","address":"Hà Nội","phone":"0912000111","partner_code":"ctv_01","partner_kind":"COLLABORATOR","version":1}}""")
@@ -1098,9 +1147,7 @@ class PortalRoleFlowsRobolectricTest {
                     else -> MockResponse().setResponseCode(404)
                 }
             }
-        }
-        server.start(InetAddress.getByName("127.0.0.1"), 0)
-        serversToClose.add(server)
+        })
 
         val baseUrl = server.url("/").toString().trimEnd('/')
         val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
@@ -1109,26 +1156,56 @@ class PortalRoleFlowsRobolectricTest {
             displayName = "CTV Minh Anh",
             partnerAccount = PartnerAccountInfo("COLLABORATOR", "ctv_01", "ACTIVE", false)
         )
+        var activeDeepLink by mutableStateOf<String?>("/partner/finance")
 
         composeTestRule.setContent {
             VlmbTheme {
                 VlmbAppShell(
                     httpClient = client,
                     initialActor = ctv,
-                    deepLinkPath = "/partner/finance"
+                    deepLinkPath = activeDeepLink,
+                    onConsumeDeepLink = { activeDeepLink = null }
                 )
             }
         }
 
-        waitUntilOrFail("ctv_denied_and_profile_screen") {
+        // CTV opens /partner/finance directly and sees finance tab + TNCN tax + overdue summary
+        waitUntilOrFail("ctv_finance_screen_loaded", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("8.000.000 ₫", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_recruitment").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_workers").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Loại thuế", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Thuế TNCN", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Nợ quá hạn", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_finance_overview_overdue_badge").assertIsDisplayed()
+
+        // Account menu shows Sổ công nợ (menu_ctv_finance) and hides Vendor-only recruitment/workers
+        composeTestRule.onNodeWithTag("topbar_account_menu_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("menu_ctv_finance").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sổ công nợ", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("menu_ctv_profile").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("menu_vendor_recruitment").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("menu_vendor_workers").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("menu_ctv_profile").performClick()
+        composeTestRule.waitForIdle()
+
+        // /partner/recruitment and /partner/workers remain denied for CTV without hitting Vendor APIs
+        activeDeepLink = "/partner/recruitment"
+        waitUntilOrFail("ctv_denied_recruitment") {
             composeTestRule.onAllNodes(hasTestTag("portal_access_denied_banner")).fetchSemanticsNodes().isNotEmpty() &&
                 composeTestRule.onAllNodes(hasTestTag("partner_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
-
-        // CTV was denied /partner/finance and ZERO finance requests were issued
-        assertTrue(requestedPaths.none { it.startsWith("/api/partner/finance") })
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").assertDoesNotExist()
+        activeDeepLink = "/partner/workers"
+        waitUntilOrFail("ctv_denied_workers") {
+            activeDeepLink == null &&
+                composeTestRule.onAllNodes(hasTestTag("portal_access_denied_banner")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(requestedPaths.none { it.startsWith("/api/partner/recruitment") || it.startsWith("/api/partner/workers") })
         composeTestRule.onNodeWithText("Tài khoản CTV không có quyền truy cập mục này.", useUnmergedTree = true).assertIsDisplayed()
 
         // Saving profile when session expired (401) clears user data and opens Login
@@ -1138,6 +1215,448 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun ctvOpensPartnerFinanceViaDeepLinkAfterLogin() {
+        val requestedPaths = CopyOnWriteArrayList<String>()
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths.add(path)
+                return when {
+                    path == "/api/auth/login" && request.method == "POST" -> MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Set-Cookie", "sb=ctv_cookie; Path=/; HttpOnly")
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "actor": {
+                                "app_user_id": "ctv-1",
+                                "display_name": "CTV Minh Anh",
+                                "partner_account": {
+                                  "partner_kind": "COLLABORATOR",
+                                  "partner_code": "ctv_01",
+                                  "account_state": "ACTIVE",
+                                  "must_change_password": false
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/partner/finance") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "overview": {
+                                "authorization_date": "2026-12-03",
+                                "partner": {
+                                  "partner_kind": "COLLABORATOR",
+                                  "partner_id": "ctv-1",
+                                  "display_name": "CTV Minh Anh",
+                                  "tax_type": "TNCN"
+                                },
+                                "periods": [],
+                                "summary": {
+                                  "payable_minor": "3200000",
+                                  "sub_ledger_advance_minor": "0",
+                                  "shared_advance_balance_minor": "0",
+                                  "shared_advance_movement_count": 0,
+                                  "sub_ledger_count": 0,
+                                  "has_any_ledger": true
+                                },
+                                "sub_ledgers": [],
+                                "available_projects": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        var activeDeepLink by mutableStateOf<String?>("/partner/finance")
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = null,
+                    deepLinkPath = activeDeepLink,
+                    onConsumeDeepLink = { activeDeepLink = null }
+                )
+            }
+        }
+
+        waitUntilOrFail("unauthenticated_deeplink_lands_on_login") {
+            composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("login_type_PARTNER").performClick()
+        composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("ctv_01")
+        composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("Secret#123")
+        composeTestRule.onNodeWithTag("login_submit_button").performClick()
+
+        waitUntilOrFail("ctv_post_login_lands_on_finance", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("3.200.000 ₫", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(requestedPaths.any { it.startsWith("/api/partner/finance") })
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").assertIsDisplayed()
+    }
+
+    @Test
+    fun partnerFinanceScreen_coversEmptyStatePaginationOver25ReversedBadgeAndPr74PeriodReport() {
+        val requestedPaths = CopyOnWriteArrayList<String>()
+
+        fun buildTxItemJson(
+            id: String,
+            docNo: String,
+            isReversed: Boolean = false,
+            reversedDocNo: String? = null,
+            taxType: String? = null,
+            dueDate: String? = null,
+            dueStatus: String? = null,
+            overdueDays: Int? = null,
+            remainingPayableMinor: String? = null
+        ): String {
+            val revField = reversedDocNo?.let { "\"$it\"" } ?: "null"
+            val taxField = taxType?.let { "\"$it\"" } ?: "null"
+            val dueDateField = dueDate?.let { "\"$it\"" } ?: "null"
+            val dueStatusField = dueStatus?.let { "\"$it\"" } ?: "null"
+            val overdueField = overdueDays?.toString() ?: "null"
+            val remField = remainingPayableMinor?.let { "\"$it\"" } ?: "null"
+            return """
+                {
+                  "transaction_id": "$id",
+                  "source_kind": "LEDGER",
+                  "ledger_scope": "PROJECT",
+                  "effective_date": "2026-12-03",
+                  "document_no": "$docNo",
+                  "project_display_name": "Luxshare ICT",
+                  "contract_type": "SEASONAL",
+                  "transaction_type": "OBLIGATION",
+                  "transaction_category": "OBLIGATION",
+                  "amount_minor": "1000000",
+                  "balance_delta_minor": "1000000",
+                  "balance_after_minor": "1000000",
+                  "is_reversed": $isReversed,
+                  "due_date": $dueDateField,
+                  "reference_document_no": null,
+                  "tax_type": $taxField,
+                  "remaining_payable_minor": $remField,
+                  "due_status": $dueStatusField,
+                  "overdue_days": $overdueField,
+                  "reversed_document_no": $revField
+                }
+            """.trimIndent()
+        }
+
+        val page1Items = (1..25).joinToString(",") { idx ->
+            if (idx == 1) {
+                buildTxItemJson(
+                    id = "tx-1",
+                    docNo = "CN-001",
+                    isReversed = true,
+                    reversedDocNo = "CN-ORIG-01",
+                    taxType = "VAT",
+                    dueDate = "2026-11-20",
+                    dueStatus = "OVERDUE",
+                    overdueDays = 13,
+                    remainingPayableMinor = "4500000"
+                )
+            } else {
+                buildTxItemJson(id = "tx-$idx", docNo = "CN-${idx.toString().padStart(3, '0')}")
+            }
+        }
+        val page2Items = (26..30).joinToString(",") { idx ->
+            buildTxItemJson(id = "tx-$idx", docNo = "CN-${idx.toString().padStart(3, '0')}")
+        }
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths.add(path)
+                return when {
+                    path.startsWith("/api/partner/recruitment/summary") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"summary":{"vendor_id":"v-1","vendor_name":"VD DHR","date_from":"2026-12-01","date_to":"2026-12-30","project_id":null,"group_by":"month","total_workers":12,"on_count":10,"off_count":2,"unconfirmed_count":0,"by_project":[],"by_period":[],"available_projects":[]}}""")
+                    path.startsWith("/api/partner/finance/transactions") -> when {
+                        path.contains("due_status=PAID") -> MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "transactions": {
+                                    "filters": {"month": null, "period_id": null, "due_status": "PAID"},
+                                    "pagination": {"page": 1, "page_size": 25, "total_count": 0, "total_pages": 1},
+                                    "items": []
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                        path.contains("page=2") -> MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "transactions": {
+                                    "filters": {"month": null, "period_id": null, "due_status": null},
+                                    "pagination": {"page": 2, "page_size": 25, "total_count": 30, "total_pages": 2},
+                                    "items": [$page2Items]
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                        else -> MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "transactions": {
+                                    "filters": {"month": null, "period_id": null, "due_status": null},
+                                    "pagination": {"page": 1, "page_size": 25, "total_count": 30, "total_pages": 2},
+                                    "items": [$page1Items]
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                    }
+                    path.startsWith("/api/partner/finance/monthly") -> if (path.contains("period_id=per-2026-12")) {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "report": {
+                                    "filters": {"month": null, "period_id": "per-2026-12", "project_id": null, "contract_type": "all"},
+                                    "partner": {"partner_kind": "VENDOR", "partner_id": "v-1", "display_name": "VD DHR", "tax_type": "VAT"},
+                                    "period": {
+                                      "period_id": "per-2026-12",
+                                      "period_code": "2026-12",
+                                      "label": "Kỳ 12/2026",
+                                      "start_date": "2026-12-01",
+                                      "end_date": "2026-12-31",
+                                      "status": "OPEN",
+                                      "month": null
+                                    },
+                                    "totals": {
+                                      "sub_ledger_count": 2,
+                                      "obligations_in_month_minor": "15000000",
+                                      "paid_in_month_minor": "5000000",
+                                      "advanced_in_month_minor": "1000000",
+                                      "closing_payable_minor": "10000000",
+                                      "closing_advance_minor": "1000000",
+                                      "overdue_payable_minor": "4500000",
+                                      "overdue_entry_count": 2
+                                    },
+                                    "rows": [
+                                      {
+                                        "book_key": "PRJ_LUX:SEASONAL",
+                                        "project_id": "PRJ_LUX",
+                                        "project_display_name": "Luxshare ICT",
+                                        "contract_type": "SEASONAL",
+                                        "balance_before_month_minor": "0",
+                                        "obligations_in_month_minor": "15000000",
+                                        "paid_and_advanced_in_month_minor": "5000000",
+                                        "closing_balance_minor": "10000000",
+                                        "closing_direction": "PAYABLE",
+                                        "in_month_entry_count": 4,
+                                        "overdue_payable_minor": "4500000",
+                                        "overdue_entry_count": 2
+                                      },
+                                      {
+                                        "book_key": "PRJ_FOX:OFFICIAL",
+                                        "project_id": "PRJ_FOX",
+                                        "project_display_name": "Foxconn",
+                                        "contract_type": "OFFICIAL",
+                                        "balance_before_month_minor": "0",
+                                        "obligations_in_month_minor": "0",
+                                        "paid_and_advanced_in_month_minor": "1000000",
+                                        "closing_balance_minor": "1000000",
+                                        "closing_direction": "ADVANCE",
+                                        "in_month_entry_count": 1,
+                                        "overdue_payable_minor": "0",
+                                        "overdue_entry_count": 0
+                                      }
+                                    ]
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                    } else {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "report": {
+                                    "filters": {"month": "2026-12", "project_id": null, "contract_type": "all"},
+                                    "partner": {"partner_kind": "VENDOR", "partner_id": "v-1", "display_name": "VD DHR", "tax_type": "VAT"},
+                                    "totals": {
+                                      "sub_ledger_count": 1,
+                                      "obligations_in_month_minor": "10000000",
+                                      "paid_in_month_minor": "0",
+                                      "advanced_in_month_minor": "0",
+                                      "closing_payable_minor": "10000000",
+                                      "closing_advance_minor": "0"
+                                    },
+                                    "rows": [
+                                      {
+                                        "book_key": "PRJ_LUX:SEASONAL",
+                                        "project_id": "PRJ_LUX",
+                                        "project_display_name": "Luxshare ICT",
+                                        "contract_type": "SEASONAL",
+                                        "balance_before_month_minor": "0",
+                                        "obligations_in_month_minor": "10000000",
+                                        "paid_and_advanced_in_month_minor": "0",
+                                        "closing_balance_minor": "10000000",
+                                        "closing_direction": "PAYABLE",
+                                        "in_month_entry_count": 1
+                                      }
+                                    ]
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                    }
+                    path.startsWith("/api/partner/finance") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "overview": {
+                                "authorization_date": "2026-12-03",
+                                "partner": {"partner_kind": "VENDOR", "partner_id": "v-1", "display_name": "VD DHR", "tax_type": "VAT"},
+                                "periods": [
+                                  {
+                                    "period_id": "per-2026-12",
+                                    "period_code": "2026-12",
+                                    "label": "Kỳ 12/2026",
+                                    "start_date": "2026-12-01",
+                                    "end_date": "2026-12-31",
+                                    "status": "OPEN"
+                                  }
+                                ],
+                                "summary": {
+                                  "payable_minor": "10000000",
+                                  "sub_ledger_advance_minor": "0",
+                                  "shared_advance_balance_minor": "0",
+                                  "shared_advance_movement_count": 0,
+                                  "sub_ledger_count": 1,
+                                  "has_any_ledger": true,
+                                  "overdue_payable_minor": "4500000",
+                                  "overdue_entry_count": 2
+                                },
+                                "sub_ledgers": [],
+                                "available_projects": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val vendor = PortalActor(
+            appUserId = "v-1",
+            displayName = "VD DHR",
+            partnerAccount = PartnerAccountInfo("VENDOR", "dhr.vd", "ACTIVE", false)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = vendor,
+                    initialTab = PortalAppTab.PARTNER_FINANCE
+                )
+            }
+        }
+
+        waitUntilOrFail("finance_overview_pr74_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_overview_overdue_badge")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Loại thuế", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Thuế GTGT (VAT)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Nợ quá hạn", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tab 1: Transactions -> page 1 (25 items), reversed badge, tax/due/overdue fields, then pagination to page 2 (30 items)
+        composeTestRule.onNodeWithTag("partner_finance_tab_transactions").performClick()
+        waitUntilOrFail("finance_tx_page1_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_tx_card_tx-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Đang hiển thị 25 / 30 giao dịch", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_finance_tx_reversed_tx-1").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đã đảo", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đảo phiếu: CN-ORIG-01", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Loại thuế", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Thuế GTGT (VAT)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Hạn phải trả", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Nợ quá hạn", useUnmergedTree = true).assertIsDisplayed()
+
+        val verticalListMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("partner_finance_tx_load_more"))
+        composeTestRule.onNodeWithTag("partner_finance_tx_load_more").performClick()
+
+        waitUntilOrFail("finance_tx_page2_fetched", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            requestedPaths.any { it.contains("/api/partner/finance/transactions") && it.contains("page=2") } &&
+                composeTestRule.onAllNodes(hasTestTag("partner_finance_tx_load_more")).fetchSemanticsNodes().isEmpty()
+        }
+        composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("partner_finance_tx_card_tx-30"))
+        composeTestRule.onNodeWithTag("partner_finance_tx_card_tx-30").assertIsDisplayed()
+        composeTestRule.onNode(verticalListMatcher).performScrollToIndex(0)
+        composeTestRule.onNodeWithText("Đang hiển thị 30 / 30 giao dịch", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_finance_tx_card_tx-1").assertIsDisplayed()
+
+        // Filter by period_id and due_status=PAID -> empty transactions shows "Chưa có giao dịch"
+        composeTestRule.onNodeWithTag("partner_finance_tx_period_chip_per-2026-12").performScrollTo().performClick()
+        waitUntilOrFail("tx_period_filter_sent") {
+            requestedPaths.any { it.contains("period_id=per-2026-12") && !it.contains("month=") }
+        }
+        composeTestRule.onNodeWithTag("partner_finance_tx_due_chip_PAID").performScrollTo().performClick()
+        waitUntilOrFail("tx_empty_state_shown") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_tx_empty")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Chưa có giao dịch", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tab 2: Period & Monthly Report -> period selection sends period_id without month and handles filters.month = null cleanly
+        composeTestRule.onNodeWithTag("partner_finance_tab_report").performClick()
+        waitUntilOrFail("finance_report_initial_loaded") {
+            composeTestRule.onAllNodesWithText("Cuối kỳ (HRP còn phải trả)", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("partner_finance_report_period_chip_per-2026-12").performScrollTo().performClick()
+        waitUntilOrFail("finance_report_period_loaded", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            requestedPaths.any { it.startsWith("/api/partner/finance/monthly") && it.contains("period_id=per-2026-12") } &&
+                composeTestRule.onAllNodesWithText("Tổng hợp Kỳ 12/2026", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val periodReportReq = requestedPaths.last { it.startsWith("/api/partner/finance/monthly") }
+        assertTrue(periodReportReq.contains("period_id=per-2026-12"))
+        assertFalse("period_id request must not include month", periodReportReq.contains("month="))
+
+        composeTestRule.onNodeWithText("Tổng hợp Kỳ 12/2026", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Loại thuế", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Nợ quá hạn", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cuối kỳ (HRP còn phải trả)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cuối kỳ (Đối tác đang dư ứng)", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("PAYABLE", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("Vendor đang dư ứng", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -1211,5 +1730,114 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun workerAttendance_historyErrorKeepsPunchButtonInteractiveAndRetriesCleanly() {
+        var historyShouldFail = true
+        val contextJson = """
+            {
+              "ok": true,
+              "today_vn": "2026-12-04",
+              "server_now": "2026-12-04T02:00:00Z",
+              "open_shift": null,
+              "stale_open_shift": null,
+              "eligible_episodes": [
+                {
+                  "entry_id": "ep-hist-1",
+                  "employee_code": "HRP-901",
+                  "project_id": "prj-alpha",
+                  "project_display_name": "Dự án Alpha",
+                  "project_version": 1,
+                  "first_work_date": "2026-12-01",
+                  "location": {
+                    "latitude": 21.0285,
+                    "longitude": 105.8048,
+                    "radius_meters": 200,
+                    "address": "KCN Quế Võ",
+                    "confirmed_at": "2026-12-01T01:00:00Z"
+                  }
+                }
+              ],
+              "ineligible_episodes": [],
+              "selection_required": false,
+              "h_max_hours": 16,
+              "photo_required": false,
+              "gps_policy": {
+                "max_radius_meters": 200,
+                "max_accuracy_meters": 50,
+                "max_gps_age_seconds": 60
+              }
+            }
+        """.trimIndent()
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/attendance/context") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(contextJson)
+                    path.startsWith("/api/worker/attendance/history") -> if (historyShouldFail) {
+                        MockResponse()
+                            .setResponseCode(500)
+                            .setBody("""{"ok":false,"code":"HISTORY_TEMPORARY_DOWN"}""")
+                    } else {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """{"ok":true,"items":[{"event_id":"ev-recovered","entry_id":"ep-hist-1","punch_type":"CHECK_IN","recorded_at":"2026-12-04T01:15:00Z","shift_business_date":"2026-12-04","project":"Dự án Alpha","has_photo":false}],"pagination":{"page":1,"page_size":20,"has_more":false}}"""
+                            )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "u-worker-hist",
+            displayName = "NLĐ Test",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1, "001199000123")
+        )
+        val fakeLocationProvider = object : AttendanceLocationProvider {
+            override fun isLocationEnabled(context: Context): Boolean = true
+            override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =
+                Result.success(CapturedGpsFix(21.0285, 105.8048, 8.0, "2026-12-04T02:00:00Z"))
+        }
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_ATTENDANCE,
+                    locationProvider = fakeLocationProvider,
+                    bypassRuntimePermissionsInTest = true
+                )
+            }
+        }
+
+        waitUntilOrFail("punch_button_visible_even_when_history_fails") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_punch_button")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_history_retry_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_active_project_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_punch_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("attendance_history_error_box").assertIsDisplayed()
+
+        historyShouldFail = false
+        composeTestRule.onNodeWithTag("attendance_history_retry_button").performScrollTo().performClick()
+
+        waitUntilOrFail("history_recovered_after_retry") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-recovered")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_history_error_box").assertDoesNotExist()
+        composeTestRule.onNodeWithText("08:15", useUnmergedTree = true).assertIsDisplayed()
     }
 }

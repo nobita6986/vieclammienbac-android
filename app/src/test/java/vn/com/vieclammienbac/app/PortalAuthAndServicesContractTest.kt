@@ -6,11 +6,16 @@ import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationManager
 import android.media.ExifInterface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -18,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +34,7 @@ import vn.com.vieclammienbac.app.data.CookieCipher
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
 import vn.com.vieclammienbac.app.data.HostScopedCookieJar
 import vn.com.vieclammienbac.app.data.PartnerAccountInfo
+import vn.com.vieclammienbac.app.data.PartnerFinanceFormatters
 import vn.com.vieclammienbac.app.data.PartnerPortalService
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
@@ -226,7 +233,7 @@ class PortalAuthAndServicesContractTest {
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(ctv).first())
 
         val ctvTabs = PortalRouteGuard.tabsForRole(ctv)
-        assertFalse(PortalAppTab.PARTNER_FINANCE in ctvTabs)
+        assertTrue(PortalAppTab.PARTNER_FINANCE in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_RECRUITMENT in ctvTabs)
         assertFalse(PortalAppTab.PARTNER_WORKERS in ctvTabs)
         assertFalse(PortalAppTab.WORKER_ATTENDANCE in ctvTabs)
@@ -236,9 +243,17 @@ class PortalAuthAndServicesContractTest {
         assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", vendor) is DeepLinkDecision.Denied)
         assertTrue(PortalRouteGuard.resolveDeepLink("/worker/attendance", ctv) is DeepLinkDecision.Denied)
 
-        val denied = PortalRouteGuard.resolveDeepLink("/partner/finance", ctv)
-        assertTrue(denied is DeepLinkDecision.Denied)
-        assertEquals(PortalAppTab.PARTNER_PROFILE, (denied as DeepLinkDecision.Denied).fallbackTab)
+        val allowedCtvFinance = PortalRouteGuard.resolveDeepLink("/partner/finance", ctv)
+        assertTrue(allowedCtvFinance is DeepLinkDecision.OpenTab)
+        assertEquals(PortalAppTab.PARTNER_FINANCE, (allowedCtvFinance as DeepLinkDecision.OpenTab).tab)
+
+        val deniedRecruitment = PortalRouteGuard.resolveDeepLink("/partner/recruitment", ctv)
+        assertTrue(deniedRecruitment is DeepLinkDecision.Denied)
+        assertEquals(PortalAppTab.PARTNER_PROFILE, (deniedRecruitment as DeepLinkDecision.Denied).fallbackTab)
+
+        val deniedWorkers = PortalRouteGuard.resolveDeepLink("/partner/workers", ctv)
+        assertTrue(deniedWorkers is DeepLinkDecision.Denied)
+        assertEquals(PortalAppTab.PARTNER_PROFILE, (deniedWorkers as DeepLinkDecision.Denied).fallbackTab)
 
         val allowedVendor = PortalRouteGuard.resolveDeepLink("/partner/finance", vendor)
         assertTrue(allowedVendor is DeepLinkDecision.OpenTab)
@@ -607,5 +622,451 @@ class PortalAuthAndServicesContractTest {
         assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("LOCKED"))
         assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("SUSPENDED"))
         assertEquals("Ngừng hoạt động", formatWorkerAccountStateVi("DISABLED"))
+    }
+
+    @Test
+    fun partnerFinanceOverview_parsesPr74FieldsAndLegacyFallback() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "overview": {
+                        "authorization_date": "2026-12-03",
+                        "partner": {
+                          "partner_kind": "COLLABORATOR",
+                          "partner_id": "ctv-1",
+                          "display_name": "CTV Minh Anh",
+                          "tax_type": "TNCN"
+                        },
+                        "periods": [
+                          {
+                            "period_id": "per-2026-12",
+                            "period_code": "2026-12",
+                            "label": "Kỳ 12/2026",
+                            "start_date": "2026-12-01",
+                            "end_date": "2026-12-31",
+                            "status": "OPEN"
+                          }
+                        ],
+                        "summary": {
+                          "payable_minor": "12000000",
+                          "sub_ledger_advance_minor": "0",
+                          "shared_advance_balance_minor": "500000",
+                          "shared_advance_movement_count": 1,
+                          "sub_ledger_count": 1,
+                          "has_any_ledger": true,
+                          "overdue_payable_minor": "1500000",
+                          "overdue_entry_count": 2
+                        },
+                        "sub_ledgers": [
+                          {
+                            "book_key": "PRJ_LUX:SEASONAL",
+                            "ledger_scope": "PROJECT",
+                            "project_id": "PRJ_LUX",
+                            "project_display_name": "Luxshare ICT",
+                            "contract_type": "SEASONAL",
+                            "current_balance_minor": "12000000",
+                            "balance_direction": "PAYABLE",
+                            "payable_minor": "12000000",
+                            "advance_minor": "0",
+                            "entry_count": 4,
+                            "latest_effective_date": "2026-12-03",
+                            "overdue_payable_minor": "1500000",
+                            "overdue_entry_count": 2
+                          }
+                        ],
+                        "available_projects": [
+                          {"project_id": "PRJ_LUX", "display_name": "Luxshare ICT", "active": true}
+                        ]
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "overview": {
+                        "authorization_date": "2026-12-03",
+                        "vendor": {"vendor_id": "v-legacy", "display_name": "VD Legacy"},
+                        "summary": {
+                          "payable_minor": "5000000",
+                          "sub_ledger_advance_minor": "0",
+                          "shared_advance_balance_minor": "0",
+                          "shared_advance_movement_count": 0,
+                          "sub_ledger_count": 1,
+                          "has_any_ledger": true
+                        },
+                        "sub_ledgers": [
+                          {
+                            "book_key": "PRJ_1:OFFICIAL",
+                            "ledger_scope": "PROJECT",
+                            "project_id": "PRJ_1",
+                            "project_display_name": "Foxconn",
+                            "contract_type": "OFFICIAL",
+                            "current_balance_minor": "5000000",
+                            "balance_direction": "PAYABLE",
+                            "payable_minor": "5000000",
+                            "advance_minor": "0",
+                            "entry_count": 1,
+                            "latest_effective_date": "2026-12-01"
+                          }
+                        ],
+                        "available_projects": []
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = PartnerPortalService(httpClient)
+
+        val v2 = service.fetchFinanceOverview()
+        assertEquals("CTV Minh Anh", v2.vendorDisplayName)
+        assertEquals("COLLABORATOR", v2.partner?.partnerKind)
+        assertEquals("ctv-1", v2.partner?.partnerId)
+        assertEquals("TNCN", v2.partner?.taxType)
+        assertEquals(1, v2.periods.size)
+        assertEquals("per-2026-12", v2.periods[0].periodId)
+        assertEquals("Kỳ 12/2026", v2.periods[0].label)
+        assertEquals("OPEN", v2.periods[0].status)
+        assertEquals("1500000", v2.summary.overduePayableMinor)
+        assertEquals(2, v2.summary.overdueEntryCount)
+        assertEquals("1500000", v2.subLedgers[0].overduePayableMinor)
+        assertEquals(2, v2.subLedgers[0].overdueEntryCount)
+
+        val legacy = service.fetchFinanceOverview()
+        assertEquals("VD Legacy", legacy.vendorDisplayName)
+        assertNull(legacy.partner)
+        assertTrue(legacy.periods.isEmpty())
+        assertNull(legacy.summary.overduePayableMinor)
+        assertEquals(0, legacy.summary.overdueEntryCount)
+        assertNull(legacy.subLedgers[0].overduePayableMinor)
+        assertEquals(0, legacy.subLedgers[0].overdueEntryCount)
+    }
+
+    @Test
+    fun partnerFinanceTransactions_sendsPeriodIdWithoutMonthAndDueStatus_andParsesPr74Fields() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "transactions": {
+                        "filters": {
+                          "month": null,
+                          "period_id": "per-2026-12",
+                          "due_status": "OVERDUE"
+                        },
+                        "pagination": {"page": 1, "page_size": 25, "total_count": 1, "total_pages": 1},
+                        "items": [
+                          {
+                            "transaction_id": "tx-rev-1",
+                            "source_kind": "LEDGER",
+                            "ledger_scope": "PROJECT",
+                            "effective_date": "2026-12-01",
+                            "document_no": "CN-2026-009",
+                            "project_display_name": "Luxshare ICT",
+                            "contract_type": "SEASONAL",
+                            "transaction_type": "OBLIGATION",
+                            "transaction_category": "REVERSAL",
+                            "amount_minor": "3500000",
+                            "balance_delta_minor": "-3500000",
+                            "balance_after_minor": "8500000",
+                            "is_reversed": true,
+                            "due_date": "2026-11-25",
+                            "reference_document_no": "REF-88",
+                            "tax_type": "VAT",
+                            "remaining_payable_minor": "3500000",
+                            "due_status": "OVERDUE",
+                            "overdue_days": 8,
+                            "reversed_document_no": "CN-2026-001"
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "transactions": {
+                        "filters": {"month": "2026-11", "period_id": null, "due_status": null},
+                        "pagination": {"page": 1, "page_size": 25, "total_count": 0, "total_pages": 1},
+                        "items": []
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = PartnerPortalService(httpClient)
+
+        val pageV2 = service.fetchFinanceTransactions(
+            month = "2026-12",
+            periodId = "per-2026-12",
+            dueStatus = "overdue"
+        )
+        val req1 = server.takeRequest()
+        val path1 = req1.path.orEmpty()
+        assertTrue(path1.contains("period_id=per-2026-12"))
+        assertFalse("period_id must exclude month query param", path1.contains("month="))
+        assertTrue(path1.contains("due_status=OVERDUE"))
+
+        assertNull(pageV2.month)
+        assertEquals("per-2026-12", pageV2.periodId)
+        assertEquals("OVERDUE", pageV2.dueStatus)
+        assertEquals(1, pageV2.items.size)
+        val item = pageV2.items.single()
+        assertTrue(item.isReversed)
+        assertEquals("2026-11-25", item.dueDate)
+        assertEquals("REF-88", item.referenceDocumentNo)
+        assertEquals("VAT", item.taxType)
+        assertEquals("3500000", item.remainingPayableMinor)
+        assertEquals("OVERDUE", item.dueStatus)
+        assertEquals(8, item.overdueDays)
+        assertEquals("CN-2026-001", item.reversedDocumentNo)
+
+        val pageLegacy = service.fetchFinanceTransactions(
+            month = "2026-11",
+            periodId = null,
+            dueStatus = "all"
+        )
+        val req2 = server.takeRequest()
+        val path2 = req2.path.orEmpty()
+        assertTrue(path2.contains("month=2026-11"))
+        assertFalse(path2.contains("period_id="))
+        assertFalse(path2.contains("due_status="))
+        assertEquals("2026-11", pageLegacy.month)
+        assertNull(pageLegacy.periodId)
+        assertNull(pageLegacy.dueStatus)
+    }
+
+    @Test
+    fun partnerFinanceMonthlyReport_handlesNullFiltersMonthAndPeriodWindow_vsLegacyMonth() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "report": {
+                        "filters": {"month": null, "period_id": "per-2026-12", "project_id": null, "contract_type": "all"},
+                        "partner": {"partner_kind": "VENDOR", "partner_id": "v-1", "display_name": "VD DHR", "tax_type": "VAT"},
+                        "period": {
+                          "period_id": "per-2026-12",
+                          "period_code": "2026-12",
+                          "label": "Kỳ 12/2026",
+                          "start_date": "2026-12-01",
+                          "end_date": "2026-12-31",
+                          "status": "OPEN",
+                          "month": null
+                        },
+                        "totals": {
+                          "sub_ledger_count": 1,
+                          "obligations_in_month_minor": "10000000",
+                          "paid_in_month_minor": "4000000",
+                          "advanced_in_month_minor": "0",
+                          "closing_payable_minor": "6000000",
+                          "closing_advance_minor": "0",
+                          "overdue_payable_minor": "2000000",
+                          "overdue_entry_count": 1
+                        },
+                        "rows": [
+                          {
+                            "book_key": "PRJ_1:SEASONAL",
+                            "project_id": "PRJ_1",
+                            "project_display_name": "Luxshare ICT",
+                            "contract_type": "SEASONAL",
+                            "balance_before_month_minor": "0",
+                            "obligations_in_month_minor": "10000000",
+                            "paid_and_advanced_in_month_minor": "4000000",
+                            "closing_balance_minor": "6000000",
+                            "closing_direction": "PAYABLE",
+                            "in_month_entry_count": 3,
+                            "overdue_payable_minor": "2000000",
+                            "overdue_entry_count": 1
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "report": {
+                        "filters": {"month": "2026-11", "project_id": null, "contract_type": "all"},
+                        "totals": {
+                          "sub_ledger_count": 0,
+                          "obligations_in_month_minor": "0",
+                          "paid_in_month_minor": "0",
+                          "advanced_in_month_minor": "0",
+                          "closing_payable_minor": "0",
+                          "closing_advance_minor": "0"
+                        },
+                        "rows": []
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = PartnerPortalService(httpClient)
+
+        val periodReport = service.fetchFinanceMonthlyReport(month = "2026-12", periodId = "per-2026-12")
+        val req1 = server.takeRequest()
+        val path1 = req1.path.orEmpty()
+        assertTrue(path1.contains("period_id=per-2026-12"))
+        assertFalse("period_id query must not send month", path1.contains("month="))
+
+        assertNull("JSON filters.month: null must become Kotlin null, not \"null\"", periodReport.month)
+        assertEquals("VAT", periodReport.partner?.taxType)
+        assertEquals("per-2026-12", periodReport.period?.periodId)
+        assertEquals("2026-12", periodReport.period?.periodCode)
+        assertEquals("Kỳ 12/2026", periodReport.period?.label)
+        assertEquals("2026-12-01", periodReport.period?.startDate)
+        assertEquals("2026-12-31", periodReport.period?.endDate)
+        assertEquals("OPEN", periodReport.period?.status)
+        assertNull(periodReport.period?.month)
+        assertEquals("2000000", periodReport.totals.overduePayableMinor)
+        assertEquals(1, periodReport.totals.overdueEntryCount)
+        assertEquals("2000000", periodReport.rows.single().overduePayableMinor)
+        assertEquals(1, periodReport.rows.single().overdueEntryCount)
+
+        val legacyReport = service.fetchFinanceMonthlyReport(month = "2026-11", periodId = null)
+        val req2 = server.takeRequest()
+        val path2 = req2.path.orEmpty()
+        assertTrue(path2.contains("month=2026-11"))
+        assertFalse(path2.contains("period_id="))
+        assertEquals("2026-11", legacyReport.month)
+        assertNull(legacyReport.period)
+        assertNull(legacyReport.partner)
+    }
+
+    @Test
+    fun partnerFinanceFormatters_formatsPr74LabelsAndDirections() {
+        assertEquals("Đối tác đang dư ứng", PartnerFinanceFormatters.directionLabel("ADVANCE"))
+        assertEquals("HRP còn phải trả", PartnerFinanceFormatters.directionLabel("PAYABLE"))
+        assertEquals("Cân bằng", PartnerFinanceFormatters.directionLabel("BALANCED"))
+
+        assertEquals("Thuế GTGT (VAT)", PartnerFinanceFormatters.taxTypeLabel("VAT"))
+        assertEquals("Thuế TNCN", PartnerFinanceFormatters.taxTypeLabel("TNCN"))
+        assertEquals("Chưa phân loại thuế", PartnerFinanceFormatters.taxTypeLabel(null))
+
+        assertEquals("Quá hạn 5 ngày", PartnerFinanceFormatters.dueStatusLabel("OVERDUE", 5))
+        assertEquals("Quá hạn", PartnerFinanceFormatters.dueStatusLabel("OVERDUE", null))
+        assertEquals("Quá hạn", PartnerFinanceFormatters.dueStatusLabel("OVERDUE", 0))
+        assertEquals("Đến hạn hôm nay", PartnerFinanceFormatters.dueStatusLabel("DUE_TODAY"))
+        assertEquals("Chưa đến hạn", PartnerFinanceFormatters.dueStatusLabel("UPCOMING"))
+        assertEquals("Đã tất toán", PartnerFinanceFormatters.dueStatusLabel("PAID"))
+        assertEquals("Không có hạn", PartnerFinanceFormatters.dueStatusLabel("NO_DUE_DATE"))
+        assertNull(PartnerFinanceFormatters.dueStatusLabel(null))
+
+        assertEquals("Đang mở", PartnerFinanceFormatters.periodStatusLabel("OPEN"))
+        assertEquals("Đã khóa sổ", PartnerFinanceFormatters.periodStatusLabel("CLOSED"))
+        assertEquals("Phát sinh công nợ", PartnerFinanceFormatters.transactionCategoryLabel("OBLIGATION"))
+        assertEquals("Phiếu đảo", PartnerFinanceFormatters.transactionCategoryLabel("REVERSAL"))
+    }
+
+    @Test
+    fun portalHttpClient_retriesGetOnlyWithConnectionClose_andRethrowsCoroutineCancellation() = runBlocking {
+        val server = MockWebServer()
+        // 1) GET recovers on retry with Connection: close
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true,"ping":1}"""))
+        // 2) GET exhausts 3 attempts -> prompts "Thử lại"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // 3) POST fails once -> zero auto-retry, prompts "Gửi lại"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // 4) Slow GET interrupted by coroutine cancel -> throws CancellationException
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"ok":true}""")
+                .setBodyDelay(5, TimeUnit.SECONDS)
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+
+        val recovered = httpClient.getJson("/api/ping")
+        assertEquals(1, recovered.getInt("ping"))
+        val getReq1 = server.takeRequest()
+        val getReq2 = server.takeRequest()
+        assertNull(getReq1.getHeader("Connection"))
+        assertEquals("close", getReq2.getHeader("Connection"))
+
+        try {
+            httpClient.getJson("/api/ping-fail")
+            fail("Expected GET failure after retries exhausted")
+        } catch (e: PortalApiException) {
+            assertEquals(0, e.statusCode)
+            assertTrue("Expected GET error to prompt Thử lại: ${e.message}", e.message.contains("Thử lại"))
+        }
+        server.takeRequest()
+        server.takeRequest()
+        server.takeRequest()
+
+        try {
+            httpClient.postJson("/api/write-once", JSONObject().put("a", 1))
+            fail("Expected POST failure without auto-retry")
+        } catch (e: PortalApiException) {
+            assertEquals(0, e.statusCode)
+            assertTrue("Expected POST error to prompt Gửi lại: ${e.message}", e.message.contains("Gửi lại"))
+        }
+        server.takeRequest()
+        assertEquals(6, server.requestCount)
+
+        val deferred = async {
+            httpClient.getJson("/api/slow")
+        }
+        delay(120)
+        deferred.cancel()
+        try {
+            deferred.await()
+            fail("Expected CancellationException when coroutine is cancelled")
+        } catch (_: CancellationException) {
+            // Expected cancellation path without false network error banner
+        }
     }
 }

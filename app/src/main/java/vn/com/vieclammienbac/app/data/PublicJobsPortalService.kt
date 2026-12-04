@@ -2,12 +2,18 @@ package vn.com.vieclammienbac.app.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -248,9 +254,9 @@ object HrpCompanyProfileData {
                 telUri = "tel:02112216999"
             ),
             HrpCompanyHotline(
-                display = "0964 984 866",
-                digits = "0964984866",
-                telUri = "tel:0964984866"
+                display = "0366 060 116",
+                digits = "0366060116",
+                telUri = "tel:0366060116"
             )
         ),
         email = "nhanluchrp@gmail.com",
@@ -1183,6 +1189,9 @@ class PublicJobsPortalService(
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .connectionPool(ConnectionPool(5, 30, TimeUnit.SECONDS))
+        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
         .cookieJar(CookieJar.NO_COOKIES)
         .build()
 
@@ -1199,7 +1208,7 @@ class PublicJobsPortalService(
             .get()
             .header("Accept", "application/json")
             .build()
-        val (statusCode, json) = executeJson(request)
+        val (statusCode, json) = executeJson(request, allowRetry = true)
         return PublicJobsContract.parseListEnvelope(json, httpStatusCode = statusCode)
     }
 
@@ -1210,7 +1219,7 @@ class PublicJobsPortalService(
             .get()
             .header("Accept", "application/json")
             .build()
-        val (statusCode, json) = executeJson(request)
+        val (statusCode, json) = executeJson(request, allowRetry = true)
         return PublicJobsContract.parseDetailEnvelope(json, httpStatusCode = statusCode)
     }
 
@@ -1272,54 +1281,101 @@ class PublicJobsPortalService(
         )
     }
 
-    private suspend fun executeJson(request: Request): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
-        try {
-            okHttpClient.newCall(request).execute().use { response ->
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw PublicJobsContract.mapHttpError(
-                        statusCode = response.code,
-                        bodyStr = bodyStr,
-                        retryAfterHeader = response.header("Retry-After")
-                    )
-                }
-                val parsed = try {
-                    JSONObject(bodyStr)
-                } catch (e: Exception) {
-                    throw PublicJobsApiException(
-                        statusCode = response.code,
-                        backendCode = "PUBLIC_JOBS_CONTRACT_INVALID",
-                        message = PublicJobsContract.ERROR_CONTRACT_INVALID,
-                        cause = e
-                    )
-                }
-                response.code to parsed
+    private suspend fun executeJson(
+        request: Request,
+        allowRetry: Boolean = false
+    ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
+        val maxAttempts = if (allowRetry) 3 else 1
+        val retryDelaysMs = longArrayOf(200L, 500L)
+        var attempt = 0
+        while (true) {
+            val attemptRequest = if (attempt == 0) {
+                request
+            } else {
+                request.newBuilder().header("Connection", "close").build()
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: PublicJobsApiException) {
-            throw e
-        } catch (e: SocketTimeoutException) {
-            throw PublicJobsApiException(
-                statusCode = 0,
-                backendCode = "NETWORK_TIMEOUT",
-                message = "Kết nối tới cổng việc làm quá thời gian chờ. Vui lòng thử lại.",
-                cause = e
-            )
-        } catch (e: InterruptedIOException) {
-            throw PublicJobsApiException(
-                statusCode = 0,
-                backendCode = "NETWORK_TIMEOUT",
-                message = "Kết nối tới cổng việc làm quá thời gian chờ. Vui lòng thử lại.",
-                cause = e
-            )
-        } catch (e: IOException) {
-            throw PublicJobsApiException(
-                statusCode = 0,
-                backendCode = "NETWORK_ERROR",
-                message = "Không thể kết nối tới cổng việc làm công khai. Vui lòng kiểm tra mạng.",
-                cause = e
-            )
+            val call = okHttpClient.newCall(attemptRequest)
+            val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    call.cancel()
+                }
+            }
+            try {
+                return@withContext call.execute().use { response ->
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw PublicJobsContract.mapHttpError(
+                            statusCode = response.code,
+                            bodyStr = bodyStr,
+                            retryAfterHeader = response.header("Retry-After")
+                        )
+                    }
+                    val parsed = try {
+                        JSONObject(bodyStr)
+                    } catch (e: Exception) {
+                        throw PublicJobsApiException(
+                            statusCode = response.code,
+                            backendCode = "PUBLIC_JOBS_CONTRACT_INVALID",
+                            message = PublicJobsContract.ERROR_CONTRACT_INVALID,
+                            cause = e
+                        )
+                    }
+                    response.code to parsed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PublicJobsApiException) {
+                throw e
+            } catch (e: SocketTimeoutException) {
+                if (call.isCanceled() || !currentCoroutineContext().isActive) {
+                    throw CancellationException("HTTP call cancelled", e)
+                }
+                if (allowRetry && attempt + 1 < maxAttempts) {
+                    delay(retryDelaysMs[attempt])
+                    attempt++
+                    continue
+                }
+                throw PublicJobsApiException(
+                    statusCode = 0,
+                    backendCode = "NETWORK_TIMEOUT",
+                    message = "Kết nối tới cổng việc làm quá thời gian chờ. Vui lòng thử lại.",
+                    cause = e
+                )
+            } catch (e: InterruptedIOException) {
+                if (call.isCanceled() || !currentCoroutineContext().isActive) {
+                    throw CancellationException("HTTP call cancelled", e)
+                }
+                if (allowRetry && attempt + 1 < maxAttempts) {
+                    delay(retryDelaysMs[attempt])
+                    attempt++
+                    continue
+                }
+                throw PublicJobsApiException(
+                    statusCode = 0,
+                    backendCode = "NETWORK_TIMEOUT",
+                    message = "Kết nối tới cổng việc làm quá thời gian chờ. Vui lòng thử lại.",
+                    cause = e
+                )
+            } catch (e: IOException) {
+                if (call.isCanceled() || !currentCoroutineContext().isActive) {
+                    throw CancellationException("HTTP call cancelled", e)
+                }
+                if (allowRetry && attempt + 1 < maxAttempts) {
+                    delay(retryDelaysMs[attempt])
+                    attempt++
+                    continue
+                }
+                throw PublicJobsApiException(
+                    statusCode = 0,
+                    backendCode = "NETWORK_ERROR",
+                    message = "Không thể kết nối tới cổng việc làm công khai. Vui lòng kiểm tra mạng.",
+                    cause = e
+                )
+            } finally {
+                cancelHandle?.dispose()
+            }
         }
+        @Suppress("UNREACHABLE_CODE")
+        throw IllegalStateException("Unreachable")
     }
 }
