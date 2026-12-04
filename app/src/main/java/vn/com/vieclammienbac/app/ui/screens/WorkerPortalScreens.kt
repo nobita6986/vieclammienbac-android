@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.WorkerEpisodeDetail
@@ -80,6 +81,7 @@ fun WorkerProfileScreen(
     onOpenChangePassword: () -> Unit,
     onSessionExpired: () -> Unit,
     onLogout: () -> Unit,
+    websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
     var profile by remember { mutableStateOf<WorkerPortalProfile?>(null) }
@@ -223,6 +225,11 @@ fun WorkerProfileScreen(
                 Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
             }
         }
+
+        CompanyContactChannelsCard(
+            websiteUrl = websiteUrl,
+            sectionTestTag = "worker_profile_contact_section"
+        )
 
         Column(
             modifier = Modifier

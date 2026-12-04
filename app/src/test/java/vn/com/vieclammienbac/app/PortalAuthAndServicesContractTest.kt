@@ -6,11 +6,16 @@ import android.graphics.BitmapFactory
 import android.location.Location
 import android.location.LocationManager
 import android.media.ExifInterface
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -18,6 +23,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -996,5 +1002,71 @@ class PortalAuthAndServicesContractTest {
         assertEquals("Đã khóa sổ", PartnerFinanceFormatters.periodStatusLabel("CLOSED"))
         assertEquals("Phát sinh công nợ", PartnerFinanceFormatters.transactionCategoryLabel("OBLIGATION"))
         assertEquals("Phiếu đảo", PartnerFinanceFormatters.transactionCategoryLabel("REVERSAL"))
+    }
+
+    @Test
+    fun portalHttpClient_retriesGetOnlyWithConnectionClose_andRethrowsCoroutineCancellation() = runBlocking {
+        val server = MockWebServer()
+        // 1) GET recovers on retry with Connection: close
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"ok":true,"ping":1}"""))
+        // 2) GET exhausts 3 attempts -> prompts "Thử lại"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // 3) POST fails once -> zero auto-retry, prompts "Gửi lại"
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        // 4) Slow GET interrupted by coroutine cancel -> throws CancellationException
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"ok":true}""")
+                .setBodyDelay(5, TimeUnit.SECONDS)
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+
+        val recovered = httpClient.getJson("/api/ping")
+        assertEquals(1, recovered.getInt("ping"))
+        val getReq1 = server.takeRequest()
+        val getReq2 = server.takeRequest()
+        assertNull(getReq1.getHeader("Connection"))
+        assertEquals("close", getReq2.getHeader("Connection"))
+
+        try {
+            httpClient.getJson("/api/ping-fail")
+            fail("Expected GET failure after retries exhausted")
+        } catch (e: PortalApiException) {
+            assertEquals(0, e.statusCode)
+            assertTrue("Expected GET error to prompt Thử lại: ${e.message}", e.message.contains("Thử lại"))
+        }
+        server.takeRequest()
+        server.takeRequest()
+        server.takeRequest()
+
+        try {
+            httpClient.postJson("/api/write-once", JSONObject().put("a", 1))
+            fail("Expected POST failure without auto-retry")
+        } catch (e: PortalApiException) {
+            assertEquals(0, e.statusCode)
+            assertTrue("Expected POST error to prompt Gửi lại: ${e.message}", e.message.contains("Gửi lại"))
+        }
+        server.takeRequest()
+        assertEquals(6, server.requestCount)
+
+        val deferred = async {
+            httpClient.getJson("/api/slow")
+        }
+        delay(120)
+        deferred.cancel()
+        try {
+            deferred.await()
+            fail("Expected CancellationException when coroutine is cancelled")
+        } catch (_: CancellationException) {
+            // Expected cancellation path without false network error banner
+        }
     }
 }

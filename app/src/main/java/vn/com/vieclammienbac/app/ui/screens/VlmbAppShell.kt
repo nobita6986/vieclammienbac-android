@@ -468,7 +468,8 @@ fun VlmbAppShell(
                                 onSelectTheme = onSelectTheme,
                                 onOpenChangePassword = { changePasswordOpen = true },
                                 onSessionExpired = handleSessionExpired,
-                                onLogout = handleLogout
+                                onLogout = handleLogout,
+                                websiteUrl = httpClient.origin
                             )
                         }
                         PortalAppTab.PARTNER_RECRUITMENT -> if (actorSnapshot?.isVendor == true) {

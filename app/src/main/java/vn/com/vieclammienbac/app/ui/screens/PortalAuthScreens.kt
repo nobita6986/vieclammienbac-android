@@ -241,6 +241,8 @@ fun PortalLoginScreen(
                         onClick = {
                             if (loginMode != mode && !busy) {
                                 VlmbHaptics.tick(haptic)
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
                                 loginMode = mode
                                 identifier = ""
                                 password = ""

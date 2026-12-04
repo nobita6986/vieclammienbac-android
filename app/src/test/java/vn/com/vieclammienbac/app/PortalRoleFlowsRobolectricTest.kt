@@ -328,6 +328,9 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("Đang hoạt động", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("ACTIVE", useUnmergedTree = true).assertDoesNotExist()
         composeTestRule.onNodeWithTag("worker_voluntary_password_notice").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_profile_contact_section").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_hotline_02112216999").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("public_contact_hotline_0366060116").assertIsDisplayed()
 
         // Payroll tab -> Chờ triển khai
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").performClick()
@@ -1727,5 +1730,114 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun workerAttendance_historyErrorKeepsPunchButtonInteractiveAndRetriesCleanly() {
+        var historyShouldFail = true
+        val contextJson = """
+            {
+              "ok": true,
+              "today_vn": "2026-12-04",
+              "server_now": "2026-12-04T02:00:00Z",
+              "open_shift": null,
+              "stale_open_shift": null,
+              "eligible_episodes": [
+                {
+                  "entry_id": "ep-hist-1",
+                  "employee_code": "HRP-901",
+                  "project_id": "prj-alpha",
+                  "project_display_name": "Dự án Alpha",
+                  "project_version": 1,
+                  "first_work_date": "2026-12-01",
+                  "location": {
+                    "latitude": 21.0285,
+                    "longitude": 105.8048,
+                    "radius_meters": 200,
+                    "address": "KCN Quế Võ",
+                    "confirmed_at": "2026-12-01T01:00:00Z"
+                  }
+                }
+              ],
+              "ineligible_episodes": [],
+              "selection_required": false,
+              "h_max_hours": 16,
+              "photo_required": false,
+              "gps_policy": {
+                "max_radius_meters": 200,
+                "max_accuracy_meters": 50,
+                "max_gps_age_seconds": 60
+              }
+            }
+        """.trimIndent()
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/attendance/context") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(contextJson)
+                    path.startsWith("/api/worker/attendance/history") -> if (historyShouldFail) {
+                        MockResponse()
+                            .setResponseCode(500)
+                            .setBody("""{"ok":false,"code":"HISTORY_TEMPORARY_DOWN"}""")
+                    } else {
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """{"ok":true,"items":[{"event_id":"ev-recovered","entry_id":"ep-hist-1","punch_type":"CHECK_IN","recorded_at":"2026-12-04T01:15:00Z","shift_business_date":"2026-12-04","project":"Dự án Alpha","has_photo":false}],"pagination":{"page":1,"page_size":20,"has_more":false}}"""
+                            )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "u-worker-hist",
+            displayName = "NLĐ Test",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1, "001199000123")
+        )
+        val fakeLocationProvider = object : AttendanceLocationProvider {
+            override fun isLocationEnabled(context: Context): Boolean = true
+            override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =
+                Result.success(CapturedGpsFix(21.0285, 105.8048, 8.0, "2026-12-04T02:00:00Z"))
+        }
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_ATTENDANCE,
+                    locationProvider = fakeLocationProvider,
+                    bypassRuntimePermissionsInTest = true
+                )
+            }
+        }
+
+        waitUntilOrFail("punch_button_visible_even_when_history_fails") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_punch_button")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_history_retry_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_active_project_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_punch_button").assertIsEnabled()
+        composeTestRule.onNodeWithTag("attendance_history_error_box").assertIsDisplayed()
+
+        historyShouldFail = false
+        composeTestRule.onNodeWithTag("attendance_history_retry_button").performScrollTo().performClick()
+
+        waitUntilOrFail("history_recovered_after_retry") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-recovered")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_history_error_box").assertDoesNotExist()
+        composeTestRule.onNodeWithText("08:15", useUnmergedTree = true).assertIsDisplayed()
     }
 }

@@ -5,8 +5,10 @@ import android.app.Activity
 import android.app.DatePickerDialog
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -58,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -84,6 +87,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -326,6 +332,7 @@ fun WorkerAttendanceScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isRobolectric = remember { Build.FINGERPRINT.equals("robolectric", ignoreCase = true) }
 
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -348,10 +355,13 @@ fun WorkerAttendanceScreen(
     var selectedHistoryDateIso by rememberSaveable { mutableStateOf<String?>(null) }
 
     var loadingContext by remember { mutableStateOf(true) }
+    var loadingHistory by remember { mutableStateOf(false) }
     var loadingMoreHistory by remember { mutableStateOf(false) }
     var contextError by remember { mutableStateOf<String?>(null) }
     var contextForbidden by remember { mutableStateOf(false) }
+    var historyError by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
+    var historyRefreshNonce by remember { mutableIntStateOf(0) }
 
     var punching by remember { mutableStateOf(false) }
     var punchStatusLabel by remember { mutableStateOf("Đang gửi chấm công…") }
@@ -419,11 +429,7 @@ fun WorkerAttendanceScreen(
         contextForbidden = false
         try {
             val ctx = workerService.fetchAttendanceContext()
-            val hist = workerService.fetchAttendanceHistory(1)
             attContext = ctx
-            historyItems = hist.items
-            historyHasMore = hist.hasMore
-            historyPage = 1
             if (selectedEntryId == null || ctx.eligibleEpisodes.none { it.entryId == selectedEntryId }) {
                 selectedEntryId = ctx.openShift?.entryId ?: ctx.eligibleEpisodes.firstOrNull()?.entryId
             }
@@ -441,6 +447,50 @@ fun WorkerAttendanceScreen(
         } finally {
             loadingContext = false
         }
+    }
+
+    LaunchedEffect(workerService, refreshNonce, historyRefreshNonce) {
+        if (workerService == null) {
+            loadingHistory = false
+            return@LaunchedEffect
+        }
+        loadingHistory = true
+        historyError = null
+        try {
+            val hist = workerService.fetchAttendanceHistory(1)
+            historyItems = hist.items
+            historyHasMore = hist.hasMore
+            historyPage = 1
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            historyError = e.message
+        } catch (_: Exception) {
+            historyError = "Không tải được lịch sử chấm công. Vui lòng thử lại."
+        } finally {
+            loadingHistory = false
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, isRobolectric) {
+        if (isRobolectric) {
+            return@DisposableEffect onDispose {}
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (contextError != null) {
+                    refreshNonce++
+                } else if (historyError != null) {
+                    historyRefreshNonce++
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(attContext, gpsRefreshNonce) {
@@ -1336,7 +1386,49 @@ fun WorkerAttendanceScreen(
             onSelectAll = { selectedHistoryDateIso = null }
         )
 
-        if (!loadingContext && displayedHistoryItems.isEmpty() && contextError.isNullOrBlank()) {
+        if (!historyError.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                color = SemanticColors.ErrorBg,
+                border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("attendance_history_error_box")
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = historyError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.ErrorText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { historyRefreshNonce++ },
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier.testTag("attendance_history_retry_button")
+                    ) {
+                        Text("Thử lại")
+                    }
+                }
+            }
+        } else if (loadingHistory && historyItems.isEmpty() && contextError.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Đang tải lịch sử chấm công…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.TextSecondary
+                )
+            }
+        } else if (!loadingContext && displayedHistoryItems.isEmpty() && contextError.isNullOrBlank()) {
             val sel = selectedHistoryDateIso
             Column(
                 modifier = Modifier
@@ -1597,8 +1689,13 @@ private fun VlmbAttendanceWeekStrip(
                                 selectedDateIso ?: safeToday,
                                 safeToday
                             )
+                            val viLocale = Locale.forLanguageTag("vi-VN")
+                            val localizedContext = Configuration(context.resources.configuration).let { cfg ->
+                                cfg.setLocale(viLocale)
+                                context.createConfigurationContext(cfg)
+                            }
                             val dialog = DatePickerDialog(
-                                context,
+                                localizedContext,
                                 { _, year, monthZeroBased, dayOfMonth ->
                                     val picked = String.format(Locale.US, "%04d-%02d-%02d", year, monthZeroBased + 1, dayOfMonth)
                                     val clamped = if (picked > safeToday) safeToday else picked
@@ -1609,6 +1706,8 @@ private fun VlmbAttendanceWeekStrip(
                                 initMonthZero,
                                 initDay
                             )
+                            dialog.setButton(DialogInterface.BUTTON_POSITIVE, "Chọn", dialog)
+                            dialog.setButton(DialogInterface.BUTTON_NEGATIVE, "Hủy", dialog)
                             VlmbAttendanceDateUtils.endOfDayLocalMillis(safeToday)?.let { dialog.datePicker.maxDate = it }
                             dialog.show()
                         }

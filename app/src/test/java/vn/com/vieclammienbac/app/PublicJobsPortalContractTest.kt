@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.CookieJar
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -644,9 +645,9 @@ class PublicJobsPortalContractTest {
         assertEquals("0211 2216999", profile.hotlines[0].display)
         assertEquals("02112216999", profile.hotlines[0].digits)
         assertEquals("tel:02112216999", profile.hotlines[0].telUri)
-        assertEquals("0964 984 866", profile.hotlines[1].display)
-        assertEquals("0964984866", profile.hotlines[1].digits)
-        assertEquals("tel:0964984866", profile.hotlines[1].telUri)
+        assertEquals("0366 060 116", profile.hotlines[1].display)
+        assertEquals("0366060116", profile.hotlines[1].digits)
+        assertEquals("tel:0366060116", profile.hotlines[1].telUri)
         assertEquals("nhanluchrp@gmail.com", profile.email)
         assertEquals("mailto:nhanluchrp@gmail.com", profile.emailMailtoUri)
         assertEquals("https://hrpartner.vn", profile.website)
@@ -754,5 +755,49 @@ class PublicJobsPortalContractTest {
                 it.firstOrNull() == PortalAppTab.JOBS
             }
         )
+    }
+
+    @Test
+    fun publicJobsService_autoRetriesGetOnlyAndNeverRetriesApplyPost() = runBlocking {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val service = PublicJobsPortalService(baseUrl = baseUrl)
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(listEnvelopeJson(sampleJobJson()))
+        )
+
+        val listResult = service.fetchPublicJobs()
+        assertEquals(1, listResult.items.size)
+        val firstGet = server.takeRequest()
+        val retryGet = server.takeRequest()
+        assertNull(firstGet.getHeader("Connection"))
+        assertEquals("close", retryGet.getHeader("Connection"))
+
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"application":{"id":"app-1","status":"NEW","created_at":"2026-12-04T02:00:00Z"},"idempotency_replayed":false}""")
+        )
+
+        try {
+            service.submitQuickApply(
+                slug = "cong-ty-abc-11111111-1111-4111-8111-111111111111",
+                applicantName = "Nguyễn Văn A",
+                applicantPhone = "0366060116"
+            )
+            fail("Expected POST quick apply not to auto-retry on socket error")
+        } catch (e: PublicJobsApiException) {
+            assertEquals(0, e.statusCode)
+            assertEquals("NETWORK_ERROR", e.backendCode)
+        }
+        server.takeRequest()
+        // Consume queued fallback response safely to prove POST only sent 1 request
+        assertEquals(3, server.requestCount)
     }
 }

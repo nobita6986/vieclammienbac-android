@@ -2468,15 +2468,19 @@ private fun CompanyBrandHeaderCard() {
 }
 
 @Composable
-private fun CompanyContactChannelsCard(websiteUrl: String) {
+internal fun CompanyContactChannelsCard(
+    websiteUrl: String = HrpCompanyProfileData.profile.website,
+    sectionTestTag: String = "public_contact_section",
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val profile = HrpCompanyProfileData.profile
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .vlmbCardSurface()
             .padding(16.dp)
-            .testTag("public_contact_section"),
+            .testTag(sectionTestTag),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PublicSectionHeading(title = "Kênh liên hệ trực tiếp")
