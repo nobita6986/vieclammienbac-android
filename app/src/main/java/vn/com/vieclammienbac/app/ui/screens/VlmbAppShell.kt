@@ -158,6 +158,7 @@ fun VlmbAppShell(
     var changePasswordOpen by remember { mutableStateOf(false) }
     var statusBannerError by remember { mutableStateOf<String?>(null) }
     var sessionExpiredNotice by remember { mutableStateOf<String?>(null) }
+    var pendingPostLoginDeepLink by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(authService) {
         if (initialActor != null) {
@@ -173,7 +174,9 @@ fun VlmbAppShell(
             if (restored != null) {
                 currentActor = restored
                 sessionEpoch++
-                activeTab = PortalRouteGuard.defaultLandingTab(restored)
+                if (deepLinkPath.isNullOrBlank()) {
+                    activeTab = PortalRouteGuard.defaultLandingTab(restored)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -191,6 +194,9 @@ fun VlmbAppShell(
         when (val decision = PortalRouteGuard.resolveDeepLink(rawPath, currentActor)) {
             is DeepLinkDecision.OpenTab -> activeTab = decision.tab
             is DeepLinkDecision.Denied -> {
+                if (currentActor == null && decision.fallbackTab == PortalAppTab.LOGIN) {
+                    pendingPostLoginDeepLink = rawPath
+                }
                 statusBannerError = decision.message
                 activeTab = decision.fallbackTab
             }
@@ -202,6 +208,7 @@ fun VlmbAppShell(
         httpClient.cookieJar.clearHost(httpClient.normalizedBaseUrl)
         currentActor = null
         sessionEpoch++
+        pendingPostLoginDeepLink = null
         accountMenuOpen = false
         changePasswordOpen = false
         sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
@@ -214,6 +221,7 @@ fun VlmbAppShell(
             runCatching { authService.logout() }
             currentActor = null
             sessionEpoch++
+            pendingPostLoginDeepLink = null
             accountMenuOpen = false
             changePasswordOpen = false
             sessionExpiredNotice = null
@@ -408,8 +416,23 @@ fun VlmbAppShell(
                                 currentActor = loggedActor
                                 sessionEpoch++
                                 sessionExpiredNotice = null
-                                statusBannerError = null
-                                activeTab = PortalRouteGuard.defaultLandingTab(loggedActor)
+                                val pendingDeepLink = pendingPostLoginDeepLink
+                                pendingPostLoginDeepLink = null
+                                if (pendingDeepLink != null) {
+                                    when (val decision = PortalRouteGuard.resolveDeepLink(pendingDeepLink, loggedActor)) {
+                                        is DeepLinkDecision.OpenTab -> {
+                                            statusBannerError = null
+                                            activeTab = decision.tab
+                                        }
+                                        is DeepLinkDecision.Denied -> {
+                                            statusBannerError = decision.message
+                                            activeTab = decision.fallbackTab
+                                        }
+                                    }
+                                } else {
+                                    statusBannerError = null
+                                    activeTab = PortalRouteGuard.defaultLandingTab(loggedActor)
+                                }
                             },
                             onBrowseJobs = {
                                 statusBannerError = null
@@ -460,7 +483,7 @@ fun VlmbAppShell(
                                 onSessionExpired = handleSessionExpired
                             )
                         }
-                        PortalAppTab.PARTNER_FINANCE -> if (actorSnapshot?.isVendor == true) {
+                        PortalAppTab.PARTNER_FINANCE -> if (actorSnapshot?.isPartner == true) {
                             PartnerFinanceScreen(
                                 partnerService = partnerService,
                                 onSessionExpired = handleSessionExpired

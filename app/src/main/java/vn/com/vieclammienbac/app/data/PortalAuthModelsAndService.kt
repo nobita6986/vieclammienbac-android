@@ -103,6 +103,7 @@ object PortalRouteGuard {
         )
         actor.isCollaborator -> listOf(
             PortalAppTab.JOBS,
+            PortalAppTab.PARTNER_FINANCE,
             PortalAppTab.PARTNER_PROFILE,
             PortalAppTab.INTRO,
             PortalAppTab.CONTACT
@@ -155,8 +156,7 @@ object PortalRouteGuard {
             if (!actor.isPartner) {
                 return DeepLinkDecision.Denied(defaultLandingTab(actor), "Tài khoản NLĐ không có quyền truy cập cổng Đối tác.")
             }
-            val isVendorOnlyRoute = clean.startsWith("/partner/finance") ||
-                clean.startsWith("/partner/recruitment") ||
+            val isVendorOnlyRoute = clean.startsWith("/partner/recruitment") ||
                 clean.startsWith("/partner/workers")
             if (actor.isCollaborator && isVendorOnlyRoute) {
                 return DeepLinkDecision.Denied(

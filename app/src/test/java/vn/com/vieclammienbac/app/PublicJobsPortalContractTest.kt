@@ -730,12 +730,15 @@ class PublicJobsPortalContractTest {
         assertEquals(
             listOf(
                 PortalAppTab.JOBS,
+                PortalAppTab.PARTNER_FINANCE,
                 PortalAppTab.PARTNER_PROFILE,
                 PortalAppTab.INTRO,
                 PortalAppTab.CONTACT
             ),
             collaboratorTabs
         )
+        assertFalse(PortalAppTab.PARTNER_RECRUITMENT in collaboratorTabs)
+        assertFalse(PortalAppTab.PARTNER_WORKERS in collaboratorTabs)
         assertEquals(
             listOf(
                 PortalAppTab.JOBS,

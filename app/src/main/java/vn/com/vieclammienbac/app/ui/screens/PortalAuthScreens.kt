@@ -584,6 +584,7 @@ fun PortalAccountMenuDialog(
                 AccountMenuShortcut(PortalAppTab.PARTNER_PROFILE, "Hồ sơ đối tác", Icons.Default.Badge, "menu_vendor_profile")
             )
             actor.isCollaborator -> listOf(
+                AccountMenuShortcut(PortalAppTab.PARTNER_FINANCE, "Sổ công nợ", Icons.Default.AccountBalanceWallet, "menu_ctv_finance"),
                 AccountMenuShortcut(PortalAppTab.PARTNER_PROFILE, "Hồ sơ của tôi", Icons.Default.Badge, "menu_ctv_profile")
             )
             else -> emptyList()

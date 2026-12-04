@@ -75,13 +75,41 @@ data class PartnerWorkersPage(
     val availableProjects: List<PartnerAvailableProject>
 )
 
+data class PartnerFinancePartnerSummary(
+    val partnerKind: String,
+    val partnerId: String,
+    val displayName: String,
+    val taxType: String? = null
+)
+
+data class PartnerFinanceSafePeriod(
+    val periodId: String,
+    val periodCode: String,
+    val label: String,
+    val startDate: String,
+    val endDate: String,
+    val status: String
+)
+
+data class PartnerFinanceResolvedPeriodWindow(
+    val periodId: String?,
+    val periodCode: String?,
+    val label: String?,
+    val startDate: String,
+    val endDate: String,
+    val status: String?,
+    val month: String?
+)
+
 data class PartnerFinanceSummary(
     val payableMinor: String,
     val subLedgerAdvanceMinor: String,
     val sharedAdvanceBalanceMinor: String,
     val sharedAdvanceMovementCount: Int,
     val subLedgerCount: Int,
-    val hasAnyLedger: Boolean
+    val hasAnyLedger: Boolean,
+    val overduePayableMinor: String? = null,
+    val overdueEntryCount: Int = 0
 )
 
 data class PartnerFinanceSubLedger(
@@ -95,14 +123,18 @@ data class PartnerFinanceSubLedger(
     val payableMinor: String,
     val advanceMinor: String,
     val entryCount: Int,
-    val latestEffectiveDate: String?
+    val latestEffectiveDate: String?,
+    val overduePayableMinor: String? = null,
+    val overdueEntryCount: Int = 0
 )
 
 data class PartnerFinanceOverview(
     val vendorDisplayName: String,
     val summary: PartnerFinanceSummary,
     val subLedgers: List<PartnerFinanceSubLedger>,
-    val availableProjects: List<PartnerAvailableProject>
+    val availableProjects: List<PartnerAvailableProject>,
+    val partner: PartnerFinancePartnerSummary? = null,
+    val periods: List<PartnerFinanceSafePeriod> = emptyList()
 )
 
 data class PartnerFinanceTransactionItem(
@@ -118,7 +150,14 @@ data class PartnerFinanceTransactionItem(
     val amountMinor: String,
     val balanceDeltaMinor: String,
     val balanceAfterMinor: String,
-    val isReversed: Boolean
+    val isReversed: Boolean,
+    val dueDate: String? = null,
+    val referenceDocumentNo: String? = null,
+    val taxType: String? = null,
+    val remainingPayableMinor: String? = null,
+    val dueStatus: String? = null,
+    val overdueDays: Int? = null,
+    val reversedDocumentNo: String? = null
 )
 
 data class PartnerFinanceTransactionsPage(
@@ -126,7 +165,10 @@ data class PartnerFinanceTransactionsPage(
     val pageSize: Int,
     val totalCount: Int,
     val totalPages: Int,
-    val items: List<PartnerFinanceTransactionItem>
+    val items: List<PartnerFinanceTransactionItem>,
+    val month: String? = null,
+    val periodId: String? = null,
+    val dueStatus: String? = null
 )
 
 data class PartnerFinanceMonthlyTotals(
@@ -135,7 +177,9 @@ data class PartnerFinanceMonthlyTotals(
     val paidInMonthMinor: String,
     val advancedInMonthMinor: String,
     val closingPayableMinor: String,
-    val closingAdvanceMinor: String
+    val closingAdvanceMinor: String,
+    val overduePayableMinor: String? = null,
+    val overdueEntryCount: Int = 0
 )
 
 data class PartnerFinanceMonthlyRow(
@@ -148,13 +192,17 @@ data class PartnerFinanceMonthlyRow(
     val paidAndAdvancedInMonthMinor: String,
     val closingBalanceMinor: String,
     val closingDirection: String,
-    val inMonthEntryCount: Int
+    val inMonthEntryCount: Int,
+    val overduePayableMinor: String? = null,
+    val overdueEntryCount: Int = 0
 )
 
 data class PartnerFinanceMonthlyReport(
-    val month: String,
+    val month: String?,
     val totals: PartnerFinanceMonthlyTotals,
-    val rows: List<PartnerFinanceMonthlyRow>
+    val rows: List<PartnerFinanceMonthlyRow>,
+    val partner: PartnerFinancePartnerSummary? = null,
+    val period: PartnerFinanceResolvedPeriodWindow? = null
 )
 
 object PartnerFinanceFormatters {
@@ -200,7 +248,7 @@ object PartnerFinanceFormatters {
 
     fun directionLabel(direction: String): String = when (direction.trim().uppercase(Locale.US)) {
         "PAYABLE" -> "HRP còn phải trả"
-        "ADVANCE" -> "Vendor đang dư ứng"
+        "ADVANCE" -> "Đối tác đang dư ứng"
         else -> "Cân bằng"
     }
 
@@ -211,6 +259,50 @@ object PartnerFinanceFormatters {
         "UNCLASSIFIED" -> "Chưa phân loại"
         else -> code.trim()
     }
+
+    fun taxTypeLabel(taxType: String?): String = when (taxType?.trim()?.uppercase(Locale.US)) {
+        "VAT" -> "Thuế GTGT (VAT)"
+        "TNCN" -> "Thuế TNCN"
+        null, "" -> "Chưa phân loại thuế"
+        else -> taxType.trim()
+    }
+
+    fun dueStatusLabel(dueStatus: String?, overdueDays: Int? = null): String? =
+        when (dueStatus?.trim()?.uppercase(Locale.US)) {
+            "PAID" -> "Đã tất toán"
+            "NO_DUE_DATE" -> "Không có hạn"
+            "UPCOMING" -> "Chưa đến hạn"
+            "DUE_TODAY" -> "Đến hạn hôm nay"
+            "OVERDUE" -> if (overdueDays != null && overdueDays > 0) {
+                "Quá hạn $overdueDays ngày"
+            } else {
+                "Quá hạn"
+            }
+            null, "" -> null
+            else -> dueStatus.trim()
+        }
+
+    fun transactionCategoryLabel(category: String?): String =
+        when (category?.trim()?.uppercase(Locale.US)) {
+            "ALL", null, "" -> "Tất cả loại giao dịch"
+            "OPENING" -> "Số dư đầu kỳ"
+            "OBLIGATION" -> "Phát sinh công nợ"
+            "PAYMENT" -> "Thanh toán"
+            "ADVANCE" -> "Tạm ứng"
+            "OFFSET" -> "Cấn trừ"
+            "REFUND" -> "Hoàn ứng"
+            "ADJUSTMENT" -> "Điều chỉnh"
+            "REVERSAL" -> "Phiếu đảo"
+            else -> category.trim()
+        }
+
+    fun periodStatusLabel(status: String?): String? =
+        when (status?.trim()?.uppercase(Locale.US)) {
+            "OPEN" -> "Đang mở"
+            "CLOSED" -> "Đã khóa sổ"
+            null, "" -> null
+            else -> status.trim()
+        }
 }
 
 class PartnerPortalService(
@@ -347,6 +439,8 @@ class PartnerPortalService(
         val ov = json.optJSONObject("overview")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu tổng quan Sổ công nợ.")
         val sum = ov.optJSONObject("summary") ?: JSONObject()
+        val partner = parsePartnerSummary(ov.optJSONObject("partner"))
+        val periods = parseSafePeriods(ov.optJSONArray("periods"))
         val ledgersArr = ov.optJSONArray("sub_ledgers") ?: JSONArray()
         val ledgers = buildList {
             for (i in 0 until ledgersArr.length()) {
@@ -363,7 +457,9 @@ class PartnerPortalService(
                         payableMinor = o.optString("payable_minor", "0"),
                         advanceMinor = o.optString("advance_minor", "0"),
                         entryCount = o.optInt("entry_count", 0),
-                        latestEffectiveDate = o.optNullableString("latest_effective_date")
+                        latestEffectiveDate = o.optNullableString("latest_effective_date"),
+                        overduePayableMinor = o.optNullableString("overdue_payable_minor"),
+                        overdueEntryCount = o.optInt("overdue_entry_count", 0)
                     )
                 )
             }
@@ -381,18 +477,24 @@ class PartnerPortalService(
                 )
             }
         }
+        val vendorDisplayName = partner?.displayName?.takeIf { it.isNotEmpty() }
+            ?: ov.optJSONObject("vendor")?.optString("display_name", "").orEmpty()
         return PartnerFinanceOverview(
-            vendorDisplayName = ov.optJSONObject("vendor")?.optString("display_name", "") ?: "",
+            vendorDisplayName = vendorDisplayName,
             summary = PartnerFinanceSummary(
                 payableMinor = sum.optString("payable_minor", "0"),
                 subLedgerAdvanceMinor = sum.optString("sub_ledger_advance_minor", "0"),
                 sharedAdvanceBalanceMinor = sum.optString("shared_advance_balance_minor", "0"),
                 sharedAdvanceMovementCount = sum.optInt("shared_advance_movement_count", 0),
                 subLedgerCount = sum.optInt("sub_ledger_count", ledgers.size),
-                hasAnyLedger = sum.optBoolean("has_any_ledger", false)
+                hasAnyLedger = sum.optBoolean("has_any_ledger", false),
+                overduePayableMinor = sum.optNullableString("overdue_payable_minor"),
+                overdueEntryCount = sum.optInt("overdue_entry_count", 0)
             ),
             subLedgers = ledgers,
-            availableProjects = projects
+            availableProjects = projects,
+            partner = partner,
+            periods = periods
         )
     }
 
@@ -402,7 +504,9 @@ class PartnerPortalService(
         month: String? = null,
         category: String = "all",
         page: Int = 1,
-        pageSize: Int = 25
+        pageSize: Int = 25,
+        periodId: String? = null,
+        dueStatus: String? = null
     ): PartnerFinanceTransactionsPage {
         val builder = "https://placeholder.local/api/partner/finance/transactions".toHttpUrlOrNull()!!.newBuilder()
             .addQueryParameter("contract_type", contractType)
@@ -410,10 +514,19 @@ class PartnerPortalService(
             .addQueryParameter("page", page.coerceAtLeast(1).toString())
             .addQueryParameter("page_size", pageSize.coerceIn(1, 100).toString())
         projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("project_id", it) }
-        month?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("month", it) }
+        val cleanPeriodId = periodId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPeriodId != null) {
+            builder.addQueryParameter("period_id", cleanPeriodId)
+        } else {
+            month?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("month", it) }
+        }
+        dueStatus?.trim()?.takeIf { it.isNotEmpty() && !it.equals("all", ignoreCase = true) }?.let {
+            builder.addQueryParameter("due_status", it.uppercase(Locale.US))
+        }
         val json = httpClient.getJson(toRelativePath(builder.build()))
         val tx = json.optJSONObject("transactions")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu danh sách giao dịch công nợ.")
+        val filtersObj = tx.optJSONObject("filters")
         val pg = tx.optJSONObject("pagination") ?: JSONObject()
         val arr = tx.optJSONArray("items") ?: JSONArray()
         val items = buildList {
@@ -433,7 +546,18 @@ class PartnerPortalService(
                         amountMinor = o.optString("amount_minor", "0"),
                         balanceDeltaMinor = o.optString("balance_delta_minor", "0"),
                         balanceAfterMinor = o.optString("balance_after_minor", "0"),
-                        isReversed = o.optBoolean("is_reversed", false)
+                        isReversed = o.optBoolean("is_reversed", false),
+                        dueDate = o.optNullableString("due_date"),
+                        referenceDocumentNo = o.optNullableString("reference_document_no"),
+                        taxType = o.optNullableString("tax_type"),
+                        remainingPayableMinor = o.optNullableString("remaining_payable_minor"),
+                        dueStatus = o.optNullableString("due_status"),
+                        overdueDays = if (o.has("overdue_days") && !o.isNull("overdue_days")) {
+                            o.optInt("overdue_days")
+                        } else {
+                            null
+                        },
+                        reversedDocumentNo = o.optNullableString("reversed_document_no")
                     )
                 )
             }
@@ -443,22 +567,41 @@ class PartnerPortalService(
             pageSize = pg.optInt("page_size", pageSize),
             totalCount = pg.optInt("total_count", items.size),
             totalPages = pg.optInt("total_pages", 1),
-            items = items
+            items = items,
+            month = filtersObj?.optNullableString("month"),
+            periodId = filtersObj?.optNullableString("period_id"),
+            dueStatus = filtersObj?.optNullableString("due_status")
         )
     }
 
     suspend fun fetchFinanceMonthlyReport(
-        month: String,
+        month: String? = PartnerFinanceFormatters.currentYearMonthVn(),
         projectId: String? = null,
-        contractType: String = "all"
+        contractType: String = "all",
+        periodId: String? = null
     ): PartnerFinanceMonthlyReport {
         val builder = "https://placeholder.local/api/partner/finance/monthly".toHttpUrlOrNull()!!.newBuilder()
-            .addQueryParameter("month", month)
             .addQueryParameter("contract_type", contractType)
+        val cleanPeriodId = periodId?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPeriodId != null) {
+            builder.addQueryParameter("period_id", cleanPeriodId)
+        } else {
+            val resolvedMonth = month?.trim()?.takeIf { it.isNotEmpty() }
+                ?: PartnerFinanceFormatters.currentYearMonthVn()
+            builder.addQueryParameter("month", resolvedMonth)
+        }
         projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("project_id", it) }
         val json = httpClient.getJson(toRelativePath(builder.build()))
         val rep = json.optJSONObject("report")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu báo cáo công nợ theo tháng.")
+        val partner = parsePartnerSummary(rep.optJSONObject("partner"))
+        val period = parseResolvedPeriodWindow(rep.optJSONObject("period"))
+        val filtersObj = rep.optJSONObject("filters")
+        val resolvedFilterMonth = if (filtersObj != null && filtersObj.has("month")) {
+            filtersObj.optNullableString("month")
+        } else {
+            month
+        }
         val tot = rep.optJSONObject("totals") ?: JSONObject()
         val rowsArr = rep.optJSONArray("rows") ?: JSONArray()
         val rows = buildList {
@@ -475,22 +618,81 @@ class PartnerPortalService(
                         paidAndAdvancedInMonthMinor = r.optString("paid_and_advanced_in_month_minor", "0"),
                         closingBalanceMinor = r.optString("closing_balance_minor", "0"),
                         closingDirection = r.optString("closing_direction", "BALANCED"),
-                        inMonthEntryCount = r.optInt("in_month_entry_count", 0)
+                        inMonthEntryCount = r.optInt("in_month_entry_count", 0),
+                        overduePayableMinor = r.optNullableString("overdue_payable_minor"),
+                        overdueEntryCount = r.optInt("overdue_entry_count", 0)
                     )
                 )
             }
         }
         return PartnerFinanceMonthlyReport(
-            month = rep.optJSONObject("filters")?.optString("month", month) ?: month,
+            month = resolvedFilterMonth,
             totals = PartnerFinanceMonthlyTotals(
                 subLedgerCount = tot.optInt("sub_ledger_count", rows.size),
                 obligationsInMonthMinor = tot.optString("obligations_in_month_minor", "0"),
                 paidInMonthMinor = tot.optString("paid_in_month_minor", "0"),
                 advancedInMonthMinor = tot.optString("advanced_in_month_minor", "0"),
                 closingPayableMinor = tot.optString("closing_payable_minor", "0"),
-                closingAdvanceMinor = tot.optString("closing_advance_minor", "0")
+                closingAdvanceMinor = tot.optString("closing_advance_minor", "0"),
+                overduePayableMinor = tot.optNullableString("overdue_payable_minor"),
+                overdueEntryCount = tot.optInt("overdue_entry_count", 0)
             ),
-            rows = rows
+            rows = rows,
+            partner = partner,
+            period = period
+        )
+    }
+
+    private fun parsePartnerSummary(obj: JSONObject?): PartnerFinancePartnerSummary? {
+        if (obj == null) return null
+        val partnerKind = obj.optString("partner_kind", "").trim()
+        val partnerId = obj.optString("partner_id", "").trim()
+        if (partnerKind.isEmpty() || partnerId.isEmpty()) return null
+        return PartnerFinancePartnerSummary(
+            partnerKind = partnerKind,
+            partnerId = partnerId,
+            displayName = obj.optString("display_name", "").trim(),
+            taxType = obj.optNullableString("tax_type")
+        )
+    }
+
+    private fun parseSafePeriods(arr: JSONArray?): List<PartnerFinanceSafePeriod> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val periodId = o.optString("period_id", "").trim()
+            val periodCode = o.optString("period_code", "").trim()
+            val label = o.optString("label", "").trim()
+            val startDate = o.optString("start_date", "").trim()
+            val endDate = o.optString("end_date", "").trim()
+            val status = o.optString("status", "").trim()
+            if (periodId.isEmpty() || label.isEmpty()) continue
+            add(
+                PartnerFinanceSafePeriod(
+                    periodId = periodId,
+                    periodCode = periodCode,
+                    label = label,
+                    startDate = startDate,
+                    endDate = endDate,
+                    status = status
+                )
+            )
+        }
+    }
+
+    private fun parseResolvedPeriodWindow(obj: JSONObject?): PartnerFinanceResolvedPeriodWindow? {
+        if (obj == null) return null
+        val startDate = obj.optString("start_date", "").trim()
+        val endDate = obj.optString("end_date", "").trim()
+        if (startDate.isEmpty() || endDate.isEmpty()) return null
+        return PartnerFinanceResolvedPeriodWindow(
+            periodId = obj.optNullableString("period_id"),
+            periodCode = obj.optNullableString("period_code"),
+            label = obj.optNullableString("label"),
+            startDate = startDate,
+            endDate = endDate,
+            status = obj.optNullableString("status"),
+            month = obj.optNullableString("month")
         )
     }
 
