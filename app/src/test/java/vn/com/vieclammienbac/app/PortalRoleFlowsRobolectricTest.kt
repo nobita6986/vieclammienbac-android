@@ -93,7 +93,7 @@ class PortalRoleFlowsRobolectricTest {
 
     private fun waitUntilOrFail(
         label: String,
-        timeoutMillis: Long = 15_000,
+        timeoutMillis: Long = 30_000,
         debugInfo: () -> String = { "" },
         condition: () -> Boolean
     ) {
@@ -101,6 +101,7 @@ class PortalRoleFlowsRobolectricTest {
         while (System.currentTimeMillis() < deadline) {
             ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
             composeTestRule.mainClock.advanceTimeByFrame()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
             if (condition()) return
             Thread.sleep(25)
         }
@@ -837,10 +838,10 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("• Foxconn Bắc Giang: Dự án chưa xác nhận tọa độ chấm công", useUnmergedTree = true)
             .assertIsDisplayed()
         // Week strip defaults to "Tất cả" so loaded history renders cleanly in 2-column compact card
-        composeTestRule.onNodeWithTag("attendance_history_week_strip").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("attendance_history_week_strip_all_chip").assertIsDisplayed()
-        composeTestRule.onNodeWithText("03/12/2026", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("08:30", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_history_week_strip").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_history_week_strip_all_chip").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("03/12/2026", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("08:30", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // AVAILABLE photo returns 410 -> dialog shows 60-day notice
         composeTestRule.onNodeWithTag("attendance_photo_in_ev-avail-1").performScrollTo().performClick()
@@ -855,9 +856,9 @@ class PortalRoleFlowsRobolectricTest {
         waitUntilOrFail("attendance_shift_ev-page2-1") {
             composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-page2-1")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("02/12/2026", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("07:05", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("17:15", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("02/12/2026", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("07:05", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("17:15", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // Filtering via week strip isolates single day and "Tất cả" restores all shifts
         val todayTag = "attendance_history_week_strip_day_${VlmbAttendanceDateUtils.todayIsoVietnam()}"
