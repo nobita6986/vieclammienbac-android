@@ -22,6 +22,8 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
+import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -1318,6 +1320,10 @@ class PortalRoleFlowsRobolectricTest {
         fun buildTxItemJson(
             id: String,
             docNo: String,
+            sourceKind: String = "SUB_LEDGER",
+            ledgerScope: String = "PROJECT_ACCOUNTANT",
+            projectDisplayName: String? = "Luxshare ICT",
+            amountMinor: String = "1000000",
             isReversed: Boolean = false,
             reversedDocNo: String? = null,
             taxType: String? = null,
@@ -1326,6 +1332,7 @@ class PortalRoleFlowsRobolectricTest {
             overdueDays: Int? = null,
             remainingPayableMinor: String? = null
         ): String {
+            val projectField = projectDisplayName?.let { "\"$it\"" } ?: "null"
             val revField = reversedDocNo?.let { "\"$it\"" } ?: "null"
             val taxField = taxType?.let { "\"$it\"" } ?: "null"
             val dueDateField = dueDate?.let { "\"$it\"" } ?: "null"
@@ -1335,17 +1342,17 @@ class PortalRoleFlowsRobolectricTest {
             return """
                 {
                   "transaction_id": "$id",
-                  "source_kind": "LEDGER",
-                  "ledger_scope": "PROJECT",
+                  "source_kind": "$sourceKind",
+                  "ledger_scope": "$ledgerScope",
                   "effective_date": "2026-12-03",
                   "document_no": "$docNo",
-                  "project_display_name": "Luxshare ICT",
+                  "project_display_name": $projectField,
                   "contract_type": "SEASONAL",
                   "transaction_type": "OBLIGATION",
                   "transaction_category": "OBLIGATION",
-                  "amount_minor": "1000000",
-                  "balance_delta_minor": "1000000",
-                  "balance_after_minor": "1000000",
+                  "amount_minor": "$amountMinor",
+                  "balance_delta_minor": "$amountMinor",
+                  "balance_after_minor": "$amountMinor",
                   "is_reversed": $isReversed,
                   "due_date": $dueDateField,
                   "reference_document_no": null,
@@ -1359,10 +1366,12 @@ class PortalRoleFlowsRobolectricTest {
         }
 
         val page1Items = (1..25).joinToString(",") { idx ->
-            if (idx == 1) {
-                buildTxItemJson(
+            when (idx) {
+                1 -> buildTxItemJson(
                     id = "tx-1",
                     docNo = "CN-001",
+                    sourceKind = "SUB_LEDGER",
+                    ledgerScope = "PROJECT_ACCOUNTANT",
                     isReversed = true,
                     reversedDocNo = "CN-ORIG-01",
                     taxType = "VAT",
@@ -1371,8 +1380,20 @@ class PortalRoleFlowsRobolectricTest {
                     overdueDays = 13,
                     remainingPayableMinor = "4500000"
                 )
-            } else {
-                buildTxItemJson(id = "tx-$idx", docNo = "CN-${idx.toString().padStart(3, '0')}")
+                2 -> buildTxItemJson(
+                    id = "tx-2",
+                    docNo = "TU-002",
+                    sourceKind = "SHARED_ADVANCE",
+                    ledgerScope = "SHARED_ADVANCE",
+                    projectDisplayName = null,
+                    amountMinor = "5000000000",
+                    taxType = null,
+                    dueDate = null,
+                    dueStatus = "NO_DUE_DATE",
+                    overdueDays = null,
+                    remainingPayableMinor = null
+                )
+                else -> buildTxItemJson(id = "tx-$idx", docNo = "CN-${idx.toString().padStart(3, '0')}")
             }
         }
         val page2Items = (26..30).joinToString(",") { idx ->
@@ -1551,7 +1572,7 @@ class PortalRoleFlowsRobolectricTest {
                                   }
                                 ],
                                 "summary": {
-                                  "payable_minor": "10000000",
+                                  "payable_minor": "5000000000",
                                   "sub_ledger_advance_minor": "0",
                                   "shared_advance_balance_minor": "0",
                                   "shared_advance_movement_count": 0,
@@ -1560,7 +1581,21 @@ class PortalRoleFlowsRobolectricTest {
                                   "overdue_payable_minor": "4500000",
                                   "overdue_entry_count": 2
                                 },
-                                "sub_ledgers": [],
+                                "sub_ledgers": [
+                                  {
+                                    "book_key": "LEGACY:UNALLOCATED",
+                                    "ledger_scope": "LEGACY_UNALLOCATED",
+                                    "project_id": "",
+                                    "project_display_name": null,
+                                    "contract_type": "UNCLASSIFIED",
+                                    "current_balance_minor": "5000000000",
+                                    "balance_direction": "PAYABLE",
+                                    "payable_minor": "5000000000",
+                                    "advance_minor": "0",
+                                    "entry_count": 2,
+                                    "latest_effective_date": "2026-12-03"
+                                  }
+                                ],
                                 "available_projects": []
                               }
                             }
@@ -1595,8 +1630,11 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("Loại thuế", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Thuế GTGT (VAT)", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Nợ quá hạn", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sổ chưa phân bổ dự án", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("5.000.000.000 ₫", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("LEGACY_UNALLOCATED", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
-        // Tab 1: Transactions -> page 1 (25 items), reversed badge, tax/due/overdue fields, then pagination to page 2 (30 items)
+        // Tab 1: Transactions -> page 1 (25 items), reversed badge, tax/due/overdue fields, SHARED_ADVANCE + nullable fields, then pagination to page 2 (30 items)
         composeTestRule.onNodeWithTag("partner_finance_tab_transactions").performClick()
         waitUntilOrFail("finance_tx_page1_loaded") {
             composeTestRule.onAllNodes(hasTestTag("partner_finance_tx_card_tx-1")).fetchSemanticsNodes().isNotEmpty()
@@ -1611,6 +1649,19 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("Nợ quá hạn", useUnmergedTree = true).assertIsDisplayed()
 
         val verticalListMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("partner_finance_tx_card_tx-2"))
+        composeTestRule.onNodeWithText("Dư ứng chung", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            "Expected filter chip + tx-2 NO_DUE_DATE badge to render 'Không có hạn'",
+            composeTestRule.onAllNodesWithText("Không có hạn", useUnmergedTree = true).fetchSemanticsNodes().size >= 2
+        )
+        composeTestRule.onNodeWithText("5.000.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("SHARED_ADVANCE", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("SUB_LEDGER", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("PROJECT_ACCOUNTANT", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("NO_DUE_DATE", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
         composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("partner_finance_tx_load_more"))
         composeTestRule.onNodeWithTag("partner_finance_tx_load_more").performClick()
 
@@ -1654,6 +1705,7 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onAllNodesWithText("Nợ quá hạn", useUnmergedTree = true).onFirst().assertIsDisplayed()
         composeTestRule.onNodeWithText("Cuối kỳ (HRP còn phải trả)", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Cuối kỳ (Đối tác đang dư ứng)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Cuối kỳ đối tác dư ứng", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeTestRule.onAllNodesWithText("PAYABLE", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeTestRule.onAllNodesWithText("Vendor đang dư ứng", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
@@ -1839,5 +1891,582 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithTag("attendance_history_error_box").assertDoesNotExist()
         composeTestRule.onNodeWithText("08:15", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun workerChangePassword_handles401InvalidCurrent422WeakAndClearsMustChangeNoticeWithoutRelogin() {
+        var attempt = 0
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/profile" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "profile": {
+                                "worker_account_id": "wa-cpw-1",
+                                "worker_id": "33333333-3333-4333-8333-333333333333",
+                                "worker_code": "NLD-0001234",
+                                "app_user_id": "w-cpw-1",
+                                "display_name": "Nguyễn Văn An",
+                                "cccd_masked": "********0123",
+                                "cccd_last4": "0123",
+                                "account_state": "ACTIVE",
+                                "activated_at": "2026-12-01T08:00:00Z",
+                                "must_change_password": true,
+                                "password_changed_at": null,
+                                "verified_episode_count": 1,
+                                "version": 1
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/auth/change-password" && request.method == "POST" -> {
+                        attempt++
+                        when (attempt) {
+                            1 -> MockResponse()
+                                .setResponseCode(401)
+                                .setBody("""{"ok":false,"code":"AUTH_INVALID_CURRENT_PASSWORD"}""")
+                            2 -> MockResponse()
+                                .setResponseCode(422)
+                                .setBody("""{"ok":false,"code":"AUTH_PASSWORD_TOO_WEAK"}""")
+                            else -> MockResponse()
+                                .setResponseCode(200)
+                                .setBody("""{"ok":true}""")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "w-cpw-1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", true, 1, "001199000123")
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_PROFILE
+                )
+            }
+        }
+
+        waitUntilOrFail("worker_profile_notice_visible") {
+            composeTestRule.onAllNodes(hasTestTag("worker_voluntary_password_notice")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_change_password_button").performScrollTo().performClick()
+        waitUntilOrFail("change_password_dialog_open") {
+            composeTestRule.onAllNodes(hasTestTag("change_password_dialog")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 1) 401 AUTH_INVALID_CURRENT_PASSWORD -> stays logged in & displays Vietnamese error
+        composeTestRule.onNodeWithTag("change_password_current_input").performTextReplacement("wrongpw")
+        composeTestRule.onNodeWithTag("change_password_new_input").performTextReplacement("StrongPass#2026")
+        composeTestRule.onNodeWithTag("change_password_confirm_input").performTextReplacement("StrongPass#2026")
+        composeTestRule.onNodeWithTag("change_password_submit_button").performClick()
+
+        waitUntilOrFail("change_pw_401_error") {
+            attempt >= 1 &&
+                composeTestRule.onAllNodes(hasTestTag("change_password_error_box")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("portal_login_screen").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("change_password_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Mật khẩu hiện tại chưa chính xác.", useUnmergedTree = true).assertIsDisplayed()
+
+        // 2) 422 AUTH_PASSWORD_TOO_WEAK -> displays weak password message
+        composeTestRule.onNodeWithTag("change_password_current_input").performTextReplacement("hrp12345")
+        composeTestRule.onNodeWithTag("change_password_new_input").performTextReplacement("hrp12345")
+        composeTestRule.onNodeWithTag("change_password_confirm_input").performTextReplacement("hrp12345")
+        composeTestRule.onNodeWithTag("change_password_submit_button").performClick()
+
+        waitUntilOrFail("change_pw_422_error") {
+            attempt >= 2 &&
+                composeTestRule.onAllNodesWithText(
+                    "Mật khẩu mới cần tối thiểu 8 ký tự và không được trùng mật khẩu mặc định.",
+                    useUnmergedTree = true
+                ).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // 3) 200 {ok:true} -> clears mustChangePassword notice without re-login
+        composeTestRule.onNodeWithTag("change_password_new_input").performTextReplacement("StrongPass#2026")
+        composeTestRule.onNodeWithTag("change_password_confirm_input").performTextReplacement("StrongPass#2026")
+        composeTestRule.onNodeWithTag("change_password_submit_button").performClick()
+
+        waitUntilOrFail("change_pw_200_success") {
+            attempt >= 3 &&
+                composeTestRule.onAllNodes(hasTestTag("change_password_success_box")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("change_password_close_button").performClick()
+        waitUntilOrFail("change_pw_notice_cleared") {
+            composeTestRule.onAllNodes(hasTestTag("change_password_dialog")).fetchSemanticsNodes().isEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("worker_voluntary_password_notice")).fetchSemanticsNodes().isEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_profile_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_voluntary_password_notice").assertDoesNotExist()
+    }
+
+    @Test
+    fun workerProfileZeroEpisodes_displaysWorkerCodeAnd401OnEpisodesWipesToLogin() {
+        var episodesCallCount = 0
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/profile" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "profile": {
+                                "worker_account_id": "wa-0",
+                                "worker_id": "44444444-4444-4444-8444-444444444444",
+                                "worker_code": "NLD-0001234",
+                                "app_user_id": "w-0",
+                                "display_name": "Lê Thị Hoa",
+                                "cccd_masked": "********0888",
+                                "cccd_last4": "0888",
+                                "account_state": "ACTIVE",
+                                "activated_at": "2026-12-01T08:00:00Z",
+                                "must_change_password": false,
+                                "password_changed_at": null,
+                                "verified_episode_count": 0,
+                                "version": 1
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/episodes") -> {
+                        episodesCallCount++
+                        if (episodesCallCount == 1) {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setBody("""{"ok":true,"worker_account_id":"wa-0","page":1,"page_size":25,"total":0,"episodes":[]}""")
+                        } else {
+                            MockResponse()
+                                .setResponseCode(401)
+                                .setBody("""{"ok":false,"code":"UNAUTHENTICATED"}""")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val jar = HostScopedCookieJar(cipher = testCipher())
+        jar.saveFromResponse(
+            "$baseUrl/api/auth/login".toHttpUrl(),
+            listOf(
+                Cookie.Builder()
+                    .name("vlmb_sid")
+                    .value("worker-0-session")
+                    .domain("127.0.0.1")
+                    .path("/")
+                    .expiresAt(System.currentTimeMillis() + 3_600_000L)
+                    .httpOnly()
+                    .build()
+            )
+        )
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = jar))
+        val worker = PortalActor(
+            appUserId = "w-0",
+            displayName = "Lê Thị Hoa",
+            workerAccount = WorkerAccountInfo("********0888", "0888", "ACTIVE", false, 0, "001199000888")
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_PROFILE
+                )
+            }
+        }
+
+        waitUntilOrFail("worker_zero_profile_loaded") {
+            composeTestRule.onAllNodesWithText("NLD-0001234", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("NLD-0001234", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("0 đợt làm việc", useUnmergedTree = true).assertIsDisplayed()
+
+        // Episodes tab -> 0 episodes empty message
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").performClick()
+        waitUntilOrFail("worker_zero_episodes_empty_shown") {
+            episodesCallCount >= 1 &&
+                composeTestRule.onAllNodesWithText(
+                    "Chưa có lịch sử đợt làm việc nào được liên kết.",
+                    useUnmergedTree = true
+                ).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Chưa có lịch sử đợt làm việc nào được liên kết.", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Subsequent 401 UNAUTHENTICATED on /api/worker/episodes -> wipes session cookies & returns to Login
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
+        waitUntilOrFail("back_on_worker_profile") {
+            composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").performClick()
+        waitUntilOrFail("worker_episodes_401_to_login") {
+            episodesCallCount >= 2 &&
+                composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("401 UNAUTHENTICATED must wipe stored session cookies", jar.loadForRequest("$baseUrl/api/worker/episodes".toHttpUrl()).isEmpty())
+        composeTestRule.onNodeWithText("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.", useUnmergedTree = true)
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun workerEpisodes_paginationOver25MultiProjectAndNullSafeDetail() {
+        val requestedPaths = CopyOnWriteArrayList<String>()
+
+        fun episodeJson(
+            index: Int,
+            entryId: String,
+            projectName: String,
+            status: String,
+            firstWorkDate: String,
+            leaveDate: String?
+        ): String {
+            val leaveField = leaveDate?.let { "\"$it\"" } ?: "null"
+            return """
+                {
+                  "entry_id": "$entryId",
+                  "link_id": "lk-$index",
+                  "employee_code": "HRP-${index.toString().padStart(3, '0')}",
+                  "project_id": "prj-$index",
+                  "project_name": "$projectName",
+                  "first_work_date": "$firstWorkDate",
+                  "labor_type": "THOI_VU",
+                  "labor_type_display": "Thời vụ",
+                  "provider_type": "INTERNAL",
+                  "employment_status": "$status",
+                  "employment_status_effective_date": "${leaveDate ?: firstWorkDate}",
+                  "leave_date": $leaveField,
+                  "verified_at": "2026-12-01T08:00:00Z",
+                  "entry_version": 1
+                }
+            """.trimIndent()
+        }
+
+        val page1Episodes = (1..25).joinToString(",") { idx ->
+            when (idx) {
+                1 -> episodeJson(1, "ep-1", "Luxshare ICT", "ON", "2026-10-01", null)
+                2 -> episodeJson(2, "ep-2", "Foxconn Bắc Giang", "OFF", "2026-09-01", "2026-11-20")
+                else -> episodeJson(idx, "ep-$idx", "Dự án $idx", "ON", "2026-08-01", null)
+            }
+        }
+        val page2Episodes = (26..27).joinToString(",") { idx ->
+            episodeJson(idx, "ep-$idx", "Dự án $idx", "OFF", "2026-07-01", "2026-07-31")
+        }
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                requestedPaths.add(path)
+                return when {
+                    path.startsWith("/api/worker/episodes/ep-1") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "episode": {
+                                "worker_account_id": "wa-ep-1",
+                                "entry_id": "ep-1",
+                                "link_id": "lk-1",
+                                "verified_at": "2026-12-01T08:00:00Z",
+                                "employee_code": "HRP-001",
+                                "project_id": "prj-1",
+                                "project_name": "Luxshare ICT",
+                                "first_work_date": "2026-10-01",
+                                "labor_type_display": "Thời vụ",
+                                "provider_type": "INTERNAL",
+                                "recruiter_name": null,
+                                "employment_status": "ON",
+                                "employment_status_effective_date": "2026-10-01",
+                                "leave_date": null,
+                                "display_name": "Nguyễn Văn An",
+                                "gender": null,
+                                "date_of_birth": null,
+                                "cccd_masked": "********0123",
+                                "address_masked": null,
+                                "phone_masked": null,
+                                "employment_status_history": [
+                                  {
+                                    "event_id": "ev-on",
+                                    "status": "ON",
+                                    "effective_date": "2026-10-01",
+                                    "leave_date": null,
+                                    "version": 1,
+                                    "applied_at": "2026-10-01T02:00:00Z"
+                                  },
+                                  {
+                                    "event_id": "ev-off",
+                                    "status": "OFF",
+                                    "effective_date": "2026-11-20",
+                                    "leave_date": "2026-11-20",
+                                    "version": 2,
+                                    "applied_at": "2026-11-20T08:00:00Z"
+                                  }
+                                ]
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/episodes/ep-2") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "episode": {
+                                "worker_account_id": "wa-ep-1",
+                                "entry_id": "ep-2",
+                                "link_id": "lk-2",
+                                "verified_at": "2026-12-01T08:00:00Z",
+                                "employee_code": "HRP-002",
+                                "project_id": "prj-2",
+                                "project_name": "Foxconn Bắc Giang",
+                                "first_work_date": "2026-09-01",
+                                "labor_type_display": "Thời vụ",
+                                "provider_type": "INTERNAL",
+                                "recruiter_name": null,
+                                "employment_status": "OFF",
+                                "employment_status_effective_date": "2026-11-20",
+                                "leave_date": "2026-11-20",
+                                "display_name": "Nguyễn Văn An",
+                                "gender": null,
+                                "date_of_birth": "",
+                                "cccd_masked": "********0123",
+                                "address_masked": null,
+                                "phone_masked": null,
+                                "employment_status_history": [
+                                  {
+                                    "event_id": "ev-2-on",
+                                    "status": "ON",
+                                    "effective_date": "2026-09-01",
+                                    "leave_date": null,
+                                    "version": 1,
+                                    "applied_at": "2026-09-01T02:00:00Z"
+                                  }
+                                ]
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/episodes?page=2&page_size=25" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"worker_account_id":"wa-ep-1","page":2,"page_size":25,"total":27,"episodes":[$page2Episodes]}""")
+                    path.startsWith("/api/worker/episodes") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"worker_account_id":"wa-ep-1","page":1,"page_size":25,"total":27,"episodes":[$page1Episodes]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "w-ep-1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 27, "001199000123")
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_EPISODES
+                )
+            }
+        }
+
+        waitUntilOrFail("worker_episodes_page1_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("worker_episode_ep-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Tổng cộng 27 đợt", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Luxshare ICT", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Đang làm", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Foxconn Bắc Giang", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đã nghỉ", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ngày nghỉ việc: 20/11/2026", useUnmergedTree = true).assertIsDisplayed()
+
+        // Open episode 1 detail (date_of_birth: null, gender: null, phone_masked: null, address_masked: null)
+        composeTestRule.onNodeWithTag("worker_episode_ep-1").performClick()
+        waitUntilOrFail("worker_episode_ep1_detail_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("worker_episode_detail_dialog")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("Chưa cập nhật", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Chưa cập nhật", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("• Đang làm (01/10/2026)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("• Đã nghỉ (20/11/2026)", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        composeTestRule.onNodeWithText("Đóng").performClick()
+        composeTestRule.waitForIdle()
+
+        // Open episode 2 detail (date_of_birth: "", leave_date: 2026-11-20)
+        composeTestRule.onNodeWithTag("worker_episode_ep-2").performClick()
+        waitUntilOrFail("worker_episode_ep2_detail_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("worker_episode_detail_dialog")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("Chưa cập nhật", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Chưa cập nhật", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("20/11/2026", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        composeTestRule.onNodeWithText("Đóng").performClick()
+        composeTestRule.waitForIdle()
+
+        // Pagination >25 -> click "Tải thêm đợt làm việc" -> fetches ?page=2&page_size=25 -> shows items 26..27
+        val verticalListMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("worker_episodes_load_more"))
+        composeTestRule.onNodeWithText("Tải thêm đợt làm việc", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_episodes_load_more").performClick()
+
+        waitUntilOrFail("worker_episodes_page2_loaded", debugInfo = { "requestedPaths=$requestedPaths" }) {
+            requestedPaths.any { it == "/api/worker/episodes?page=2&page_size=25" } &&
+                composeTestRule.onAllNodes(hasTestTag("worker_episodes_load_more")).fetchSemanticsNodes().isEmpty()
+        }
+        composeTestRule.onNode(verticalListMatcher).performScrollToNode(hasTestTag("worker_episode_ep-27"))
+        composeTestRule.onNodeWithTag("worker_episode_ep-26").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_episode_ep-27").assertIsDisplayed()
+    }
+
+    @Test
+    fun partnerFinance_emptyLedgerTabRetryAndNetAdvanceMonthlyReport() {
+        var overviewAttempts = 0
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/partner/finance/monthly") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "report": {
+                                "filters": {"month": null, "period_id": null, "project_id": null, "contract_type": "all"},
+                                "partner": {"partner_kind": "VENDOR", "partner_id": "v-adv", "display_name": "VD Dư Ứng", "tax_type": null},
+                                "totals": {
+                                  "sub_ledger_count": 0,
+                                  "obligations_in_month_minor": "0",
+                                  "paid_in_month_minor": "0",
+                                  "advanced_in_month_minor": "5000000000",
+                                  "closing_payable_minor": "0",
+                                  "closing_advance_minor": "5000000000"
+                                },
+                                "rows": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/partner/finance") -> {
+                        overviewAttempts++
+                        if (overviewAttempts == 1) {
+                            MockResponse()
+                                .setResponseCode(503)
+                                .setBody("""{"ok":false,"code":"PARTNER_FINANCE_UNAVAILABLE"}""")
+                        } else {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setBody(
+                                    """
+                                    {
+                                      "ok": true,
+                                      "overview": {
+                                        "authorization_date": "2026-12-08",
+                                        "partner": {"partner_kind": "VENDOR", "partner_id": "v-adv", "display_name": "VD Dư Ứng", "tax_type": null},
+                                        "periods": [],
+                                        "summary": {
+                                          "payable_minor": "0",
+                                          "sub_ledger_advance_minor": "0",
+                                          "shared_advance_balance_minor": "5000000000",
+                                          "shared_advance_movement_count": 1,
+                                          "sub_ledger_count": 0,
+                                          "has_any_ledger": false
+                                        },
+                                        "sub_ledgers": [],
+                                        "available_projects": []
+                                      }
+                                    }
+                                    """.trimIndent()
+                                )
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val vendor = PortalActor(
+            appUserId = "v-adv",
+            displayName = "VD Dư Ứng",
+            partnerAccount = PartnerAccountInfo("VENDOR", "vd.adv", "ACTIVE", false)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = vendor,
+                    initialTab = PortalAppTab.PARTNER_FINANCE
+                )
+            }
+        }
+
+        // Initial error shows retry button "Thử lại" -> click recovers Overview empty-ledger card
+        waitUntilOrFail("finance_overview_retry_visible") {
+            overviewAttempts >= 1 &&
+                composeTestRule.onAllNodes(hasTestTag("partner_finance_retry_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("partner_finance_error_box").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Thử lại", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("partner_finance_retry_button").performClick()
+
+        waitUntilOrFail("finance_overview_empty_ledger_recovered") {
+            overviewAttempts >= 2 &&
+                composeTestRule.onAllNodes(hasTestTag("partner_finance_overview_empty")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("partner_finance_error_box").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Chưa có sổ công nợ", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("5.000.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
+
+        // Monthly report with net advance (closing_advance_minor > 0) and filters.month: null
+        composeTestRule.onNodeWithTag("partner_finance_tab_report").performClick()
+        waitUntilOrFail("finance_monthly_net_advance_loaded") {
+            composeTestRule.onAllNodesWithText("Cuối kỳ đối tác dư ứng", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Cuối kỳ đối tác dư ứng", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("5.000.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 }

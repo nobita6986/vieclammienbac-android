@@ -665,7 +665,7 @@ class PortalAuthAndServicesContractTest {
                         "sub_ledgers": [
                           {
                             "book_key": "PRJ_LUX:SEASONAL",
-                            "ledger_scope": "PROJECT",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
                             "project_id": "PRJ_LUX",
                             "project_display_name": "Luxshare ICT",
                             "contract_type": "SEASONAL",
@@ -708,7 +708,7 @@ class PortalAuthAndServicesContractTest {
                         "sub_ledgers": [
                           {
                             "book_key": "PRJ_1:OFFICIAL",
-                            "ledger_scope": "PROJECT",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
                             "project_id": "PRJ_1",
                             "project_display_name": "Foxconn",
                             "contract_type": "OFFICIAL",
@@ -777,8 +777,8 @@ class PortalAuthAndServicesContractTest {
                         "items": [
                           {
                             "transaction_id": "tx-rev-1",
-                            "source_kind": "LEDGER",
-                            "ledger_scope": "PROJECT",
+                            "source_kind": "SUB_LEDGER",
+                            "ledger_scope": "PROJECT_ACCOUNTANT",
                             "effective_date": "2026-12-01",
                             "document_no": "CN-2026-009",
                             "project_display_name": "Luxshare ICT",
@@ -1002,6 +1002,165 @@ class PortalAuthAndServicesContractTest {
         assertEquals("Đã khóa sổ", PartnerFinanceFormatters.periodStatusLabel("CLOSED"))
         assertEquals("Phát sinh công nợ", PartnerFinanceFormatters.transactionCategoryLabel("OBLIGATION"))
         assertEquals("Phiếu đảo", PartnerFinanceFormatters.transactionCategoryLabel("REVERSAL"))
+
+        assertEquals("Dư ứng chung", PartnerFinanceFormatters.ledgerScopeLabel("SHARED_ADVANCE"))
+        assertEquals("Sổ chưa phân bổ dự án", PartnerFinanceFormatters.ledgerScopeLabel("LEGACY_UNALLOCATED"))
+        assertEquals("Sổ theo dự án", PartnerFinanceFormatters.ledgerScopeLabel("PROJECT_ACCOUNTANT"))
+        assertEquals("5.000.000.000 ₫", PartnerFinanceFormatters.formatVndMinor("5000000000"))
+        assertTrue(PartnerFinanceFormatters.isPositiveMinor("5000000000"))
+        assertFalse(PartnerFinanceFormatters.isPositiveMinor("0"))
+    }
+
+    @Test
+    fun mapPortalHttpError_keepsInvalidCurrentPasswordAuthenticatedAndMapsWeakPassword() {
+        val invalidCurrentPw = PortalHttpClient.mapPortalHttpError(
+            401,
+            """{"ok":false,"code":"AUTH_INVALID_CURRENT_PASSWORD"}"""
+        )
+        assertFalse("Wrong current password must NOT expire session", invalidCurrentPw.isSessionExpired)
+        assertEquals("Mật khẩu hiện tại chưa chính xác.", invalidCurrentPw.message)
+
+        val invalidCredentials = PortalHttpClient.mapPortalHttpError(
+            401,
+            """{"ok":false,"code":"AUTH_INVALID_CREDENTIALS"}"""
+        )
+        assertFalse(invalidCredentials.isSessionExpired)
+
+        val weakPw = PortalHttpClient.mapPortalHttpError(
+            422,
+            """{"ok":false,"code":"AUTH_PASSWORD_TOO_WEAK"}"""
+        )
+        assertFalse(weakPw.isSessionExpired)
+        assertEquals(
+            "Mật khẩu mới cần tối thiểu 8 ký tự và không được trùng mật khẩu mặc định.",
+            weakPw.message
+        )
+
+        val unauth1 = PortalHttpClient.mapPortalHttpError(401, """{"ok":false,"code":"AUTH_UNAUTHENTICATED"}""")
+        val unauth2 = PortalHttpClient.mapPortalHttpError(401, """{"ok":false,"code":"UNAUTHENTICATED"}""")
+        assertTrue(unauth1.isSessionExpired)
+        assertTrue(unauth2.isSessionExpired)
+    }
+
+    @Test
+    fun workerProfileAndEpisodes_parsesWorkerCodeZeroEpisodesAndNullEpisodeDetailFields() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "profile": {
+                        "worker_account_id": "wa-zero-1",
+                        "worker_id": "22222222-2222-4222-8222-222222222222",
+                        "worker_code": "NLD-0001234",
+                        "app_user_id": "w-zero-1",
+                        "display_name": "Trần Văn Bình",
+                        "cccd_masked": "********0456",
+                        "cccd_last4": "0456",
+                        "account_state": "ACTIVE",
+                        "activated_at": "2026-12-01T08:00:00Z",
+                        "must_change_password": false,
+                        "password_changed_at": null,
+                        "verified_episode_count": 0,
+                        "version": 1
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "worker_account_id": "wa-zero-1",
+                      "page": 1,
+                      "page_size": 25,
+                      "total": 0,
+                      "episodes": []
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody(
+                    """
+                    {
+                      "ok": true,
+                      "episode": {
+                        "worker_account_id": "wa-zero-1",
+                        "entry_id": "ep-null-1",
+                        "link_id": "lk-1",
+                        "verified_at": "2026-12-01T08:00:00Z",
+                        "employee_code": "HRP-007",
+                        "project_id": "prj-1",
+                        "project_name": "Luxshare ICT",
+                        "first_work_date": "2026-11-01",
+                        "labor_type_display": "Thời vụ",
+                        "provider_type": "INTERNAL",
+                        "recruiter_name": null,
+                        "employment_status": "OFF",
+                        "employment_status_effective_date": "2026-11-20",
+                        "leave_date": "2026-11-20",
+                        "display_name": "Trần Văn Bình",
+                        "gender": null,
+                        "date_of_birth": "",
+                        "cccd_masked": "********0456",
+                        "address_masked": null,
+                        "phone_masked": null,
+                        "employment_status_history": [
+                          {
+                            "event_id": "ev-1",
+                            "status": "ON",
+                            "effective_date": "2026-11-01",
+                            "leave_date": null,
+                            "version": 1,
+                            "applied_at": "2026-11-01T01:00:00Z"
+                          },
+                          {
+                            "event_id": "ev-2",
+                            "status": "OFF",
+                            "effective_date": "2026-11-20",
+                            "leave_date": "2026-11-20",
+                            "version": 2,
+                            "applied_at": "2026-11-20T09:00:00Z"
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = WorkerPortalService(httpClient)
+
+        val profile = service.fetchProfile()
+        assertEquals("22222222-2222-4222-8222-222222222222", profile.workerId)
+        assertEquals("NLD-0001234", profile.workerCode)
+        assertEquals(0, profile.verifiedEpisodeCount)
+
+        val emptyEpisodes = service.fetchEpisodes(page = 1, pageSize = 25)
+        assertEquals(0, emptyEpisodes.total)
+        assertTrue(emptyEpisodes.episodes.isEmpty())
+
+        val detail = service.fetchEpisodeDetail("ep-null-1")
+        assertNull(detail.dateOfBirth)
+        assertNull(detail.gender)
+        assertNull(detail.phoneMasked)
+        assertNull(detail.addressMasked)
+        assertEquals("2026-11-20", detail.leaveDate)
+        assertEquals(2, detail.employmentStatusHistory.size)
     }
 
     @Test
