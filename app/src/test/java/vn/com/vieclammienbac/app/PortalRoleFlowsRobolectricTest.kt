@@ -1969,10 +1969,18 @@ class PortalRoleFlowsRobolectricTest {
         waitUntilOrFail("worker_profile_notice_visible") {
             composeTestRule.onAllNodes(hasTestTag("worker_voluntary_password_notice")).fetchSemanticsNodes().isNotEmpty()
         }
+        assertTrue(
+            composeTestRule.onAllNodesWithText("tự nguyện", substring = true, ignoreCase = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeTestRule.onNodeWithTag("worker_change_password_button").performScrollTo().performClick()
         waitUntilOrFail("change_password_dialog_open") {
             composeTestRule.onAllNodes(hasTestTag("change_password_dialog")).fetchSemanticsNodes().isNotEmpty()
         }
+        assertTrue(
+            composeTestRule.onAllNodesWithText("tự nguyện", substring = true, ignoreCase = true, useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
 
         // 1) 401 AUTH_INVALID_CURRENT_PASSWORD -> stays logged in & displays Vietnamese error
         composeTestRule.onNodeWithTag("change_password_current_input").performTextReplacement("wrongpw")
@@ -2253,7 +2261,7 @@ class PortalRoleFlowsRobolectricTest {
                                 "employment_status_effective_date": "2026-11-20",
                                 "leave_date": "2026-11-20",
                                 "display_name": "Nguyễn Văn An",
-                                "gender": null,
+                                "gender": "FEMALE",
                                 "date_of_birth": "",
                                 "cccd_masked": "********0123",
                                 "address_masked": null,
@@ -2335,7 +2343,9 @@ class PortalRoleFlowsRobolectricTest {
                 composeTestRule.onAllNodesWithText("Chưa cập nhật", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Chưa cập nhật", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Nữ", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("20/11/2026", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeTestRule.onAllNodesWithText("FEMALE", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         composeTestRule.onNodeWithText("Đóng").performClick()
         composeTestRule.waitForIdle()
@@ -2637,5 +2647,12 @@ class PortalRoleFlowsRobolectricTest {
         waitUntilOrFail("attendance_back_to_week_strip") {
             composeTestRule.onAllNodes(hasTestTag("attendance_history_week_strip")).fetchSemanticsNodes().isNotEmpty()
         }
+
+        // Tapping "Tháng MM, YYYY" pill in week strip opens the inline month calendar without crashing
+        composeTestRule.onNodeWithTag("attendance_history_week_strip_month_picker").performScrollTo().performClick()
+        waitUntilOrFail("attendance_month_picker_opens_calendar") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_history_month_calendar")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_history_month_calendar").performScrollTo().assertIsDisplayed()
     }
 }

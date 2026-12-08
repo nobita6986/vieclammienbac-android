@@ -2,13 +2,10 @@ package vn.com.vieclammienbac.app.ui.screens
 
 import android.Manifest
 import android.app.Activity
-import android.app.DatePickerDialog
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -234,26 +231,6 @@ internal object VlmbAttendanceDateUtils {
             cells.add(null)
         }
         return cells
-    }
-
-    fun splitYearMonthDay(isoDate: String, fallbackIso: String): Triple<Int, Int, Int> {
-        val cal = parseUtcNoonCalendar(isoDate)
-            ?: parseUtcNoonCalendar(fallbackIso)
-            ?: parseUtcNoonCalendar(todayIsoVietnam())!!
-        return Triple(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH))
-    }
-
-    fun endOfDayLocalMillis(isoDate: String): Long? {
-        val cal = parseUtcNoonCalendar(isoDate) ?: return null
-        return Calendar.getInstance().apply {
-            set(Calendar.YEAR, cal.get(Calendar.YEAR))
-            set(Calendar.MONTH, cal.get(Calendar.MONTH))
-            set(Calendar.DAY_OF_MONTH, cal.get(Calendar.DAY_OF_MONTH))
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-        }.timeInMillis
     }
 
     fun resolveSlidingWindowEnd(
@@ -1550,7 +1527,12 @@ fun WorkerAttendanceScreen(
                 onSelectDate = { pickedIso ->
                     selectedHistoryDateIso = if (selectedHistoryDateIso == pickedIso) null else pickedIso
                 },
-                onSelectAll = { selectedHistoryDateIso = null }
+                onSelectAll = { selectedHistoryDateIso = null },
+                onOpenMonthCalendar = { anchorIso ->
+                    selectedMonthYm = VlmbAttendanceDateUtils.yearMonthFromIso(anchorIso)
+                    selectedHistoryDateIso = null
+                    showMonthCalendar = true
+                }
             )
         }
 
@@ -2090,9 +2072,9 @@ private fun VlmbAttendanceWeekStrip(
     markedDates: Set<String>,
     onSelectDate: (String) -> Unit,
     onSelectAll: () -> Unit,
+    onOpenMonthCalendar: (String) -> Unit = {},
     tagPrefix: String = "attendance_history_week_strip"
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val safeToday = remember(todayIso) {
         if (VlmbAttendanceDateUtils.isValidIsoDate(todayIso)) todayIso.trim() else VlmbAttendanceDateUtils.todayIsoVietnam()
@@ -2157,31 +2139,7 @@ private fun VlmbAttendanceWeekStrip(
                         .clip(CircleShape)
                         .clickable {
                             VlmbHaptics.tick(haptic)
-                            val (initYear, initMonthZero, initDay) = VlmbAttendanceDateUtils.splitYearMonthDay(
-                                selectedDateIso ?: safeToday,
-                                safeToday
-                            )
-                            val viLocale = Locale.forLanguageTag("vi-VN")
-                            val localizedContext = Configuration(context.resources.configuration).let { cfg ->
-                                cfg.setLocale(viLocale)
-                                context.createConfigurationContext(cfg)
-                            }
-                            val dialog = DatePickerDialog(
-                                localizedContext,
-                                { _, year, monthZeroBased, dayOfMonth ->
-                                    val picked = String.format(Locale.US, "%04d-%02d-%02d", year, monthZeroBased + 1, dayOfMonth)
-                                    val clamped = if (picked > safeToday) safeToday else picked
-                                    windowEndIso = VlmbAttendanceDateUtils.resolveSlidingWindowEnd(clamped, null, safeToday)
-                                    onSelectDate(clamped)
-                                },
-                                initYear,
-                                initMonthZero,
-                                initDay
-                            )
-                            dialog.setButton(DialogInterface.BUTTON_POSITIVE, "Chọn", dialog)
-                            dialog.setButton(DialogInterface.BUTTON_NEGATIVE, "Hủy", dialog)
-                            VlmbAttendanceDateUtils.endOfDayLocalMillis(safeToday)?.let { dialog.datePicker.maxDate = it }
-                            dialog.show()
+                            onOpenMonthCalendar(headerAnchorIso)
                         }
                         .testTag("${tagPrefix}_month_picker")
                 ) {

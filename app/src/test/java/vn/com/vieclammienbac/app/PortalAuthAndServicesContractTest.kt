@@ -52,6 +52,7 @@ import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
 import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
+import vn.com.vieclammienbac.app.ui.screens.formatWorkerGenderVi
 import java.io.File
 import java.io.FileOutputStream
 
@@ -623,6 +624,16 @@ class PortalAuthAndServicesContractTest {
         assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("LOCKED"))
         assertEquals("Đang tạm khóa", formatWorkerAccountStateVi("SUSPENDED"))
         assertEquals("Ngừng hoạt động", formatWorkerAccountStateVi("DISABLED"))
+    }
+
+    @Test
+    fun formatWorkerGenderVi_mapsBackendGendersToVietnamese() {
+        assertEquals("Nam", formatWorkerGenderVi("MALE"))
+        assertEquals("Nữ", formatWorkerGenderVi("FEMALE"))
+        assertEquals("Nữ", formatWorkerGenderVi("female"))
+        assertEquals("Khác", formatWorkerGenderVi("OTHER"))
+        assertNull(formatWorkerGenderVi(null))
+        assertNull(formatWorkerGenderVi("   "))
     }
 
     @Test

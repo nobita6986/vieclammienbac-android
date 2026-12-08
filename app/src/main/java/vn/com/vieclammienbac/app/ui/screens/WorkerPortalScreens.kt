@@ -203,7 +203,7 @@ fun WorkerProfileScreen(
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = SemanticColors.InfoText, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Bạn có thể tự nguyện đổi mật khẩu bất cứ lúc nào để bảo mật tài khoản.",
+                        text = "Bạn có thể đổi mật khẩu bất cứ lúc nào để bảo mật tài khoản.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.InfoText,
                         modifier = Modifier.weight(1f)
@@ -229,7 +229,7 @@ fun WorkerProfileScreen(
             ) {
                 Icon(Icons.Default.LockReset, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Đổi mật khẩu (Tự nguyện)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Đổi mật khẩu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text("Cập nhật mật khẩu cá nhân của NLĐ", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
                 }
                 Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
@@ -285,6 +285,16 @@ internal fun formatWorkerAccountStateVi(rawState: String?): String = when (rawSt
     "LOCKED", "SUSPENDED" -> "Đang tạm khóa"
     "DISABLED", "INACTIVE" -> "Ngừng hoạt động"
     else -> "Đang hoạt động"
+}
+
+internal fun formatWorkerGenderVi(rawGender: String?): String? {
+    val clean = rawGender?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (clean.uppercase(java.util.Locale.ROOT)) {
+        "MALE", "M", "NAM" -> "Nam"
+        "FEMALE", "F", "NU", "NỮ" -> "Nữ"
+        "OTHER", "KHAC", "KHÁC" -> "Khác"
+        else -> clean
+    }
 }
 
 @Composable
@@ -604,7 +614,7 @@ private fun WorkerEpisodeDetailDialog(
                         VlmbAttendanceDateUtils.formatIsoDateVi(it.take(10))
                     } ?: "Chưa cập nhật"
                 )
-                ep.gender?.takeIf { it.isNotBlank() }?.let { WorkerProfileInfoRow("Giới tính", it) }
+                formatWorkerGenderVi(ep.gender)?.let { WorkerProfileInfoRow("Giới tính", it) }
                 WorkerProfileInfoRow(
                     "Ngày vào làm",
                     VlmbAttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate.take(10))
