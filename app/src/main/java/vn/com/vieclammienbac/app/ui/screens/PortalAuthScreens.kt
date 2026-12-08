@@ -414,6 +414,7 @@ fun PortalLoginScreen(
 fun PortalChangePasswordDialog(
     authService: PortalAuthService,
     isWorkerVoluntaryNotice: Boolean = false,
+    onPasswordChanged: () -> Unit = {},
     onSessionExpired: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -433,6 +434,7 @@ fun PortalChangePasswordDialog(
         scope.launch {
             try {
                 authService.changePassword(currentPw, newPw, confirmPw)
+                onPasswordChanged()
                 successMsg = "Đổi mật khẩu thành công."
                 currentPw = ""
                 newPw = ""
@@ -455,7 +457,7 @@ fun PortalChangePasswordDialog(
 
     VlmbSafeDialogShell(
         title = "Đổi mật khẩu",
-        subtitle = if (isWorkerVoluntaryNotice) "Tự nguyện cập nhật để bảo mật tài khoản NLĐ" else "Tối thiểu 8 ký tự",
+        subtitle = if (isWorkerVoluntaryNotice) "Cập nhật mật khẩu để bảo mật tài khoản NLĐ" else "Tối thiểu 8 ký tự",
         onDismiss = onDismiss,
         dialogTestTag = "change_password_dialog",
         dismissible = !busy,

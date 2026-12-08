@@ -211,14 +211,11 @@ fun PartnerProfileScreen(
                 )
 
                 if (!errorMsg.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        color = SemanticColors.ErrorBg,
-                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = SemanticColors.ErrorText, modifier = Modifier.padding(10.dp))
-                    }
+                    PartnerErrorRetryBanner(
+                        message = errorMsg.orEmpty(),
+                        onRetry = { retryNonce++ },
+                        retryTestTag = "partner_profile_retry_button"
+                    )
                 }
                 if (!successMsg.isNullOrBlank()) {
                     Surface(
@@ -350,8 +347,9 @@ fun PartnerRecruitmentScreen(
     var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(partnerService, groupBy, selectedProjectId) {
+    LaunchedEffect(partnerService, groupBy, selectedProjectId, retryNonce) {
         loading = true
         errorMsg = null
         try {
@@ -444,14 +442,11 @@ fun PartnerRecruitmentScreen(
             }
         } else if (!errorMsg.isNullOrBlank()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                    color = SemanticColors.ErrorBg,
-                    border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, modifier = Modifier.padding(12.dp))
-                }
+                PartnerErrorRetryBanner(
+                    message = errorMsg.orEmpty(),
+                    onRetry = { retryNonce++ },
+                    retryTestTag = "partner_recruitment_retry_button"
+                )
             }
         } else {
             val data = summary
@@ -541,8 +536,9 @@ fun PartnerWorkersScreen(
     var workersPage by remember { mutableStateOf<PartnerWorkersPage?>(null) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(partnerService, searchQuery, selectedProjectId, page) {
+    LaunchedEffect(partnerService, searchQuery, selectedProjectId, page, retryNonce) {
         loading = true
         errorMsg = null
         try {
@@ -627,13 +623,11 @@ fun PartnerWorkersScreen(
             }
         } else if (!errorMsg.isNullOrBlank()) {
             item {
-                Surface(
-                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                    color = SemanticColors.ErrorBg,
-                    border = BorderStroke(1.dp, SemanticColors.ErrorBorder)
-                ) {
-                    Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, modifier = Modifier.padding(12.dp))
-                }
+                PartnerErrorRetryBanner(
+                    message = errorMsg.orEmpty(),
+                    onRetry = { retryNonce++ },
+                    retryTestTag = "partner_workers_retry_button"
+                )
             }
         } else {
             val itemsList = workersPage?.items.orEmpty()
@@ -685,11 +679,6 @@ private val DUE_STATUS_FILTER_OPTIONS = listOf(
     DueStatusFilterOption("NO_DUE_DATE", "Không có hạn")
 )
 
-private fun isPositiveMinor(raw: String?): Boolean {
-    val value = raw?.trim()?.toBigIntegerOrNull() ?: return false
-    return value > java.math.BigInteger.ZERO
-}
-
 @Composable
 fun PartnerFinanceScreen(
     partnerService: PartnerPortalService,
@@ -718,6 +707,7 @@ fun PartnerFinanceScreen(
     var monthly by remember { mutableStateOf<PartnerFinanceMonthlyReport?>(null) }
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { mutableIntStateOf(0) }
 
     fun applyTxFilters(nextPeriodId: String? = txPeriodId, nextDueStatus: String = txDueStatus) {
         if (nextPeriodId == txPeriodId && nextDueStatus == txDueStatus) return
@@ -741,7 +731,8 @@ fun PartnerFinanceScreen(
         txPeriodId,
         txDueStatus,
         txPage,
-        txFilterNonce
+        txFilterNonce,
+        retryNonce
     ) {
         val isTxLoadMore = selectedTab == 1 && txPage > 1 && loadedTxItems.isNotEmpty()
         if (isTxLoadMore) {
@@ -871,14 +862,12 @@ fun PartnerFinanceScreen(
                 }
             } else if (!errorMsg.isNullOrBlank()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        color = SemanticColors.ErrorBg,
-                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
-                        modifier = Modifier.fillMaxWidth().testTag("partner_finance_error_box")
-                    ) {
-                        Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, modifier = Modifier.padding(12.dp))
-                    }
+                    PartnerErrorRetryBanner(
+                        message = errorMsg.orEmpty(),
+                        onRetry = { retryNonce++ },
+                        modifier = Modifier.testTag("partner_finance_error_box"),
+                        retryTestTag = "partner_finance_retry_button"
+                    )
                 }
             } else when (selectedTab) {
                 0 -> {
@@ -902,8 +891,14 @@ fun PartnerFinanceScreen(
                                 }
                             )
                         }
-                        items(ov.subLedgers, key = { it.bookKey }) { ledger ->
-                            PartnerFinanceSubLedgerCard(ledger = ledger)
+                        if (!ov.summary.hasAnyLedger && ov.subLedgers.isEmpty()) {
+                            item(key = "overview_empty_ledger") {
+                                PartnerFinanceOverviewEmptyCard()
+                            }
+                        } else {
+                            items(ov.subLedgers, key = { it.bookKey }) { ledger ->
+                                PartnerFinanceSubLedgerCard(ledger = ledger)
+                            }
                         }
                     }
                 }
@@ -1034,7 +1029,7 @@ private fun PartnerFinanceOverviewSummaryCard(
     ov: PartnerFinanceOverview,
     onViewOverdue: () -> Unit
 ) {
-    val hasOverdue = isPositiveMinor(ov.summary.overduePayableMinor) || ov.summary.overdueEntryCount > 0
+    val hasOverdue = PartnerFinanceFormatters.isPositiveMinor(ov.summary.overduePayableMinor) || ov.summary.overdueEntryCount > 0
     Column(
         modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1082,7 +1077,7 @@ private fun PartnerFinanceOverviewSummaryCard(
 
 @Composable
 private fun PartnerFinanceSubLedgerCard(ledger: PartnerFinanceSubLedger) {
-    val hasOverdue = isPositiveMinor(ledger.overduePayableMinor) || ledger.overdueEntryCount > 0
+    val hasOverdue = PartnerFinanceFormatters.isPositiveMinor(ledger.overduePayableMinor) || ledger.overdueEntryCount > 0
     Column(
         modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1093,7 +1088,8 @@ private fun PartnerFinanceSubLedgerCard(ledger: PartnerFinanceSubLedger) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = ledger.projectDisplayName ?: ledger.ledgerScope,
+                text = ledger.projectDisplayName?.takeIf { it.isNotBlank() }
+                    ?: PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f)
@@ -1258,7 +1254,8 @@ private fun PartnerFinanceTransactionCard(item: PartnerFinanceTransactionItem) {
         }
 
         Text(
-            text = item.projectDisplayName ?: item.ledgerScope,
+            text = item.projectDisplayName?.takeIf { it.isNotBlank() }
+                ?: PartnerFinanceFormatters.ledgerScopeLabel(item.ledgerScope),
             style = MaterialTheme.typography.bodySmall,
             color = SemanticColors.TextSecondary
         )
@@ -1319,7 +1316,7 @@ private fun PartnerFinanceTransactionCard(item: PartnerFinanceTransactionItem) {
         }
 
         if (!item.remainingPayableMinor.isNullOrBlank()) {
-            val remainingPositive = isPositiveMinor(item.remainingPayableMinor)
+            val remainingPositive = PartnerFinanceFormatters.isPositiveMinor(item.remainingPayableMinor)
             if (isOverdue && remainingPositive) {
                 FinanceRow(
                     label = "Nợ quá hạn",
@@ -1421,7 +1418,7 @@ private fun PartnerFinanceMonthlySummaryCard(rep: PartnerFinanceMonthlyReport) {
         rep.period != null -> "Tổng hợp kỳ ${rep.period.startDate} – ${rep.period.endDate}"
         else -> "Tổng hợp kỳ đã chọn"
     }
-    val hasTotalsOverdue = isPositiveMinor(rep.totals.overduePayableMinor) || rep.totals.overdueEntryCount > 0
+    val hasTotalsOverdue = PartnerFinanceFormatters.isPositiveMinor(rep.totals.overduePayableMinor) || rep.totals.overdueEntryCount > 0
     val periodStatusLabel = PartnerFinanceFormatters.periodStatusLabel(rep.period?.status)
     val periodUnitLabel = if (rep.month != null) "trong tháng" else "trong kỳ"
 
@@ -1471,6 +1468,13 @@ private fun PartnerFinanceMonthlySummaryCard(rep: PartnerFinanceMonthlyReport) {
             amount = PartnerFinanceFormatters.formatVndMinor(rep.totals.closingPayableMinor),
             amountColor = MaterialTheme.colorScheme.primary
         )
+        if (PartnerFinanceFormatters.isPositiveMinor(rep.totals.closingAdvanceMinor)) {
+            FinanceRow(
+                label = "Cuối kỳ đối tác dư ứng",
+                amount = PartnerFinanceFormatters.formatVndMinor(rep.totals.closingAdvanceMinor),
+                amountColor = SemanticColors.InfoText
+            )
+        }
         if (rep.totals.overduePayableMinor != null || rep.totals.overdueEntryCount > 0) {
             FinanceRow(
                 label = "Nợ quá hạn",
@@ -1491,7 +1495,7 @@ private fun PartnerFinanceMonthlySummaryCard(rep: PartnerFinanceMonthlyReport) {
 
 @Composable
 private fun PartnerFinanceMonthlyRowCard(row: PartnerFinanceMonthlyRow) {
-    val hasRowOverdue = isPositiveMinor(row.overduePayableMinor) || row.overdueEntryCount > 0
+    val hasRowOverdue = PartnerFinanceFormatters.isPositiveMinor(row.overduePayableMinor) || row.overdueEntryCount > 0
     val closingLabel = PartnerFinanceFormatters.directionLabel(row.closingDirection)
     Column(
         modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(12.dp),
@@ -1557,5 +1561,63 @@ private fun FinanceRow(label: String, amount: String, amountColor: Color) {
     ) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
         Text(amount, style = MaterialTheme.typography.bodyMedium.tabularNums(), fontWeight = FontWeight.Bold, color = amountColor)
+    }
+}
+
+@Composable
+private fun PartnerFinanceOverviewEmptyCard() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(20.dp)
+            .testTag("partner_finance_overview_empty"),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "Chưa có sổ công nợ",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = SemanticColors.TextPrimary
+        )
+        Text(
+            text = "Đối tác hiện chưa phát sinh sổ công nợ hoặc tạm ứng theo dự án nào.",
+            style = MaterialTheme.typography.bodySmall,
+            color = SemanticColors.TextSecondary
+        )
+    }
+}
+
+@Composable
+private fun PartnerErrorRetryBanner(
+    message: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+    retryTestTag: String? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+        color = SemanticColors.ErrorBg,
+        border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.ErrorText
+            )
+            OutlinedButton(
+                onClick = onRetry,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = if (retryTestTag != null) Modifier.testTag(retryTestTag) else Modifier
+            ) {
+                Text("Thử lại")
+            }
+        }
     }
 }

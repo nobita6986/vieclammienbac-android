@@ -1,5 +1,8 @@
 package vn.com.vieclammienbac.app
 
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import kotlinx.coroutines.runBlocking
 import okhttp3.CookieJar
 import okhttp3.mockwebserver.MockResponse
@@ -17,6 +20,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PartnerAccountInfo
@@ -681,8 +685,8 @@ class PublicJobsPortalContractTest {
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.2.04122026", BuildConfig.VERSION_NAME)
-        assertEquals(14, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.2.08122026", BuildConfig.VERSION_NAME)
+        assertEquals(17, BuildConfig.VERSION_CODE)
 
         assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
         assertEquals(5, VlmbThemes.size)
@@ -799,5 +803,28 @@ class PublicJobsPortalContractTest {
         server.takeRequest()
         // Consume queued fallback response safely to prove POST only sent 1 request
         assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun manifestDeepLinks_acceptOnlyHrPartnerHttpsAndIsolatedVlmbScheme() {
+        val app = RuntimeEnvironment.getApplication()
+        val pm = app.packageManager
+        val mainActivityName = "vn.com.vieclammienbac.app.MainActivity"
+
+        fun matchesMainActivity(uri: String): Boolean {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+                addCategory(Intent.CATEGORY_DEFAULT)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                setPackage(app.packageName)
+            }
+            return pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                .any { it.activityInfo?.name == mainActivityName }
+        }
+
+        assertTrue(matchesMainActivity("https://hrpartner.vn/partner/finance"))
+        assertTrue(matchesMainActivity("vlmb://partner/finance"))
+        assertFalse("x-ai.click must not be declared in release manifest", matchesMainActivity("https://x-ai.click/partner/finance"))
+        assertFalse("vieclammienbac.com.vn must not be declared in release manifest", matchesMainActivity("https://vieclammienbac.com.vn/viec-lam"))
     }
 }

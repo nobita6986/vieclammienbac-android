@@ -109,6 +109,12 @@ fun WorkerProfileScreen(
         }
     }
 
+    LaunchedEffect(actor.mustChangePassword) {
+        if (!actor.mustChangePassword && profile?.mustChangePassword == true) {
+            profile = profile?.copy(mustChangePassword = false)
+        }
+    }
+
     val activePalette = resolveVlmbPalette(selectedThemeId)
     Column(
         modifier = modifier
@@ -162,6 +168,9 @@ fun WorkerProfileScreen(
             }
 
             val p = profile
+            p?.workerCode?.takeIf { it.isNotBlank() }?.let { code ->
+                WorkerProfileInfoRow("Mã NLĐ", code)
+            }
             WorkerProfileInfoRow(
                 "CCCD",
                 p?.cccdPlain ?: actor.workerAccount?.cccdDisplay ?: p?.cccdMasked ?: "************"
@@ -177,7 +186,8 @@ fun WorkerProfileScreen(
             p?.activatedAt?.let { WorkerProfileInfoRow("Kích hoạt lúc", it.take(10)) }
         }
 
-        if (actor.mustChangePassword) {
+        val showPasswordNotice = profile?.mustChangePassword ?: actor.mustChangePassword
+        if (showPasswordNotice) {
             Surface(
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                 color = SemanticColors.InfoBg,
@@ -193,7 +203,7 @@ fun WorkerProfileScreen(
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = SemanticColors.InfoText, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Bạn có thể tự nguyện đổi mật khẩu bất cứ lúc nào để bảo mật tài khoản.",
+                        text = "Bạn có thể đổi mật khẩu bất cứ lúc nào để bảo mật tài khoản.",
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.InfoText,
                         modifier = Modifier.weight(1f)
@@ -219,7 +229,7 @@ fun WorkerProfileScreen(
             ) {
                 Icon(Icons.Default.LockReset, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Đổi mật khẩu (Tự nguyện)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Đổi mật khẩu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text("Cập nhật mật khẩu cá nhân của NLĐ", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
                 }
                 Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
@@ -277,6 +287,16 @@ internal fun formatWorkerAccountStateVi(rawState: String?): String = when (rawSt
     else -> "Đang hoạt động"
 }
 
+internal fun formatWorkerGenderVi(rawGender: String?): String? {
+    val clean = rawGender?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (clean.uppercase(java.util.Locale.ROOT)) {
+        "MALE", "M", "NAM" -> "Nam"
+        "FEMALE", "F", "NU", "NỮ" -> "Nữ"
+        "OTHER", "KHAC", "KHÁC" -> "Khác"
+        else -> clean
+    }
+}
+
 @Composable
 private fun WorkerProfileInfoRow(label: String, value: String) {
     Row(
@@ -296,17 +316,37 @@ fun WorkerEpisodesScreen(
     onSessionExpired: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var pageData by remember { mutableStateOf<WorkerEpisodesPage?>(null) }
+    var loadedEpisodes by remember { mutableStateOf<List<WorkerEpisodeSummary>>(emptyList()) }
+    var totalEpisodes by remember { mutableIntStateOf(0) }
+    var lastLoadedPage by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
+    var loadingMore by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var page by remember { mutableIntStateOf(1) }
+    var retryNonce by remember { mutableIntStateOf(0) }
     var selectedEntryId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(workerService, page) {
-        loading = true
-        errorMsg = null
+    LaunchedEffect(workerService, page, retryNonce) {
+        val isLoadMore = page > 1 && loadedEpisodes.isNotEmpty()
+        if (isLoadMore) {
+            loadingMore = true
+            loadMoreError = null
+        } else {
+            loading = true
+            errorMsg = null
+            loadMoreError = null
+        }
         try {
-            pageData = workerService.fetchEpisodes(page = page)
+            val result = workerService.fetchEpisodes(page = page)
+            totalEpisodes = result.total
+            lastLoadedPage = result.page.coerceAtLeast(page)
+            loadedEpisodes = if (page <= 1) {
+                result.episodes
+            } else {
+                val existingIds = loadedEpisodes.mapTo(HashSet()) { it.entryId }
+                loadedEpisodes + result.episodes.filter { it.entryId !in existingIds }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: PortalApiException) {
@@ -314,11 +354,20 @@ fun WorkerEpisodesScreen(
                 onSessionExpired()
                 return@LaunchedEffect
             }
-            errorMsg = e.message
+            if (isLoadMore) {
+                loadMoreError = e.message
+            } else {
+                errorMsg = e.message
+            }
         } catch (_: Exception) {
-            errorMsg = "Không thể tải lịch sử làm việc."
+            if (isLoadMore) {
+                loadMoreError = "Không thể tải thêm đợt làm việc."
+            } else {
+                errorMsg = "Không thể tải lịch sử làm việc."
+            }
         } finally {
             loading = false
+            loadingMore = false
         }
     }
 
@@ -347,25 +396,82 @@ fun WorkerEpisodesScreen(
                     Surface(
                         shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                         color = SemanticColors.ErrorBg,
-                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder)
+                        border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, modifier = Modifier.padding(12.dp))
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText)
+                            OutlinedButton(
+                                onClick = { retryNonce++ },
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                modifier = Modifier.testTag("worker_episodes_retry_button")
+                            ) {
+                                Text("Thử lại")
+                            }
+                        }
                     }
                 }
+            } else if (loadedEpisodes.isEmpty()) {
+                item {
+                    Text(
+                        text = "Chưa có lịch sử đợt làm việc nào được liên kết.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SemanticColors.TextSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
             } else {
-                val itemsList = pageData?.episodes.orEmpty()
-                if (itemsList.isEmpty()) {
-                    item {
-                        Text(
-                            text = "Chưa có lịch sử đợt làm việc nào được liên kết.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = SemanticColors.TextSecondary,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
+                item(key = "episodes_total_count") {
+                    Text(
+                        text = "Tổng cộng $totalEpisodes đợt",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = SemanticColors.TextSecondary,
+                        modifier = Modifier.testTag("worker_episodes_total_count")
+                    )
+                }
+                items(loadedEpisodes, key = { it.entryId }) { ep ->
+                    WorkerEpisodeRowCard(ep = ep, onClick = { selectedEntryId = ep.entryId })
+                }
+                if (!loadMoreError.isNullOrBlank()) {
+                    item(key = "episodes_load_more_error") {
+                        Surface(
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            color = SemanticColors.ErrorBg,
+                            border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = loadMoreError.orEmpty(),
+                                color = SemanticColors.ErrorText,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
                     }
-                } else {
-                    items(itemsList, key = { it.entryId }) { ep ->
-                        WorkerEpisodeRowCard(ep = ep, onClick = { selectedEntryId = ep.entryId })
+                }
+                if (loadedEpisodes.size < totalEpisodes) {
+                    item(key = "episodes_load_more") {
+                        OutlinedButton(
+                            onClick = {
+                                if (!loadingMore) {
+                                    if (!loadMoreError.isNullOrBlank()) {
+                                        retryNonce++
+                                    } else {
+                                        page = lastLoadedPage + 1
+                                    }
+                                }
+                            },
+                            enabled = !loadingMore,
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("worker_episodes_load_more")
+                        ) {
+                            Text(if (loadingMore) "Đang tải thêm..." else "Tải thêm đợt làm việc")
+                        }
                     }
                 }
             }
@@ -381,6 +487,14 @@ fun WorkerEpisodesScreen(
         )
     }
 }
+
+private fun formatWorkerEmploymentStatusVi(status: String): String =
+    when (status.trim().uppercase(java.util.Locale.ROOT)) {
+        "ON" -> "Đang làm"
+        "OFF" -> "Đã nghỉ"
+        "UNCONFIRMED" -> "Chưa xác nhận"
+        else -> status.trim().ifEmpty { "Chưa xác nhận" }
+    }
 
 @Composable
 private fun WorkerEpisodeRowCard(
@@ -409,11 +523,7 @@ private fun WorkerEpisodeRowCard(
                 modifier = Modifier.weight(1f)
             )
             VlmbStatusBadge(
-                text = when (ep.employmentStatus) {
-                    "ON" -> "Đang làm"
-                    "OFF" -> "Đã nghỉ"
-                    else -> "Chờ xác nhận"
-                },
+                text = formatWorkerEmploymentStatusVi(ep.employmentStatus),
                 containerColor = if (ep.employmentStatus == "ON") SemanticColors.SuccessBg else SemanticColors.SurfaceSubtle,
                 contentColor = if (ep.employmentStatus == "ON") SemanticColors.SuccessText else SemanticColors.TextSecondary
             )
@@ -424,10 +534,17 @@ private fun WorkerEpisodeRowCard(
             color = SemanticColors.TextSecondary
         )
         Text(
-            text = "Ngày vào làm: ${ep.firstWorkDate}",
+            text = "Ngày vào làm: ${VlmbAttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate.take(10))}",
             style = MaterialTheme.typography.bodySmall.tabularNums(),
             color = SemanticColors.TextMuted
         )
+        if (ep.employmentStatus == "OFF" && !ep.leaveDate.isNullOrBlank()) {
+            Text(
+                text = "Ngày nghỉ việc: ${VlmbAttendanceDateUtils.formatIsoDateVi(ep.leaveDate.take(10))}",
+                style = MaterialTheme.typography.bodySmall.tabularNums(),
+                color = SemanticColors.TextMuted
+            )
+        }
     }
 }
 
@@ -441,9 +558,11 @@ private fun WorkerEpisodeDetailDialog(
     var detail by remember(entryId) { mutableStateOf<WorkerEpisodeDetail?>(null) }
     var loading by remember(entryId) { mutableStateOf(true) }
     var errorMsg by remember(entryId) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(entryId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(entryId) {
+    LaunchedEffect(entryId, retryNonce) {
         loading = true
+        errorMsg = null
         try {
             detail = workerService.fetchEpisodeDetail(entryId)
         } catch (e: CancellationException) {
@@ -475,20 +594,53 @@ private fun WorkerEpisodeDetailDialog(
         if (loading) {
             CircularProgressIndicator()
         } else if (!errorMsg.isNullOrBlank()) {
-            Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText)
+                OutlinedButton(
+                    onClick = { retryNonce++ },
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    modifier = Modifier.testTag("worker_episode_detail_retry_button")
+                ) {
+                    Text("Thử lại")
+                }
+            }
         } else {
             detail?.let { ep ->
                 WorkerProfileInfoRow("Họ tên", ep.displayName)
-                WorkerProfileInfoRow("Ngày vào làm", ep.firstWorkDate)
+                WorkerProfileInfoRow("CCCD", ep.cccdMasked)
+                WorkerProfileInfoRow(
+                    "Ngày sinh",
+                    ep.dateOfBirth?.takeIf { it.isNotBlank() }?.let {
+                        VlmbAttendanceDateUtils.formatIsoDateVi(it.take(10))
+                    } ?: "Chưa cập nhật"
+                )
+                formatWorkerGenderVi(ep.gender)?.let { WorkerProfileInfoRow("Giới tính", it) }
+                WorkerProfileInfoRow(
+                    "Ngày vào làm",
+                    VlmbAttendanceDateUtils.formatIsoDateVi(ep.firstWorkDate.take(10))
+                )
+                ep.leaveDate?.takeIf { it.isNotBlank() }?.let {
+                    WorkerProfileInfoRow(
+                        "Ngày nghỉ việc",
+                        VlmbAttendanceDateUtils.formatIsoDateVi(it.take(10))
+                    )
+                }
                 WorkerProfileInfoRow("Loại hình", ep.laborTypeDisplay)
-                ep.recruiterName?.let { WorkerProfileInfoRow("Nhân sự phụ trách", it) }
-                ep.phoneMasked?.let { WorkerProfileInfoRow("Số điện thoại", it) }
-                ep.addressMasked?.let { WorkerProfileInfoRow("Địa chỉ", it) }
+                ep.recruiterName?.takeIf { it.isNotBlank() }?.let { WorkerProfileInfoRow("Nhân sự phụ trách", it) }
+                ep.phoneMasked?.takeIf { it.isNotBlank() }?.let { WorkerProfileInfoRow("Số điện thoại", it) }
+                ep.addressMasked?.takeIf { it.isNotBlank() }?.let { WorkerProfileInfoRow("Địa chỉ", it) }
                 HorizontalDivider(color = SemanticColors.SurfaceBorder)
                 Text("Lịch sử trạng thái", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 ep.employmentStatusHistory.forEach { ev ->
+                    val statusVi = formatWorkerEmploymentStatusVi(ev.status)
+                    val rawDate = ev.effectiveDate?.takeIf { it.isNotBlank() } ?: ev.appliedAt.take(10)
+                    val dateVi = if (rawDate.isNotBlank()) {
+                        VlmbAttendanceDateUtils.formatIsoDateVi(rawDate.take(10))
+                    } else {
+                        "Chưa cập nhật"
+                    }
                     Text(
-                        text = "• ${ev.status} (${ev.effectiveDate ?: ev.appliedAt.take(10)})",
+                        text = "• $statusVi ($dateVi)",
                         style = MaterialTheme.typography.bodySmall.tabularNums(),
                         color = SemanticColors.TextSecondary
                     )
