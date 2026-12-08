@@ -198,6 +198,44 @@ internal object VlmbAttendanceDateUtils {
         return String.format(Locale.US, "Tháng %02d, %d", month, year)
     }
 
+    fun yearMonthFromIso(isoDate: String): String {
+        val trimmed = isoDate.trim()
+        return if (isValidIsoDate(trimmed)) trimmed.substring(0, 7) else todayIsoVietnam().substring(0, 7)
+    }
+
+    fun monthStartIso(ym: String): String = "${ym.trim()}-01"
+
+    fun shiftYearMonth(ym: String, deltaMonths: Int): String {
+        val cal = parseUtcNoonCalendar(monthStartIso(ym)) ?: return ym
+        cal.add(Calendar.MONTH, deltaMonths)
+        return String.format(
+            Locale.US,
+            "%04d-%02d",
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH) + 1
+        )
+    }
+
+    fun formatMonthYearFromYmVi(ym: String): String = formatMonthYearVi(monthStartIso(ym))
+
+    /** Builds Monday-first calendar cells ("YYYY-MM-DD" or null padding) so row chunking by 7 is exact. */
+    fun buildMonthCalendarCells(ym: String): List<String?> {
+        val cleanYm = ym.trim()
+        val cal = parseUtcNoonCalendar(monthStartIso(cleanYm)) ?: return emptyList()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val leadingEmpty = if (dow == Calendar.SUNDAY) 6 else dow - Calendar.MONDAY
+        val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val cells = ArrayList<String?>(42)
+        repeat(leadingEmpty) { cells.add(null) }
+        for (day in 1..daysInMonth) {
+            cells.add(String.format(Locale.US, "%s-%02d", cleanYm, day))
+        }
+        while (cells.size % 7 != 0) {
+            cells.add(null)
+        }
+        return cells
+    }
+
     fun splitYearMonthDay(isoDate: String, fallbackIso: String): Triple<Int, Int, Int> {
         val cal = parseUtcNoonCalendar(isoDate)
             ?: parseUtcNoonCalendar(fallbackIso)
@@ -353,6 +391,9 @@ fun WorkerAttendanceScreen(
     var historyPage by remember { mutableIntStateOf(1) }
     var historyHasMore by remember { mutableStateOf(false) }
     var selectedHistoryDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var showMonthCalendar by rememberSaveable { mutableStateOf(false) }
+    var selectedMonthYm by rememberSaveable { mutableStateOf(VlmbAttendanceDateUtils.yearMonthFromIso(todayIso)) }
+    var loadingMonthHistory by remember { mutableStateOf(false) }
 
     var loadingContext by remember { mutableStateOf(true) }
     var loadingHistory by remember { mutableStateOf(false) }
@@ -473,6 +514,38 @@ fun WorkerAttendanceScreen(
             historyError = "Không tải được lịch sử chấm công. Vui lòng thử lại."
         } finally {
             loadingHistory = false
+        }
+    }
+
+    LaunchedEffect(showMonthCalendar, selectedMonthYm, workerService, refreshNonce, historyRefreshNonce, loadingHistory) {
+        val svc = workerService ?: return@LaunchedEffect
+        if (!showMonthCalendar || loadingHistory || !historyHasMore) return@LaunchedEffect
+        val targetStartIso = VlmbAttendanceDateUtils.monthStartIso(selectedMonthYm)
+        var fetched = 0
+        loadingMonthHistory = true
+        try {
+            while (fetched < 6 && historyHasMore) {
+                val oldestIso = historyItems.mapNotNull {
+                    VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt)
+                }.minOrNull()
+                if (oldestIso != null && oldestIso < targetStartIso) break
+                val next = svc.fetchAttendanceHistory(historyPage + 1)
+                historyItems = (historyItems + next.items).distinctBy { it.eventId }
+                historyHasMore = next.hasMore
+                historyPage++
+                fetched++
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+        } catch (_: Exception) {
+            // Keep already loaded history items if background month pagination fails transiently
+        } finally {
+            loadingMonthHistory = false
         }
     }
 
@@ -1362,29 +1435,124 @@ fun WorkerAttendanceScreen(
                 }
             }
 
-        val historyMarkedDates = remember(historyItems) {
-            historyItems.mapNotNull { VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) }.toSet()
+        val currentMonthYm = remember(todayIso) { VlmbAttendanceDateUtils.yearMonthFromIso(todayIso) }
+        val historyStatusByDate = remember(historyItems) {
+            historyItems
+                .mapNotNull { item ->
+                    VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(item.recordedAt)?.let { iso -> iso to item }
+                }
+                .groupBy({ it.first }, { it.second })
+                .mapValues { (_, shifts) ->
+                    if (shifts.any { it.status != "COMPLETED" }) "INCOMPLETE" else "COMPLETED"
+                }
         }
-        val displayedHistoryItems = remember(historyItems, selectedHistoryDateIso) {
+        val historyMarkedDates = historyStatusByDate.keys
+        val monthShifts = remember(historyItems, selectedMonthYm) {
+            val prefix = "$selectedMonthYm-"
+            historyItems.filter {
+                VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt)?.startsWith(prefix) == true
+            }
+        }
+        val monthWorkedDays = remember(monthShifts) {
+            monthShifts.mapNotNull { VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) }.toSet()
+        }
+        val monthCompletedCount = remember(monthShifts) { monthShifts.count { it.status == "COMPLETED" } }
+        val monthIncompleteCount = remember(monthShifts) { monthShifts.count { it.status != "COMPLETED" } }
+        val displayedHistoryItems = remember(historyItems, monthShifts, selectedHistoryDateIso, showMonthCalendar) {
             val sel = selectedHistoryDateIso
-            if (sel.isNullOrBlank()) {
-                historyItems
-            } else {
-                historyItems.filter { VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) == sel }
+            when {
+                !sel.isNullOrBlank() -> historyItems.filter {
+                    VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(it.recordedAt) == sel
+                }
+                showMonthCalendar -> monthShifts
+                else -> historyItems
             }
         }
 
-        PublicSectionHeading(title = "Lịch sử chấm công")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PublicSectionHeading(title = "Lịch sử chấm công")
+            Surface(
+                shape = CircleShape,
+                color = if (showMonthCalendar) MaterialTheme.colorScheme.primary else SemanticColors.SurfaceSubtle,
+                border = if (showMonthCalendar) null else BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable {
+                        VlmbHaptics.tick(haptic)
+                        if (!showMonthCalendar) {
+                            selectedMonthYm = selectedHistoryDateIso?.let(VlmbAttendanceDateUtils::yearMonthFromIso)
+                                ?: currentMonthYm
+                            selectedHistoryDateIso = null
+                            showMonthCalendar = true
+                        } else {
+                            showMonthCalendar = false
+                        }
+                    }
+                    .testTag("attendance_history_month_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CalendarMonth,
+                        contentDescription = null,
+                        tint = if (showMonthCalendar) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (showMonthCalendar) "Xem theo tuần" else "Xem cả tháng",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showMonthCalendar) MaterialTheme.colorScheme.onPrimary else SemanticColors.TextPrimary
+                    )
+                }
+            }
+        }
 
-        VlmbAttendanceWeekStrip(
-            selectedDateIso = selectedHistoryDateIso,
-            todayIso = todayIso,
-            markedDates = historyMarkedDates,
-            onSelectDate = { pickedIso ->
-                selectedHistoryDateIso = if (selectedHistoryDateIso == pickedIso) null else pickedIso
-            },
-            onSelectAll = { selectedHistoryDateIso = null }
-        )
+        if (showMonthCalendar) {
+            VlmbAttendanceMonthCalendar(
+                selectedMonthYm = selectedMonthYm,
+                currentMonthYm = currentMonthYm,
+                todayIso = todayIso,
+                selectedDateIso = selectedHistoryDateIso,
+                statusByDate = historyStatusByDate,
+                workedDaysCount = monthWorkedDays.size,
+                completedCount = monthCompletedCount,
+                incompleteCount = monthIncompleteCount,
+                loadingMoreMonth = loadingMonthHistory,
+                onPrevMonth = {
+                    selectedMonthYm = VlmbAttendanceDateUtils.shiftYearMonth(selectedMonthYm, -1)
+                    selectedHistoryDateIso = null
+                },
+                onNextMonth = {
+                    val nextYm = VlmbAttendanceDateUtils.shiftYearMonth(selectedMonthYm, 1)
+                    if (nextYm <= currentMonthYm) {
+                        selectedMonthYm = nextYm
+                        selectedHistoryDateIso = null
+                    }
+                },
+                onSelectDate = { pickedIso ->
+                    selectedHistoryDateIso = if (selectedHistoryDateIso == pickedIso) null else pickedIso
+                },
+                onSelectAllMonth = { selectedHistoryDateIso = null }
+            )
+        } else {
+            VlmbAttendanceWeekStrip(
+                selectedDateIso = selectedHistoryDateIso,
+                todayIso = todayIso,
+                markedDates = historyMarkedDates,
+                onSelectDate = { pickedIso ->
+                    selectedHistoryDateIso = if (selectedHistoryDateIso == pickedIso) null else pickedIso
+                },
+                onSelectAll = { selectedHistoryDateIso = null }
+            )
+        }
 
         if (!historyError.isNullOrBlank()) {
             Surface(
@@ -1440,10 +1608,12 @@ fun WorkerAttendanceScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = if (!sel.isNullOrBlank()) {
-                        "Chưa có nhật ký chấm công trong ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(sel)}."
-                    } else {
-                        "Chưa có lượt chấm công nào được ghi nhận."
+                    text = when {
+                        !sel.isNullOrBlank() ->
+                            "Chưa có nhật ký chấm công trong ngày ${VlmbAttendanceDateUtils.formatIsoDateVi(sel)}."
+                        showMonthCalendar ->
+                            "Chưa có nhật ký chấm công trong ${VlmbAttendanceDateUtils.formatMonthYearFromYmVi(selectedMonthYm)}."
+                        else -> "Chưa có lượt chấm công nào được ghi nhận."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = SemanticColors.TextSecondary,
@@ -1451,7 +1621,14 @@ fun WorkerAttendanceScreen(
                 )
                 if (!sel.isNullOrBlank()) {
                     TextButton(onClick = { selectedHistoryDateIso = null }) {
-                        Text("Xem tất cả", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            if (showMonthCalendar) "Xem cả tháng" else "Xem tất cả",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                } else if (showMonthCalendar && selectedMonthYm != currentMonthYm) {
+                    TextButton(onClick = { selectedMonthYm = currentMonthYm }) {
+                        Text("Về tháng này", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -1608,6 +1785,301 @@ private fun EpisodeChoiceRow(
         if (selected) {
             Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         }
+    }
+}
+
+@Composable
+private fun VlmbAttendanceMonthCalendar(
+    selectedMonthYm: String,
+    currentMonthYm: String,
+    todayIso: String,
+    selectedDateIso: String?,
+    statusByDate: Map<String, String>,
+    workedDaysCount: Int,
+    completedCount: Int,
+    incompleteCount: Int,
+    loadingMoreMonth: Boolean,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
+    onSelectDate: (String) -> Unit,
+    onSelectAllMonth: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val safeToday = remember(todayIso) {
+        if (VlmbAttendanceDateUtils.isValidIsoDate(todayIso)) todayIso.trim() else VlmbAttendanceDateUtils.todayIsoVietnam()
+    }
+    val monthLabel = remember(selectedMonthYm) { VlmbAttendanceDateUtils.formatMonthYearFromYmVi(selectedMonthYm) }
+    val monthCells = remember(selectedMonthYm) { VlmbAttendanceDateUtils.buildMonthCalendarCells(selectedMonthYm) }
+    val canAdvanceMonth = selectedMonthYm < currentMonthYm
+    val allSelected = selectedDateIso.isNullOrBlank()
+    val weekdayHeaders = remember { listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface(cornerRadius = VlmbDesignTokens.RadiusCard)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
+            .testTag("attendance_history_month_calendar"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = SemanticColors.SurfaceSubtle,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            onPrevMonth()
+                        }
+                        .testTag("attendance_history_month_prev")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronLeft,
+                            contentDescription = "Tháng trước",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = monthLabel,
+                    style = MaterialTheme.typography.labelLarge.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("attendance_history_month_label")
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (allSelected) MaterialTheme.colorScheme.primary else SemanticColors.SurfaceSubtle,
+                    border = if (allSelected) null else BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            VlmbHaptics.tick(haptic)
+                            onSelectAllMonth()
+                        }
+                        .testTag("attendance_history_month_all_chip")
+                ) {
+                    Text(
+                        text = "Cả tháng",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (allSelected) MaterialTheme.colorScheme.onPrimary else SemanticColors.TextSecondary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (canAdvanceMonth) SemanticColors.SurfaceSubtle else SemanticColors.SurfaceSubtle.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = canAdvanceMonth) {
+                            VlmbHaptics.tick(haptic)
+                            onNextMonth()
+                        }
+                        .testTag("attendance_history_month_next")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Tháng sau",
+                            tint = if (canAdvanceMonth) MaterialTheme.colorScheme.onSurface else SemanticColors.TextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("attendance_history_month_summary"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MonthSummaryStatTile(
+                label = "Ngày công",
+                value = "$workedDaysCount ngày",
+                valueColor = SemanticColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            MonthSummaryStatTile(
+                label = "Đủ lượt",
+                value = "$completedCount ca",
+                valueColor = SemanticColors.SuccessText,
+                modifier = Modifier.weight(1f)
+            )
+            MonthSummaryStatTile(
+                label = "Thiếu ra / Mở",
+                value = "$incompleteCount ca",
+                valueColor = if (incompleteCount > 0) SemanticColors.WarningText else SemanticColors.TextSecondary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            weekdayHeaders.forEach { label ->
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SemanticColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        monthCells.chunked(7).forEach { weekRow ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                weekRow.forEach { dateIso ->
+                    if (dateIso == null) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    } else {
+                        val isFuture = dateIso > safeToday
+                        val isSelected = selectedDateIso == dateIso
+                        val isToday = dateIso == safeToday
+                        val dayStatus = statusByDate[dateIso]
+                        val dotColor = when {
+                            dayStatus == null -> Color.Transparent
+                            isSelected -> MaterialTheme.colorScheme.onPrimary
+                            dayStatus == "COMPLETED" -> SemanticColors.SuccessText
+                            else -> SemanticColors.WarningText
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusXS))
+                                .background(
+                                    when {
+                                        isSelected -> MaterialTheme.colorScheme.primary
+                                        isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+                                        dayStatus != null -> SemanticColors.SurfaceSubtle
+                                        else -> Color.Transparent
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = when {
+                                        isSelected -> MaterialTheme.colorScheme.primary
+                                        isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        dayStatus != null -> SemanticColors.SurfaceBorder
+                                        else -> SemanticColors.SurfaceBorder.copy(alpha = 0.4f)
+                                    },
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS)
+                                )
+                                .clickable(enabled = !isFuture) {
+                                    VlmbHaptics.tick(haptic)
+                                    onSelectDate(dateIso)
+                                }
+                                .padding(vertical = 5.dp)
+                                .testTag("attendance_history_month_day_$dateIso"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = VlmbAttendanceDateUtils.dayOfMonth(dateIso).toString(),
+                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                fontWeight = if (isSelected || isToday || dayStatus != null) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    isSelected -> MaterialTheme.colorScheme.onPrimary
+                                    isFuture -> SemanticColors.TextMuted.copy(alpha = 0.5f)
+                                    isToday -> MaterialTheme.colorScheme.primary
+                                    else -> SemanticColors.TextPrimary
+                                },
+                                maxLines = 1
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                MonthLegendDot(color = SemanticColors.SuccessText, label = "Đủ lượt")
+                MonthLegendDot(color = SemanticColors.WarningText, label = "Thiếu ra / Mở")
+            }
+            if (loadingMoreMonth) {
+                Text(
+                    text = "Đang tải thêm…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthSummaryStatTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .vlmbMutedTile(cornerRadius = VlmbDesignTokens.RadiusXS)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextSecondary, maxLines = 1)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.tabularNums(),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MonthLegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(color))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextSecondary)
     }
 }
 

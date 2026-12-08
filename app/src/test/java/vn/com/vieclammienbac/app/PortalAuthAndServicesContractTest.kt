@@ -50,6 +50,7 @@ import vn.com.vieclammienbac.app.data.WorkerAttendancePunchRequest
 import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import java.io.File
 import java.io.FileOutputStream
@@ -1227,5 +1228,31 @@ class PortalAuthAndServicesContractTest {
         } catch (_: CancellationException) {
             // Expected cancellation path without false network error banner
         }
+    }
+
+    @Test
+    fun attendanceDateUtils_monthCalendarCellsAndRolloverAreDeterministic() {
+        // December 2026 starts on Tuesday -> 1 leading null (Monday), 31 days -> 35 cells total
+        val dec2026 = VlmbAttendanceDateUtils.buildMonthCalendarCells("2026-12")
+        assertEquals(35, dec2026.size)
+        assertNull(dec2026[0])
+        assertEquals("2026-12-01", dec2026[1])
+        assertEquals("2026-12-31", dec2026[31])
+        assertNull(dec2026[32])
+        assertEquals("Tháng 12, 2026", VlmbAttendanceDateUtils.formatMonthYearFromYmVi("2026-12"))
+
+        // February 2026 (non-leap) = 28 days starting on Sunday (6 leading nulls)
+        val feb2026 = VlmbAttendanceDateUtils.buildMonthCalendarCells("2026-02")
+        assertEquals(35, feb2026.size)
+        assertEquals(28, feb2026.count { it != null })
+        assertEquals("2026-02-01", feb2026[6])
+        assertEquals("2026-02-28", feb2026[33])
+
+        // February 2024 (leap) = 29 days
+        assertEquals(29, VlmbAttendanceDateUtils.buildMonthCalendarCells("2024-02").count { it != null })
+
+        // Year rollover forward & backward
+        assertEquals("2025-12", VlmbAttendanceDateUtils.shiftYearMonth("2026-01", -1))
+        assertEquals("2026-01", VlmbAttendanceDateUtils.shiftYearMonth("2025-12", 1))
     }
 }

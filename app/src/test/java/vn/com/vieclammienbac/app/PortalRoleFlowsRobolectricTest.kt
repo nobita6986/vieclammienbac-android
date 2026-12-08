@@ -2469,4 +2469,172 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("5.000.000.000 ₫", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeTestRule.onAllNodesWithText("null", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
+
+    @Test
+    fun workerAttendance_monthCalendarToggleLoadsFullMonthShowsSummaryAndFiltersDay() {
+        val todayIso = VlmbAttendanceDateUtils.todayIsoVietnam()
+        val currentYm = VlmbAttendanceDateUtils.yearMonthFromIso(todayIso)
+        val firstOfMonthIso = VlmbAttendanceDateUtils.monthStartIso(currentYm)
+        val prevYm = VlmbAttendanceDateUtils.shiftYearMonth(currentYm, -1)
+        val prevMonthIso = "$prevYm-15"
+        val requestedHistoryPages = mutableListOf<String>()
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/attendance/context") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "ok": true,
+                          "worker_account_id": "wa-m1",
+                          "server_now": "${todayIso}T02:00:00Z",
+                          "today_vn": "$todayIso",
+                          "eligible_episodes": [{
+                            "entry_id": "ep-m1",
+                            "employee_code": "HRP-901",
+                            "project_id": "prj-1",
+                            "project_display_name": "Luxshare ICT",
+                            "location": { "address": "KCN Quang Châu", "latitude": 21.3, "longitude": 105.6, "radius_meters": 200 }
+                          }],
+                          "selection_required": false,
+                          "open_shift": null,
+                          "stale_open_shift": null,
+                          "ineligible_episodes": [],
+                          "h_max_hours": 16,
+                          "photo_required": true,
+                          "gps_policy": { "max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60 }
+                        }
+                        """.trimIndent()
+                    )
+                    path == "/api/worker/attendance/history?page=1" -> {
+                        requestedHistoryPages.add(path)
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "has_more": true,
+                              "items": [{
+                                "event_id": "ev-cur-1",
+                                "checkout_event_id": "ev-cur-1-out",
+                                "project": "Luxshare ICT",
+                                "recorded_at": "${todayIso}T01:00:00Z",
+                                "checkout_at": "${todayIso}T10:00:00Z",
+                                "checkin_photo_state": "NONE",
+                                "checkout_photo_state": "NONE",
+                                "status": "COMPLETED"
+                              }]
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/attendance/history?page=2" -> {
+                        requestedHistoryPages.add(path)
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "has_more": false,
+                              "items": [
+                                {
+                                  "event_id": "ev-cur-2",
+                                  "checkout_event_id": null,
+                                  "project": "Samsung Bắc Ninh",
+                                  "recorded_at": "${firstOfMonthIso}T01:30:00Z",
+                                  "checkout_at": null,
+                                  "checkin_photo_state": "NONE",
+                                  "checkout_photo_state": "NONE",
+                                  "status": "OPEN"
+                                },
+                                {
+                                  "event_id": "ev-prev-1",
+                                  "checkout_event_id": "ev-prev-1-out",
+                                  "project": "Foxconn Bắc Giang",
+                                  "recorded_at": "${prevMonthIso}T01:00:00Z",
+                                  "checkout_at": "${prevMonthIso}T10:00:00Z",
+                                  "checkin_photo_state": "NONE",
+                                  "checkout_photo_state": "NONE",
+                                  "status": "COMPLETED"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "w-m1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_ATTENDANCE,
+                    bypassRuntimePermissionsInTest = true
+                )
+            }
+        }
+
+        waitUntilOrFail("attendance_month_initial_week_strip") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_history_week_strip")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-cur-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Toggle full-month view -> auto-fetches page=2 and renders full-month summary + current-month shifts only
+        composeTestRule.onNodeWithTag("attendance_history_month_toggle").performScrollTo().performClick()
+        waitUntilOrFail("attendance_month_calendar_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_history_month_calendar")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-cur-2")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(requestedHistoryPages.contains("/api/worker/attendance/history?page=2"))
+        composeTestRule.onNodeWithTag("attendance_history_month_summary").performScrollTo().assertIsDisplayed()
+        val expectedWorkedDays = if (todayIso == firstOfMonthIso) "1 ngày" else "2 ngày"
+        composeTestRule.onNodeWithText(expectedWorkedDays, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        assertEquals(2, composeTestRule.onAllNodesWithText("1 ca", useUnmergedTree = true).fetchSemanticsNodes().size)
+        composeTestRule.onNodeWithTag("attendance_shift_ev-cur-1").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_shift_ev-cur-2").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_shift_ev-prev-1").assertDoesNotExist()
+
+        // Tap a day cell in month calendar to filter, then tap "Cả tháng" to restore
+        if (todayIso != firstOfMonthIso) {
+            composeTestRule.onNodeWithTag("attendance_history_month_day_$firstOfMonthIso").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("attendance_shift_ev-cur-2").performScrollTo().assertIsDisplayed()
+            composeTestRule.onNodeWithTag("attendance_shift_ev-cur-1").assertDoesNotExist()
+
+            composeTestRule.onNodeWithTag("attendance_history_month_all_chip").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithTag("attendance_shift_ev-cur-1").performScrollTo().assertIsDisplayed()
+        }
+
+        // Switch to previous month -> shows previous month label and ev-prev-1 shift
+        composeTestRule.onNodeWithTag("attendance_history_month_prev").performScrollTo().performClick()
+        waitUntilOrFail("attendance_prev_month_displayed") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_shift_ev-prev-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText(VlmbAttendanceDateUtils.formatMonthYearFromYmVi(prevYm), useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_shift_ev-cur-1").assertDoesNotExist()
+
+        // Toggle back to week strip
+        composeTestRule.onNodeWithTag("attendance_history_month_toggle").performScrollTo().performClick()
+        waitUntilOrFail("attendance_back_to_week_strip") {
+            composeTestRule.onAllNodes(hasTestTag("attendance_history_week_strip")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 }
