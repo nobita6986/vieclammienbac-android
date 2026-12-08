@@ -414,6 +414,7 @@ fun PortalLoginScreen(
 fun PortalChangePasswordDialog(
     authService: PortalAuthService,
     isWorkerVoluntaryNotice: Boolean = false,
+    onPasswordChanged: () -> Unit = {},
     onSessionExpired: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -433,6 +434,7 @@ fun PortalChangePasswordDialog(
         scope.launch {
             try {
                 authService.changePassword(currentPw, newPw, confirmPw)
+                onPasswordChanged()
                 successMsg = "Đổi mật khẩu thành công."
                 currentPw = ""
                 newPw = ""

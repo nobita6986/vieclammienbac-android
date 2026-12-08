@@ -404,7 +404,14 @@ class PortalApiException(
     cause: Throwable? = null
 ) : Exception(message, cause) {
     val isSessionExpired: Boolean
-        get() = statusCode == 401 || backendCode == "UNAUTHENTICATED" || backendCode == "AUTH_UNAUTHENTICATED"
+        get() = when {
+            backendCode == "AUTH_INVALID_CURRENT_PASSWORD" ||
+                backendCode == "AUTH_INVALID_CREDENTIALS" -> false
+            statusCode == 401 ||
+                backendCode == "UNAUTHENTICATED" ||
+                backendCode == "AUTH_UNAUTHENTICATED" -> true
+            else -> false
+        }
     val isForbidden: Boolean
         get() = statusCode == 403
     val isExpiredPhoto: Boolean
@@ -775,7 +782,11 @@ class PortalHttpClient(
                 ?: errObj?.optInt("retry_after_seconds", 0)?.takeIf { it > 0 }
 
             val message = when {
-                statusCode == 401 || code == "UNAUTHENTICATED" || code == "AUTH_UNAUTHENTICATED" ->
+                (statusCode == 401 &&
+                    code != "AUTH_INVALID_CURRENT_PASSWORD" &&
+                    code != "AUTH_INVALID_CREDENTIALS") ||
+                    code == "UNAUTHENTICATED" ||
+                    code == "AUTH_UNAUTHENTICATED" ->
                     "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
                 code == "WORKER_ATTENDANCE_PHOTO_EXPIRED" || statusCode == 410 ->
                     "Ảnh chấm công chỉ hiển thị trong 60 ngày."
@@ -795,9 +806,9 @@ class PortalHttpClient(
                     "Tài khoản không có quyền truy cập chức năng này."
                 code == "CSRF_REJECTED" ->
                     "Yêu cầu không hợp lệ về nguồn gốc truy cập. Vui lòng cập nhật app hoặc thử lại."
-                code == "PASSWORD_CHANGE_INVALID" || code == "PASSWORD_POLICY_REJECTED" ->
+                code == "PASSWORD_CHANGE_INVALID" || code == "PASSWORD_POLICY_REJECTED" || code == "AUTH_PASSWORD_TOO_WEAK" ->
                     "Mật khẩu mới cần tối thiểu 8 ký tự và không được trùng mật khẩu mặc định."
-                code == "CURRENT_PASSWORD_INVALID" ->
+                code == "CURRENT_PASSWORD_INVALID" || code == "AUTH_INVALID_CURRENT_PASSWORD" ->
                     "Mật khẩu hiện tại chưa chính xác."
                 code == "VERSION_CONFLICT" ->
                     "Hồ sơ đã được cập nhật ở nơi khác. Vui lòng tải lại và thử lại."

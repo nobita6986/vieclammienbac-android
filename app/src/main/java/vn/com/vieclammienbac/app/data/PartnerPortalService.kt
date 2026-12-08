@@ -303,6 +303,20 @@ object PartnerFinanceFormatters {
             null, "" -> null
             else -> status.trim()
         }
+
+    fun ledgerScopeLabel(scope: String?): String =
+        when (scope?.trim()?.uppercase(Locale.US)) {
+            "SHARED_ADVANCE" -> "Dư ứng chung"
+            "LEGACY_UNALLOCATED" -> "Sổ chưa phân bổ dự án"
+            "PROJECT_ACCOUNTANT" -> "Sổ theo dự án"
+            null, "" -> "Sổ theo dự án"
+            else -> scope.trim()
+        }
+
+    fun isPositiveMinor(raw: String?): Boolean {
+        val value = raw?.trim()?.toBigIntegerOrNull() ?: return false
+        return value > java.math.BigInteger.ZERO
+    }
 }
 
 class PartnerPortalService(

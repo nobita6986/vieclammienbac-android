@@ -19,7 +19,9 @@ data class WorkerPortalProfile(
     val passwordChangedAt: String?,
     val verifiedEpisodeCount: Int,
     val version: Int,
-    val cccdPlain: String? = null
+    val cccdPlain: String? = null,
+    val workerId: String? = null,
+    val workerCode: String? = null
 )
 
 data class WorkerEpisodeSummary(
@@ -200,7 +202,9 @@ class WorkerPortalService(
             passwordChangedAt = p.optNullableStr("password_changed_at"),
             verifiedEpisodeCount = p.optInt("verified_episode_count", 0),
             version = p.optInt("version", 1),
-            cccdPlain = p.optNullableStr("cccd")
+            cccdPlain = p.optNullableStr("cccd"),
+            workerId = p.optNullableStr("worker_id"),
+            workerCode = p.optNullableStr("worker_code")
         )
     }
 

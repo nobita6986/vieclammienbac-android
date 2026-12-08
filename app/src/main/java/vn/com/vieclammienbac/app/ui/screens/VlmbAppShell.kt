@@ -539,6 +539,18 @@ fun VlmbAppShell(
         PortalChangePasswordDialog(
             authService = authService,
             isWorkerVoluntaryNotice = actorSnapshot.isWorker,
+            onPasswordChanged = {
+                val latest = currentActor
+                if (latest?.workerAccount != null) {
+                    currentActor = latest.copy(
+                        workerAccount = latest.workerAccount.copy(mustChangePassword = false)
+                    )
+                } else if (latest?.partnerAccount != null) {
+                    currentActor = latest.copy(
+                        partnerAccount = latest.partnerAccount.copy(mustChangePassword = false)
+                    )
+                }
+            },
             onSessionExpired = handleSessionExpired,
             onDismiss = { changePasswordOpen = false }
         )
