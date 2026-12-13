@@ -2655,4 +2655,157 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithTag("attendance_history_month_calendar").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun partnerProfile_hidesNullFieldsSyncsAfterSave_andMonthlyReportRendersLegacyRows() {
+        var patchBody: JSONObject? = null
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/partner/profile" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(
+                            """
+                            {
+                              "profile": {
+                                "display_name": "Đối tác Mẫu",
+                                "address": null,
+                                "phone": null,
+                                "code": "CTV_FALLBACK",
+                                "partner_kind": "COLLABORATOR",
+                                "version": 4
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/partner/profile" && request.method == "PATCH" -> {
+                        patchBody = JSONObject(request.body.readUtf8())
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody(
+                                """
+                                {
+                                  "profile": {
+                                    "display_name": "Đối tác Đã Lưu",
+                                    "address": null,
+                                    "phone": "0366060116",
+                                    "code": "CTV_FALLBACK",
+                                    "partner_kind": "COLLABORATOR",
+                                    "version": 5
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                    }
+                    path.startsWith("/api/partner/finance/overview") -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(
+                            """
+                            {
+                              "overview": {
+                                "vendor": {"display_name": "Đối tác Mẫu"},
+                                "summary": {
+                                  "payable_minor": "0",
+                                  "sub_ledger_advance_minor": "0",
+                                  "shared_advance_balance_minor": "0",
+                                  "shared_advance_movement_count": 0,
+                                  "sub_ledger_count": 0,
+                                  "has_any_ledger": true
+                                },
+                                "sub_ledgers": [],
+                                "available_projects": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/partner/finance/monthly") -> MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(
+                            """
+                            {
+                              "report": {
+                                "filters": {"month": "2026-12"},
+                                "totals": {
+                                  "sub_ledger_count": 0,
+                                  "obligations_in_month_minor": "3000000",
+                                  "paid_in_month_minor": "1000000",
+                                  "advanced_in_month_minor": "0",
+                                  "closing_payable_minor": "2000000",
+                                  "closing_advance_minor": "0"
+                                },
+                                "rows": [],
+                                "legacy_rows": [
+                                  {
+                                    "balance_before_month_minor": "500000",
+                                    "obligations_in_month_minor": "2500000",
+                                    "paid_and_advanced_in_month_minor": "1000000",
+                                    "closing_balance_minor": "2000000",
+                                    "closing_direction": "PAYABLE",
+                                    "in_month_entry_count": 3,
+                                    "overdue_payable_minor": "400000",
+                                    "overdue_entry_count": 1
+                                  }
+                                ]
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val ctv = PortalActor(
+            appUserId = "ctv-null-1",
+            displayName = "Đối tác Mẫu",
+            partnerAccount = PartnerAccountInfo("COLLABORATOR", "CTV_FALLBACK", "ACTIVE", false)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = ctv,
+                    initialTab = PortalAppTab.PARTNER_PROFILE
+                )
+            }
+        }
+
+        waitUntilOrFail("partner_profile_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_profile_display_name")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("null").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("partner_profile_display_name").performTextReplacement("Đối tác Đã Lưu")
+        composeTestRule.onNodeWithTag("partner_profile_phone").performTextReplacement("0366060116")
+        composeTestRule.onNodeWithTag("partner_profile_save_button").performScrollTo().performClick()
+
+        waitUntilOrFail("partner_profile_saved") {
+            composeTestRule.onAllNodes(hasTestTag("partner_profile_save_success")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("", patchBody?.optString("address"))
+        composeTestRule.onNodeWithText("null").assertDoesNotExist()
+
+        // Navigate to Sổ công nợ -> Tab Theo tháng -> renders legacy_rows even when project rows empty
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_partner_finance").performClick()
+        waitUntilOrFail("partner_finance_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_tab_report")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("partner_finance_tab_report").performClick()
+        waitUntilOrFail("partner_finance_legacy_row_visible") {
+            composeTestRule.onAllNodes(hasTestTag("partner_finance_monthly_legacy_row_0")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("partner_finance_monthly_legacy_header").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sổ chưa phân bổ dự án", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
 }

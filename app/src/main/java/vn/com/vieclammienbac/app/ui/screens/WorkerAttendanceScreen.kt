@@ -148,18 +148,30 @@ internal object VlmbAttendanceDateUtils {
         )
     }
 
+    private val FRACTIONAL_SECONDS_REGEX = Regex("\\.(\\d+)(?=Z|[+-]|$)")
+
     private fun parseUtcTimestamp(isoUtc: String?): Date? {
         val raw = isoUtc?.trim().orEmpty()
         if (raw.isEmpty()) return null
+        val normalized = raw.replace(FRACTIONAL_SECONDS_REGEX) { match ->
+            "." + match.groupValues[1].take(3).padEnd(3, '0')
+        }
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSSX",
             "yyyy-MM-dd'T'HH:mm:ssX"
         )
         for (pattern in patterns) {
             val parsed: Date? = runCatching {
-                SimpleDateFormat(pattern, Locale.US).apply { timeZone = UTC_TZ }.parse(raw)
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    if (pattern.endsWith("'Z'")) {
+                        timeZone = UTC_TZ
+                    }
+                }.parse(normalized)
             }.getOrNull()
             if (parsed != null) return parsed
         }

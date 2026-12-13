@@ -492,7 +492,7 @@ internal object PublicJobsSchemaHelper {
         for (i in 0 until laborArr.length()) {
             val ltObj = laborArr.optJSONObject(i)
                 ?: throw PublicContractValidationException("labor_types[$i] phải là object.")
-            requireExactKeys(ltObj, LABOR_TYPE_KEYS, "labor_types[$i]")
+            requireRequiredKeys(ltObj, LABOR_TYPE_KEYS, "labor_types[$i]")
             val key = requireNonEmptyString(ltObj, "labor_type_key")
             if (!LABOR_TYPE_KEY_PATTERN.matches(key) || !seenLaborKeys.add(key)) {
                 throw PublicContractValidationException("labor_type_key không hợp lệ hoặc bị trùng.")
@@ -504,7 +504,7 @@ internal object PublicJobsSchemaHelper {
     }
 
     fun parseCompensationSection(obj: JSONObject): PublicJobCompensationSection {
-        requireExactKeys(obj, COMPENSATION_KEYS, "compensation")
+        requireRequiredKeys(obj, COMPENSATION_KEYS, "compensation")
         val baseSalaryVnd = requireNullableVndString(obj, "base_salary_vnd")
         val baseSalaryConditions = requireNullableNonEmptyString(obj, "base_salary_conditions")
         val attendanceBonusVnd = requireNullableVndString(obj, "attendance_bonus_vnd")
@@ -582,7 +582,7 @@ internal object PublicJobsSchemaHelper {
     }
 
     fun parseDocumentsSection(obj: JSONObject): PublicJobDocumentsSection {
-        requireExactKeys(obj, DOCUMENTS_KEYS, "documents")
+        requireRequiredKeys(obj, DOCUMENTS_KEYS, "documents")
         val requireOriginalCccdAndCopy = requireBoolean(obj, "require_original_cccd_and_copy")
         val requireCertifiedResume = requireBoolean(obj, "require_certified_resume")
         val requireHealthCertificateWithin6Months = requireBoolean(obj, "require_health_certificate_within_6_months")
@@ -611,14 +611,12 @@ internal object PublicJobsSchemaHelper {
         )
     }
 
-    fun requireExactKeys(obj: JSONObject, expectedKeys: Set<String>, label: String) {
-        val actualKeys = HashSet<String>()
-        val iter = obj.keys()
-        while (iter.hasNext()) {
-            actualKeys.add(iter.next())
-        }
-        if (actualKeys != expectedKeys) {
-            throw PublicContractValidationException("Cấu trúc $label không khớp contract.")
+    fun requireRequiredKeys(obj: JSONObject, requiredKeys: Set<String>, label: String) {
+        val missingKeys = requiredKeys.filter { !obj.has(it) }
+        if (missingKeys.isNotEmpty()) {
+            throw PublicContractValidationException(
+                "Cấu trúc $label thiếu trường bắt buộc: ${missingKeys.joinToString(", ")}."
+            )
         }
     }
 

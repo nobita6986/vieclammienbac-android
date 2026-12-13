@@ -197,10 +197,22 @@ data class PartnerFinanceMonthlyRow(
     val overdueEntryCount: Int = 0
 )
 
+data class PartnerFinanceMonthlyLegacyRow(
+    val balanceBeforeMonthMinor: String,
+    val obligationsInMonthMinor: String,
+    val paidAndAdvancedInMonthMinor: String,
+    val closingBalanceMinor: String,
+    val closingDirection: String,
+    val inMonthEntryCount: Int,
+    val overduePayableMinor: String? = null,
+    val overdueEntryCount: Int = 0
+)
+
 data class PartnerFinanceMonthlyReport(
     val month: String?,
     val totals: PartnerFinanceMonthlyTotals,
     val rows: List<PartnerFinanceMonthlyRow>,
+    val legacyRows: List<PartnerFinanceMonthlyLegacyRow> = emptyList(),
     val partner: PartnerFinancePartnerSummary? = null,
     val period: PartnerFinanceResolvedPeriodWindow? = null
 )
@@ -322,18 +334,21 @@ object PartnerFinanceFormatters {
 class PartnerPortalService(
     private val httpClient: PortalHttpClient
 ) {
+    private fun parsePartnerProfile(p: JSONObject, fallbackVersion: Int = 1): PartnerProfile = PartnerProfile(
+        displayName = p.optNullableString("display_name").orEmpty(),
+        address = p.optNullableString("address").orEmpty(),
+        phone = p.optNullableString("phone").orEmpty(),
+        partnerCode = p.optNullableString("partner_code")
+            ?: p.optNullableString("code").orEmpty(),
+        partnerKind = p.optNullableString("partner_kind").orEmpty(),
+        version = p.optInt("version", fallbackVersion)
+    )
+
     suspend fun fetchProfile(): PartnerProfile {
         val json = httpClient.getJson("/api/partner/profile")
         val p = json.optJSONObject("profile")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu thông tin hồ sơ đối tác.")
-        return PartnerProfile(
-            displayName = p.optString("display_name", "").trim(),
-            address = p.optString("address", "").trim(),
-            phone = p.optString("phone", "").trim(),
-            partnerCode = p.optString("partner_code", "").trim(),
-            partnerKind = p.optString("partner_kind", "").trim(),
-            version = p.optInt("version", 1)
-        )
+        return parsePartnerProfile(p)
     }
 
     suspend fun updateProfile(
@@ -361,14 +376,7 @@ class PartnerPortalService(
         )
         val p = json.optJSONObject("profile")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu dữ liệu hồ sơ sau cập nhật.")
-        return PartnerProfile(
-            displayName = p.optString("display_name", "").trim(),
-            address = p.optString("address", "").trim(),
-            phone = p.optString("phone", "").trim(),
-            partnerCode = p.optString("partner_code", "").trim(),
-            partnerKind = p.optString("partner_kind", "").trim(),
-            version = p.optInt("version", expectedVersion)
-        )
+        return parsePartnerProfile(p, fallbackVersion = expectedVersion)
     }
 
     suspend fun fetchRecruitmentSummary(
@@ -386,12 +394,12 @@ class PartnerPortalService(
         val s = json.optJSONObject("summary")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu dữ liệu tuyển dụng Vendor.")
         return PartnerRecruitmentSummary(
-            vendorId = s.optString("vendor_id", ""),
-            vendorName = s.optString("vendor_name", ""),
-            dateFrom = s.optString("date_from", ""),
-            dateTo = s.optString("date_to", ""),
+            vendorId = s.optNullableString("vendor_id").orEmpty(),
+            vendorName = s.optNullableString("vendor_name").orEmpty(),
+            dateFrom = s.optNullableString("date_from").orEmpty(),
+            dateTo = s.optNullableString("date_to").orEmpty(),
             projectId = s.optNullableString("project_id"),
-            groupBy = s.optString("group_by", "month"),
+            groupBy = s.optNullableString("group_by") ?: "month",
             totalWorkers = s.optInt("total_workers", 0),
             onCount = s.optInt("on_count", 0),
             offCount = s.optInt("off_count", 0),
@@ -422,13 +430,13 @@ class PartnerPortalService(
                 val obj = itemsArr.optJSONObject(i) ?: continue
                 add(
                     PartnerWorkerItem(
-                        entryId = obj.optString("entry_id", ""),
+                        entryId = obj.optNullableString("entry_id").orEmpty(),
                         fullName = obj.optNullableString("full_name"),
-                        employeeCode = obj.optString("employee_code", ""),
-                        projectId = obj.optString("project_id", ""),
-                        projectName = obj.optString("project_name", ""),
-                        firstWorkDate = obj.optString("first_work_date", ""),
-                        employmentStatus = obj.optString("employment_status", "UNCONFIRMED")
+                        employeeCode = obj.optNullableString("employee_code").orEmpty(),
+                        projectId = obj.optNullableString("project_id").orEmpty(),
+                        projectName = obj.optNullableString("project_name").orEmpty(),
+                        firstWorkDate = obj.optNullableString("first_work_date").orEmpty(),
+                        employmentStatus = obj.optNullableString("employment_status") ?: "UNCONFIRMED"
                     )
                 )
             }
@@ -639,6 +647,24 @@ class PartnerPortalService(
                 )
             }
         }
+        val legacyArr = rep.optJSONArray("legacy_rows") ?: JSONArray()
+        val legacyRows = buildList {
+            for (i in 0 until legacyArr.length()) {
+                val r = legacyArr.optJSONObject(i) ?: continue
+                add(
+                    PartnerFinanceMonthlyLegacyRow(
+                        balanceBeforeMonthMinor = r.optNullableString("balance_before_month_minor") ?: "0",
+                        obligationsInMonthMinor = r.optNullableString("obligations_in_month_minor") ?: "0",
+                        paidAndAdvancedInMonthMinor = r.optNullableString("paid_and_advanced_in_month_minor") ?: "0",
+                        closingBalanceMinor = r.optNullableString("closing_balance_minor") ?: "0",
+                        closingDirection = r.optNullableString("closing_direction") ?: "BALANCED",
+                        inMonthEntryCount = r.optInt("in_month_entry_count", 0),
+                        overduePayableMinor = r.optNullableString("overdue_payable_minor"),
+                        overdueEntryCount = r.optInt("overdue_entry_count", 0)
+                    )
+                )
+            }
+        }
         return PartnerFinanceMonthlyReport(
             month = resolvedFilterMonth,
             totals = PartnerFinanceMonthlyTotals(
@@ -652,6 +678,7 @@ class PartnerPortalService(
                 overdueEntryCount = tot.optInt("overdue_entry_count", 0)
             ),
             rows = rows,
+            legacyRows = legacyRows,
             partner = partner,
             period = period
         )
