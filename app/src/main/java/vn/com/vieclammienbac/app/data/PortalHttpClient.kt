@@ -604,16 +604,17 @@ class PortalHttpClient(
         isWrite: Boolean = false,
         crossinline onResponse: (okhttp3.Response) -> T
     ): T = withContext(Dispatchers.IO) {
+        val baseRequest = withAppVersionHeaders(request, normalizedBaseUrl)
         val maxAttempts = if (isWrite) 1 else 3
         val retryDelaysMs = longArrayOf(200L, 500L)
-        val endpoint = request.url.encodedPath
-        val payloadBytes = runCatching { request.body?.contentLength() }.getOrNull()?.takeIf { it >= 0L }
+        val endpoint = baseRequest.url.encodedPath
+        val payloadBytes = runCatching { baseRequest.body?.contentLength() }.getOrNull()?.takeIf { it >= 0L }
         var attempt = 0
         while (true) {
             val attemptRequest = if (attempt == 0) {
-                request
+                baseRequest
             } else {
-                request.newBuilder().header("Connection", "close").build()
+                baseRequest.newBuilder().header("Connection", "close").build()
             }
             val startMs = System.currentTimeMillis()
             val call = httpClient.newCall(attemptRequest)
@@ -746,8 +747,35 @@ class PortalHttpClient(
 
     companion object {
         private const val LOG_TAG = "VlmbPortalHttp"
+        const val HEADER_APP_VERSION = "X-App-Version"
+        const val HEADER_APP_BUILD = "X-App-Build"
+        const val HEADER_APP_ID = "X-App-Id"
+        const val APP_ID_VALUE = "vn.com.vieclammienbac.app"
+        private val EXTERNAL_STORAGE_HOST_SUFFIXES = listOf(
+            ".r2.cloudflarestorage.com",
+            ".amazonaws.com",
+            ".storage.googleapis.com"
+        )
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
+
+        fun shouldAttachAppVersionHeaders(requestUrl: HttpUrl, portalBaseUrl: String): Boolean {
+            val portalHost = portalBaseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.ROOT) ?: return false
+            val reqHost = requestUrl.host.lowercase(Locale.ROOT)
+            if (reqHost != portalHost) return false
+            return EXTERNAL_STORAGE_HOST_SUFFIXES.none { suffix -> reqHost.endsWith(suffix) }
+        }
+
+        fun withAppVersionHeaders(request: Request, portalBaseUrl: String): Request {
+            if (!shouldAttachAppVersionHeaders(request.url, portalBaseUrl)) {
+                return request
+            }
+            return request.newBuilder()
+                .header(HEADER_APP_VERSION, BuildConfig.VERSION_NAME)
+                .header(HEADER_APP_BUILD, BuildConfig.VERSION_CODE.toString())
+                .header(HEADER_APP_ID, APP_ID_VALUE)
+                .build()
+        }
 
         private fun formatDiagnosticUtc(epochMs: Long): String =
             SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
@@ -766,6 +794,12 @@ class PortalHttpClient(
             }
         }
 
+        private fun JSONObject?.optNonBlankString(key: String): String? {
+            if (this == null || !has(key) || isNull(key)) return null
+            val raw = opt(key) as? String ?: return null
+            return raw.trim().ifEmpty { null }
+        }
+
         fun mapPortalHttpError(
             statusCode: Int,
             bodyStr: String,
@@ -773,11 +807,13 @@ class PortalHttpClient(
         ): PortalApiException {
             val errObj = runCatching { JSONObject(bodyStr) }.getOrNull()
             val nested = errObj?.optJSONObject("error")
-            val code = (errObj?.optString("code")?.trim()?.ifEmpty { null }
-                ?: nested?.optString("code")?.trim()?.ifEmpty { null }
+            val code = (errObj.optNonBlankString("code")
+                ?: nested.optNonBlankString("code")
                 ?: "HTTP_$statusCode").uppercase(Locale.ROOT)
-            val field = errObj?.optString("field")?.trim()?.ifEmpty { null }
-                ?: nested?.optString("field")?.trim()?.ifEmpty { null }
+            val field = errObj.optNonBlankString("field")
+                ?: nested.optNonBlankString("field")
+            val backendMessage = errObj.optNonBlankString("message")
+                ?: nested.optNonBlankString("message")
             val retryAfter = retryAfterHeader?.trim()?.toIntOrNull()?.takeIf { it > 0 }
                 ?: errObj?.optInt("retry_after_seconds", 0)?.takeIf { it > 0 }
 
@@ -788,6 +824,8 @@ class PortalHttpClient(
                     code == "UNAUTHENTICATED" ||
                     code == "AUTH_UNAUTHENTICATED" ->
                     "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+                code == "MAINTENANCE_MODE" ->
+                    backendMessage ?: "Hệ thống đang bảo trì. Vui lòng thử lại sau."
                 code == "WORKER_ATTENDANCE_PHOTO_EXPIRED" || statusCode == 410 ->
                     "Ảnh chấm công chỉ hiển thị trong 60 ngày."
                 code == "AUTH_INVALID_CREDENTIALS" ->
@@ -804,6 +842,10 @@ class PortalHttpClient(
                     "Tài khoản không có quyền truy cập cổng Người lao động."
                 code == "PARTNER_FORBIDDEN" ->
                     "Tài khoản không có quyền truy cập chức năng này."
+                code == "PARTNER_INVALID" ->
+                    "Dữ liệu đối tác hoặc bộ lọc không hợp lệ. Vui lòng kiểm tra lại."
+                code == "PARTNER_CONFLICT" ->
+                    "Dữ liệu đối tác đã thay đổi hoặc bị trùng lặp. Vui lòng tải lại và thử lại."
                 code == "CSRF_REJECTED" ->
                     "Yêu cầu không hợp lệ về nguồn gốc truy cập. Vui lòng cập nhật app hoặc thử lại."
                 code == "PASSWORD_CHANGE_INVALID" || code == "PASSWORD_POLICY_REJECTED" || code == "AUTH_PASSWORD_TOO_WEAK" ->
@@ -832,7 +874,7 @@ class PortalHttpClient(
                     "Không tìm thấy ca đang mở hợp lệ để chấm công Ra."
                 code == "WORKER_ATTENDANCE_SHIFT_PAIR_WINDOW_EXCEEDED" || code == "WORKER_ATTENDANCE_SHIFT_ALREADY_AUTO_CLOSED" ->
                     "Ca mở trước đó đã quá giới hạn thời gian ghép cặp."
-                code == "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH" ->
+                code == "WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH" || code == "OPEN_SHIFT_PROJECT_MISMATCH" ->
                     "Dự án hiện tại không khớp với ca đang mở. Hệ thống sẽ tải lại trạng thái ca."
                 code == "WORKER_ATTENDANCE_PROJECT_CHANGED" ->
                     "Dự án chấm công đã thay đổi. Vui lòng kiểm tra lại dự án trước khi chấm công."
@@ -856,6 +898,8 @@ class PortalHttpClient(
                     "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca."
                 code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE" ->
                     "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
+                statusCode == 503 ->
+                    backendMessage ?: "Hệ thống đang bảo trì hoặc tạm thời không khả dụng. Vui lòng thử lại sau."
                 statusCode == 429 ->
                     if (retryAfter != null) "Bạn thao tác quá nhanh. Vui lòng thử lại sau $retryAfter giây."
                     else "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."

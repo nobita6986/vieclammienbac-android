@@ -12,6 +12,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -1265,5 +1266,330 @@ class PortalAuthAndServicesContractTest {
         // Year rollover forward & backward
         assertEquals("2025-12", VlmbAttendanceDateUtils.shiftYearMonth("2026-01", -1))
         assertEquals("2026-01", VlmbAttendanceDateUtils.shiftYearMonth("2025-12", 1))
+    }
+
+    @Test
+    fun attendanceDateUtils_normalizesPostgresMicrosecondsWithoutSixteenMinuteDrift() {
+        val microUtc = "2026-12-13T01:00:00.999999Z"
+        assertEquals("08:00 13/12/2026", VlmbAttendanceDateUtils.formatTimestampVi(microUtc))
+        assertEquals("08:00", VlmbAttendanceDateUtils.formatShiftTimeDisplay(microUtc, "2026-12-13"))
+        assertEquals("2026-12-13", VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(microUtc))
+
+        // Near UTC boundary: 16:59:59.999999Z -> 23:59:59 VN on 2026-12-13 (must NOT drift to next day!)
+        val lateVnUtc = "2026-12-13T16:59:59.999999Z"
+        assertEquals("23:59 13/12/2026", VlmbAttendanceDateUtils.formatTimestampVi(lateVnUtc))
+        assertEquals("23:59", VlmbAttendanceDateUtils.formatShiftTimeDisplay(lateVnUtc, "2026-12-13"))
+        assertEquals("2026-12-13", VlmbAttendanceDateUtils.isoDateVietnamFromTimestamp(lateVnUtc))
+
+        // 1-digit fractional second, offset +00:00, and whole seconds without fraction
+        assertEquals("08:00 13/12/2026", VlmbAttendanceDateUtils.formatTimestampVi("2026-12-13T01:00:00.5Z"))
+        assertEquals("08:00 13/12/2026", VlmbAttendanceDateUtils.formatTimestampVi("2026-12-13T01:00:00.123456+00:00"))
+        assertEquals("08:00 13/12/2026", VlmbAttendanceDateUtils.formatTimestampVi("2026-12-13T01:00:00Z"))
+    }
+
+    @Test
+    fun partnerProfileAndRecruitment_treatJsonNullAsEmptyAndFallbackPartnerCode() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        servers.add(server)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "profile": {
+                        "display_name": "CTV Nguyễn A",
+                        "address": null,
+                        "phone": null,
+                        "code": "CTV09",
+                        "partner_kind": "COLLABORATOR",
+                        "version": 2
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "profile": {
+                        "display_name": "CTV Nguyễn A",
+                        "address": null,
+                        "phone": null,
+                        "partner_code": "CTV09_V2",
+                        "partner_kind": "COLLABORATOR",
+                        "version": 3
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "summary": {
+                        "vendor_id": null,
+                        "vendor_name": "Vendor A",
+                        "date_from": null,
+                        "date_to": null,
+                        "project_id": null,
+                        "group_by": null,
+                        "total_workers": 5,
+                        "on_count": 4,
+                        "off_count": 1,
+                        "unconfirmed_count": 0,
+                        "by_project": [],
+                        "by_period": [],
+                        "available_projects": []
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val httpClient = PortalHttpClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            cookieJar = HostScopedCookieJar(cipher = testCipher())
+        )
+        val service = PartnerPortalService(httpClient)
+
+        val fetched = service.fetchProfile()
+        assertEquals("CTV Nguyễn A", fetched.displayName)
+        assertEquals("", fetched.address)
+        assertEquals("", fetched.phone)
+        assertEquals("CTV09", fetched.partnerCode)
+        assertEquals("COLLABORATOR", fetched.partnerKind)
+        assertEquals(2, fetched.version)
+
+        val updated = service.updateProfile(
+            displayName = fetched.displayName,
+            address = fetched.address,
+            phone = fetched.phone,
+            expectedVersion = fetched.version,
+            idempotencyKey = "idem-null-safe-123456"
+        )
+        assertEquals("", updated.address)
+        assertEquals("", updated.phone)
+        assertEquals("CTV09_V2", updated.partnerCode)
+
+        val summary = service.fetchRecruitmentSummary()
+        assertEquals("", summary.vendorId)
+        assertEquals("", summary.dateFrom)
+        assertEquals("", summary.dateTo)
+        assertNull(summary.projectId)
+        assertEquals("month", summary.groupBy)
+
+        server.takeRequest()
+        val patchReq = server.takeRequest()
+        val patchBody = JSONObject(patchReq.body.readUtf8())
+        assertEquals("", patchBody.getString("address"))
+        assertEquals("", patchBody.getString("phone"))
+        assertFalse(patchBody.toString().contains("\"null\""))
+    }
+
+    @Test
+    fun mapPortalHttpError_mapsPartnerAndMaintenanceAndOpenShiftCodes() {
+        val partnerInvalid = PortalHttpClient.mapPortalHttpError(400, """{"code":"PARTNER_INVALID"}""")
+        assertEquals("PARTNER_INVALID", partnerInvalid.backendCode)
+        assertTrue(partnerInvalid.message.contains("hợp lệ"))
+
+        val partnerConflict = PortalHttpClient.mapPortalHttpError(409, """{"code":"PARTNER_CONFLICT"}""")
+        assertEquals("PARTNER_CONFLICT", partnerConflict.backendCode)
+        assertTrue(partnerConflict.isConflictReloadNeeded)
+        assertTrue(partnerConflict.message.contains("thay đổi"))
+
+        val openShiftMismatch = PortalHttpClient.mapPortalHttpError(409, """{"code":"OPEN_SHIFT_PROJECT_MISMATCH"}""")
+        assertEquals("OPEN_SHIFT_PROJECT_MISMATCH", openShiftMismatch.backendCode)
+        assertTrue(openShiftMismatch.isConflictReloadNeeded)
+        assertTrue(openShiftMismatch.message.contains("ca đang mở"))
+
+        val maintenanceWithMsg = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"code":"MAINTENANCE_MODE","message":"Hệ thống đang bảo trì đến 23:00 hôm nay."}"""
+        )
+        assertEquals(503, maintenanceWithMsg.statusCode)
+        assertEquals("MAINTENANCE_MODE", maintenanceWithMsg.backendCode)
+        assertEquals("Hệ thống đang bảo trì đến 23:00 hôm nay.", maintenanceWithMsg.message)
+
+        val maintenanceDefaultMsg = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"code":"MAINTENANCE_MODE","message":null}"""
+        )
+        assertEquals("MAINTENANCE_MODE", maintenanceDefaultMsg.backendCode)
+        assertTrue(maintenanceDefaultMsg.message.contains("bảo trì"))
+
+        val attendanceUnavailable = PortalHttpClient.mapPortalHttpError(
+            503,
+            """{"code":"WORKER_ATTENDANCE_UNAVAILABLE"}"""
+        )
+        assertEquals("WORKER_ATTENDANCE_UNAVAILABLE", attendanceUnavailable.backendCode)
+        assertTrue(attendanceUnavailable.message.contains("Gửi lại"))
+    }
+
+    @Test
+    fun partnerFinanceMonthlyReport_parsesLegacyRowsAndToleratesEmptyOrMissing() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        servers.add(server)
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "report": {
+                        "filters": {"month": "2026-12"},
+                        "totals": {
+                          "sub_ledger_count": 1,
+                          "obligations_in_month_minor": "2500000",
+                          "paid_in_month_minor": "500000",
+                          "advanced_in_month_minor": "0",
+                          "closing_payable_minor": "2000000",
+                          "closing_advance_minor": "0"
+                        },
+                        "rows": [],
+                        "legacy_rows": [
+                          {
+                            "balance_before_month_minor": "100000",
+                            "obligations_in_month_minor": "2400000",
+                            "paid_and_advanced_in_month_minor": "500000",
+                            "closing_balance_minor": "2000000",
+                            "closing_direction": "PAYABLE",
+                            "in_month_entry_count": 4,
+                            "overdue_payable_minor": "600000",
+                            "overdue_entry_count": 2
+                          }
+                        ]
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """
+                    {
+                      "report": {
+                        "filters": {"month": "2026-11"},
+                        "totals": {
+                          "sub_ledger_count": 0,
+                          "obligations_in_month_minor": "0",
+                          "paid_in_month_minor": "0",
+                          "advanced_in_month_minor": "0",
+                          "closing_payable_minor": "0",
+                          "closing_advance_minor": "0"
+                        },
+                        "rows": []
+                      }
+                    }
+                    """.trimIndent()
+                )
+        )
+
+        val httpClient = PortalHttpClient(
+            baseUrl = server.url("/").toString().trimEnd('/'),
+            cookieJar = HostScopedCookieJar(cipher = testCipher())
+        )
+        val service = PartnerPortalService(httpClient)
+
+        val withLegacy = service.fetchFinanceMonthlyReport(month = "2026-12")
+        assertEquals(1, withLegacy.legacyRows.size)
+        val row = withLegacy.legacyRows.single()
+        assertEquals("100000", row.balanceBeforeMonthMinor)
+        assertEquals("2400000", row.obligationsInMonthMinor)
+        assertEquals("500000", row.paidAndAdvancedInMonthMinor)
+        assertEquals("2000000", row.closingBalanceMinor)
+        assertEquals("PAYABLE", row.closingDirection)
+        assertEquals(4, row.inMonthEntryCount)
+        assertEquals("600000", row.overduePayableMinor)
+        assertEquals(2, row.overdueEntryCount)
+
+        val withoutLegacy = service.fetchFinanceMonthlyReport(month = "2026-11")
+        assertTrue(withoutLegacy.legacyRows.isEmpty())
+    }
+
+    @Test
+    fun portalHttpClient_attachesVersionHeadersToPortalHostOnly_andSkipsExternalPresignedUrls() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        servers.add(server)
+
+        repeat(4) {
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"ok":true}""")
+            )
+        }
+        server.enqueue(MockResponse().setResponseCode(200).setBody("bytes"))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(
+            baseUrl = baseUrl,
+            cookieJar = HostScopedCookieJar(cipher = testCipher())
+        )
+
+        httpClient.getJson("/api/ping")
+        httpClient.postJson("/api/ping", JSONObject().put("x", 1))
+        httpClient.patchJson("/api/ping", JSONObject().put("x", 2))
+        httpClient.postMultipart(
+            "/api/upload",
+            okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                .addFormDataPart("a", "b")
+                .build()
+        )
+        httpClient.getBytes("/api/photo")
+
+        repeat(5) { idx ->
+            val rec = server.takeRequest()
+            assertEquals("Call #$idx missing X-App-Version", BuildConfig.VERSION_NAME, rec.getHeader("X-App-Version"))
+            assertEquals("Call #$idx missing X-App-Build", BuildConfig.VERSION_CODE.toString(), rec.getHeader("X-App-Build"))
+            assertEquals("Call #$idx missing X-App-Id", "vn.com.vieclammienbac.app", rec.getHeader("X-App-Id"))
+        }
+
+        // External presigned R2 / S3 PUT URLs must NEVER receive custom X-App-* headers
+        val r2PresignedPut = okhttp3.Request.Builder()
+            .url("https://bucket.acct.r2.cloudflarestorage.com/photo.jpg?X-Amz-Signature=deadbeef")
+            .put("".toRequestBody(null))
+            .build()
+        val s3PresignedPut = okhttp3.Request.Builder()
+            .url("https://my-bucket.s3.amazonaws.com/photo.jpg?X-Amz-Signature=deadbeef")
+            .put("".toRequestBody(null))
+            .build()
+        val r2Processed = PortalHttpClient.withAppVersionHeaders(r2PresignedPut, "https://hrpartner.vn")
+        val s3Processed = PortalHttpClient.withAppVersionHeaders(s3PresignedPut, "https://hrpartner.vn")
+        assertNull(r2Processed.header("X-App-Version"))
+        assertNull(r2Processed.header("X-App-Build"))
+        assertNull(r2Processed.header("X-App-Id"))
+        assertNull(s3Processed.header("X-App-Version"))
+        assertNull(s3Processed.header("X-App-Build"))
+        assertNull(s3Processed.header("X-App-Id"))
+
+        // Non-matching arbitrary portal host also must not receive X-App-* headers
+        val portalReq = okhttp3.Request.Builder()
+            .url("https://hrpartner.vn/api/worker/attendance/context")
+            .get()
+            .build()
+        val portalProcessed = PortalHttpClient.withAppVersionHeaders(portalReq, "https://hrpartner.vn")
+        assertEquals(BuildConfig.VERSION_NAME, portalProcessed.header("X-App-Version"))
+        assertEquals(BuildConfig.VERSION_CODE.toString(), portalProcessed.header("X-App-Build"))
+        assertEquals("vn.com.vieclammienbac.app", portalProcessed.header("X-App-Id"))
     }
 }

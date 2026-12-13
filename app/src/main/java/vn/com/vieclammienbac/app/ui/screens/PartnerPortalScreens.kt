@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.data.PartnerFinanceFormatters
+import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyLegacyRow
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyReport
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyRow
 import vn.com.vieclammienbac.app.data.PartnerFinanceOverview
@@ -248,6 +250,9 @@ fun PartnerProfileScreen(
                                     idempotencyKey = idempotencyKey
                                 )
                                 profile = updated
+                                displayNameInput = updated.displayName
+                                addressInput = updated.address
+                                phoneInput = updated.phone
                                 idempotencyKey = PublicJobsContract.newIdempotencyKey()
                                 successMsg = "Đã cập nhật hồ sơ."
                                 onProfileUpdated(updated.displayName)
@@ -974,7 +979,7 @@ fun PartnerFinanceScreen(
                         item(key = "report_summary") {
                             PartnerFinanceMonthlySummaryCard(rep = rep)
                         }
-                        if (rep.rows.isEmpty()) {
+                        if (rep.rows.isEmpty() && rep.legacyRows.isEmpty()) {
                             item(key = "report_empty") {
                                 Column(
                                     modifier = Modifier
@@ -998,8 +1003,26 @@ fun PartnerFinanceScreen(
                                 }
                             }
                         } else {
-                            items(rep.rows, key = { it.bookKey }) { row ->
-                                PartnerFinanceMonthlyRowCard(row = row)
+                            if (rep.rows.isNotEmpty()) {
+                                items(rep.rows, key = { it.bookKey }) { row ->
+                                    PartnerFinanceMonthlyRowCard(row = row)
+                                }
+                            }
+                            if (rep.legacyRows.isNotEmpty()) {
+                                item(key = "report_legacy_header") {
+                                    Text(
+                                        text = "Sổ cũ chưa phân bổ dự án",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SemanticColors.TextPrimary,
+                                        modifier = Modifier
+                                            .padding(top = 4.dp)
+                                            .testTag("partner_finance_monthly_legacy_header")
+                                    )
+                                }
+                                itemsIndexed(rep.legacyRows, key = { idx, _ -> "legacy_$idx" }) { idx, legacy ->
+                                    PartnerFinanceMonthlyLegacyRowCard(row = legacy, index = idx)
+                                }
                             }
                         }
                     }
@@ -1522,6 +1545,55 @@ private fun PartnerFinanceMonthlyRowCard(row: PartnerFinanceMonthlyRow) {
         }
         FinanceRow("Đầu kỳ", PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), SemanticColors.TextSecondary)
         FinanceRow("Cuối kỳ ($closingLabel)", PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor), SemanticColors.TextPrimary)
+        if (hasRowOverdue) {
+            FinanceRow(
+                label = "Nợ quá hạn",
+                amount = PartnerFinanceFormatters.formatVndMinor(row.overduePayableMinor ?: "0"),
+                amountColor = SemanticColors.ErrorText
+            )
+        }
+    }
+}
+
+@Composable
+private fun PartnerFinanceMonthlyLegacyRowCard(
+    row: PartnerFinanceMonthlyLegacyRow,
+    index: Int
+) {
+    val hasRowOverdue = PartnerFinanceFormatters.isPositiveMinor(row.overduePayableMinor) || row.overdueEntryCount > 0
+    val closingLabel = PartnerFinanceFormatters.directionLabel(row.closingDirection)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(12.dp)
+            .testTag("partner_finance_monthly_legacy_row_$index"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Sổ chưa phân bổ dự án",
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (hasRowOverdue) {
+                VlmbStatusBadge(
+                    text = "Quá hạn (${row.overdueEntryCount} khoản)",
+                    containerColor = SemanticColors.ErrorBg,
+                    contentColor = SemanticColors.ErrorText,
+                    borderColor = SemanticColors.ErrorBorder
+                )
+            }
+        }
+        FinanceRow("Đầu kỳ", PartnerFinanceFormatters.formatVndMinor(row.balanceBeforeMonthMinor), SemanticColors.TextSecondary)
+        FinanceRow("Phát sinh trong kỳ", PartnerFinanceFormatters.formatVndMinor(row.obligationsInMonthMinor), SemanticColors.TextPrimary)
+        FinanceRow("Đã thanh toán / ứng", PartnerFinanceFormatters.formatVndMinor(row.paidAndAdvancedInMonthMinor), SemanticColors.SuccessText)
+        FinanceRow("Cuối kỳ ($closingLabel)", PartnerFinanceFormatters.formatVndMinor(row.closingBalanceMinor), SemanticColors.TextPrimary)
+        FinanceInfoRow("Số bút toán trong kỳ", "${row.inMonthEntryCount}")
         if (hasRowOverdue) {
             FinanceRow(
                 label = "Nợ quá hạn",

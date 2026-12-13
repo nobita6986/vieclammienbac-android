@@ -694,7 +694,7 @@ object PublicJobsContract {
     fun parseJobItem(obj: JSONObject, httpStatusCode: Int = 200): PublicJobItem {
         return wrapContractErrors(httpStatusCode) {
             rejectForbiddenInternalKeys(obj, httpStatusCode)
-            PublicJobsSchemaHelper.requireExactKeys(obj, JOB_ITEM_KEYS, "public job item")
+            PublicJobsSchemaHelper.requireRequiredKeys(obj, JOB_ITEM_KEYS, "public job item")
 
             val id = PublicJobsSchemaHelper.requireUuid(obj, "id")
             val briefId = PublicJobsSchemaHelper.requireUuid(obj, "brief_id")
@@ -752,16 +752,16 @@ object PublicJobsContract {
         httpStatusCode: Int
     ): JSONObject {
         rejectForbiddenInternalKeys(root, httpStatusCode)
-        PublicJobsSchemaHelper.requireExactKeys(root, ENVELOPE_KEYS, "public jobs envelope")
+        PublicJobsSchemaHelper.requireRequiredKeys(root, ENVELOPE_KEYS, "public jobs envelope")
         PublicJobsSchemaHelper.requirePositiveInt(root, "schema_version", SCHEMA_VERSION, SCHEMA_VERSION)
         val data = root.optJSONObject("data")
             ?: throw contractInvalid(httpStatusCode, "Phản hồi thiếu object data.")
-        PublicJobsSchemaHelper.requireExactKeys(data, expectedDataKeys, label)
+        PublicJobsSchemaHelper.requireRequiredKeys(data, expectedDataKeys, label)
         return data
     }
 
     private fun parsePagination(obj: JSONObject): PublicJobsPagination {
-        PublicJobsSchemaHelper.requireExactKeys(obj, PAGINATION_KEYS, "pagination")
+        PublicJobsSchemaHelper.requireRequiredKeys(obj, PAGINATION_KEYS, "pagination")
         val page = PublicJobsSchemaHelper.requirePositiveInt(obj, "page", 1, Int.MAX_VALUE)
         val pageSize = PublicJobsSchemaHelper.requirePositiveInt(obj, "page_size", 1, MAX_PAGE_SIZE)
         val totalCount = PublicJobsSchemaHelper.requirePositiveInt(obj, "total_count", 0, Int.MAX_VALUE)
@@ -775,7 +775,7 @@ object PublicJobsContract {
     }
 
     private fun parseFacets(obj: JSONObject): PublicJobsFacets {
-        PublicJobsSchemaHelper.requireExactKeys(obj, FACETS_KEYS, "facets")
+        PublicJobsSchemaHelper.requireRequiredKeys(obj, FACETS_KEYS, "facets")
         val totalPublishedCount = PublicJobsSchemaHelper.requirePositiveInt(
             obj,
             "total_published_count",
@@ -788,7 +788,7 @@ object PublicJobsContract {
         for (i in 0 until provincesArr.length()) {
             val pObj = provincesArr.optJSONObject(i)
                 ?: throw contractInvalid(200, "facets.provinces[$i] không phải object.")
-            PublicJobsSchemaHelper.requireExactKeys(pObj, PROVINCE_FACET_KEYS, "facets.provinces[$i]")
+            PublicJobsSchemaHelper.requireRequiredKeys(pObj, PROVINCE_FACET_KEYS, "facets.provinces[$i]")
             provinces.add(
                 PublicJobProvinceFacet(
                     provinceCode = requireLocationCode(pObj, "province_code"),
@@ -804,7 +804,7 @@ object PublicJobsContract {
         for (i in 0 until parksArr.length()) {
             val parkObj = parksArr.optJSONObject(i)
                 ?: throw contractInvalid(200, "facets.industrial_parks[$i] không phải object.")
-            PublicJobsSchemaHelper.requireExactKeys(
+            PublicJobsSchemaHelper.requireRequiredKeys(
                 parkObj,
                 INDUSTRIAL_PARK_FACET_KEYS,
                 "facets.industrial_parks[$i]"
@@ -825,7 +825,7 @@ object PublicJobsContract {
         for (i in 0 until laborArr.length()) {
             val ltObj = laborArr.optJSONObject(i)
                 ?: throw contractInvalid(200, "facets.labor_types[$i] không phải object.")
-            PublicJobsSchemaHelper.requireExactKeys(ltObj, LABOR_TYPE_FACET_KEYS, "facets.labor_types[$i]")
+            PublicJobsSchemaHelper.requireRequiredKeys(ltObj, LABOR_TYPE_FACET_KEYS, "facets.labor_types[$i]")
             val key = PublicJobsSchemaHelper.requireNonEmptyString(ltObj, "labor_type_key")
             if (!PublicJobsSchemaHelper.LABOR_TYPE_KEY_PATTERN.matches(key)) {
                 throw contractInvalid(200, "labor_type_key facet không hợp lệ.")
@@ -848,7 +848,7 @@ object PublicJobsContract {
     }
 
     private fun parseLocation(obj: JSONObject, httpStatusCode: Int): PublicJobLocation {
-        PublicJobsSchemaHelper.requireExactKeys(obj, LOCATION_KEYS, "location")
+        PublicJobsSchemaHelper.requireRequiredKeys(obj, LOCATION_KEYS, "location")
         return PublicJobLocation(
             provinceCode = requireLocationCode(obj, "province_code", httpStatusCode),
             provinceName = PublicJobsSchemaHelper.requireNonEmptyString(obj, "province_name"),
@@ -858,7 +858,7 @@ object PublicJobsContract {
     }
 
     private fun parseGeneral(obj: JSONObject, httpStatusCode: Int): PublicJobGeneral {
-        PublicJobsSchemaHelper.requireExactKeys(obj, GENERAL_KEYS, "general")
+        PublicJobsSchemaHelper.requireRequiredKeys(obj, GENERAL_KEYS, "general")
         val shiftPattern = PublicJobsSchemaHelper.requireNonEmptyString(obj, "shift_pattern")
         if (shiftPattern !in SHIFT_PATTERN_LABELS.keys) {
             throw contractInvalid(httpStatusCode, "shift_pattern không hợp lệ.")
@@ -884,7 +884,7 @@ object PublicJobsContract {
     }
 
     private fun parseCandidate(obj: JSONObject, httpStatusCode: Int): PublicJobCandidate {
-        PublicJobsSchemaHelper.requireExactKeys(obj, CANDIDATE_KEYS, "candidate")
+        PublicJobsSchemaHelper.requireRequiredKeys(obj, CANDIDATE_KEYS, "candidate")
         val ageMin = PublicJobsSchemaHelper.requireNullableInt(
             obj,
             "age_min",
@@ -993,10 +993,9 @@ object PublicJobsContract {
     ): PublicJobsApiException {
         val errObj = runCatching { JSONObject(bodyStr) }.getOrNull()
         val nested = errObj?.optJSONObject("error")
-        val code = errObj?.optString("code")?.trim()?.ifEmpty { null }
-            ?: nested?.optString("code")?.trim()?.ifEmpty { null }
-        val field = errObj?.optString("field")?.trim()?.ifEmpty { null }
-            ?: nested?.optString("field")?.trim()?.ifEmpty { null }
+        val code = errObj.optNonBlankString("code") ?: nested.optNonBlankString("code")
+        val field = errObj.optNonBlankString("field") ?: nested.optNonBlankString("field")
+        val backendMessage = errObj.optNonBlankString("message") ?: nested.optNonBlankString("message")
         val jsonRetryAfter = extractPositiveIntOrNull(errObj, "retry_after_seconds")
             ?: extractPositiveIntOrNull(nested, "retry_after_seconds")
         val headerRetryAfter = retryAfterHeader?.trim()?.toIntOrNull()?.takeIf { it > 0 }
@@ -1079,7 +1078,19 @@ object PublicJobsContract {
                     "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."
                 }
             )
-            statusCode == 503 || statusCode in 500..599 -> PublicJobsApiException(
+            normalizedCode == "MAINTENANCE_MODE" -> PublicJobsApiException(
+                statusCode = statusCode,
+                backendCode = "MAINTENANCE_MODE",
+                field = field,
+                message = backendMessage ?: "Hệ thống đang bảo trì. Vui lòng thử lại sau."
+            )
+            statusCode == 503 -> PublicJobsApiException(
+                statusCode = 503,
+                backendCode = normalizedCode ?: "PUBLIC_JOBS_UNAVAILABLE",
+                field = field,
+                message = backendMessage ?: ERROR_PUBLIC_JOBS_UNAVAILABLE
+            )
+            statusCode in 500..599 -> PublicJobsApiException(
                 statusCode = statusCode,
                 backendCode = normalizedCode ?: "PUBLIC_JOBS_UNAVAILABLE",
                 field = field,
@@ -1092,6 +1103,12 @@ object PublicJobsContract {
                 message = ERROR_PUBLIC_JOBS_UNAVAILABLE
             )
         }
+    }
+
+    private fun JSONObject?.optNonBlankString(key: String): String? {
+        if (this == null || !has(key) || isNull(key)) return null
+        val raw = opt(key) as? String ?: return null
+        return raw.trim().ifEmpty { null }
     }
 
     private fun extractPositiveIntOrNull(obj: JSONObject?, key: String): Int? {
@@ -1285,14 +1302,15 @@ class PublicJobsPortalService(
         request: Request,
         allowRetry: Boolean = false
     ): Pair<Int, JSONObject> = withContext(Dispatchers.IO) {
+        val baseRequest = PortalHttpClient.withAppVersionHeaders(request, normalizedBaseUrl)
         val maxAttempts = if (allowRetry) 3 else 1
         val retryDelaysMs = longArrayOf(200L, 500L)
         var attempt = 0
         while (true) {
             val attemptRequest = if (attempt == 0) {
-                request
+                baseRequest
             } else {
-                request.newBuilder().header("Connection", "close").build()
+                baseRequest.newBuilder().header("Connection", "close").build()
             }
             val call = okHttpClient.newCall(attemptRequest)
             val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->

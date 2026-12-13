@@ -685,8 +685,8 @@ class PublicJobsPortalContractTest {
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.2.08122026", BuildConfig.VERSION_NAME)
-        assertEquals(17, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.1.13122026", BuildConfig.VERSION_NAME)
+        assertEquals(18, BuildConfig.VERSION_CODE)
 
         assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
         assertEquals(5, VlmbThemes.size)
@@ -826,5 +826,122 @@ class PublicJobsPortalContractTest {
         assertTrue(matchesMainActivity("vlmb://partner/finance"))
         assertFalse("x-ai.click must not be declared in release manifest", matchesMainActivity("https://x-ai.click/partner/finance"))
         assertFalse("vieclammienbac.com.vn must not be declared in release manifest", matchesMainActivity("https://vieclammienbac.com.vn/viec-lam"))
+    }
+
+    @Test
+    fun parseEnvelopes_tolerateAdditivePublicFields_whileRejectingMissingRequiredAndForbiddenKeys() {
+        val canonicalId = "88888888-8888-4888-8888-888888888888"
+        val canonicalSlug = "luxshare-bac-giang-$canonicalId"
+        val baseJob = JSONObject(sampleJobJson(briefId = canonicalId, slugPrefix = "luxshare-bac-giang"))
+        baseJob.put("new_public_badge", "Tuyển gấp")
+        baseJob.put("public_meta", JSONObject().put("highlight", true))
+        baseJob.getJSONObject("location").put("district_name", "Việt Yên")
+        val generalObj = baseJob.getJSONObject("general")
+        generalObj.put("welfare_tags", listOf("Ăn trưa miễn phí"))
+        generalObj.getJSONArray("labor_types").getJSONObject(0).put("badge_color", "orange")
+        baseJob.getJSONObject("candidate").put("preferred_skills", "Linh kiện")
+        baseJob.getJSONObject("compensation").put("meal_allowance_vnd", "500000")
+        baseJob.getJSONObject("documents").put("digital_cv_supported", true)
+
+        val listRoot = JSONObject(listEnvelopeJson(baseJob.toString())).apply {
+            put("extra_root_notice", "ok")
+            getJSONObject("data").apply {
+                put("extra_data_field", "ok")
+                getJSONObject("pagination").put("has_next", false)
+                getJSONObject("facets").apply {
+                    put("extra_facet_group", "ok")
+                    getJSONArray("provinces").getJSONObject(0).put("region", "NORTH")
+                    getJSONArray("industrial_parks").getJSONObject(0).put("zone_type", "KCN")
+                    getJSONArray("labor_types").getJSONObject(0).put("sort_order", 1)
+                }
+            }
+        }
+        val listParsed = PublicJobsContract.parseListEnvelope(listRoot)
+        assertEquals(1, listParsed.items.size)
+        assertEquals(canonicalId, listParsed.items.single().id)
+
+        val detailRoot = JSONObject(
+            """
+            {
+              "schema_version": 1,
+              "extra_envelope": true,
+              "data": {
+                "match_status": "FOUND_CANONICAL",
+                "canonical_slug": "$canonicalSlug",
+                "item": $baseJob,
+                "related_items": [],
+                "extra_detail_hint": "v2"
+              }
+            }
+            """.trimIndent()
+        )
+        val detailParsed = PublicJobsContract.parseDetailEnvelope(detailRoot)
+        assertEquals(canonicalSlug, detailParsed.canonicalSlug)
+
+        // Missing required key still fails contract validation
+        val missingRequiredRoot = JSONObject(listEnvelopeJson(sampleJobJson()))
+        missingRequiredRoot.getJSONObject("data")
+            .getJSONArray("items")
+            .getJSONObject(0)
+            .getJSONObject("general")
+            .remove("customer_name")
+        try {
+            PublicJobsContract.parseListEnvelope(missingRequiredRoot)
+            fail("Expected missing required field customer_name to fail validation")
+        } catch (e: PublicJobsApiException) {
+            assertEquals("PUBLIC_JOBS_CONTRACT_INVALID", e.backendCode)
+        }
+
+        // All 16 forbidden internal keys remain strictly blocked even inside nested additive public objects
+        for (forbiddenKey in PublicJobsContract.FORBIDDEN_INTERNAL_KEYS) {
+            val dirtyJob = JSONObject(sampleJobJson(briefId = canonicalId, slugPrefix = "luxshare-bac-giang"))
+            dirtyJob.put("new_public_nested", JSONObject().put(forbiddenKey, "leak"))
+            val dirtyEnvelope = JSONObject(listEnvelopeJson(dirtyJob.toString()))
+            try {
+                PublicJobsContract.parseListEnvelope(dirtyEnvelope)
+                fail("Expected forbidden key '$forbiddenKey' to be rejected fail-closed")
+            } catch (e: PublicJobsApiException) {
+                assertEquals("PUBLIC_JOBS_FORBIDDEN_INTERNAL_FIELDS", e.backendCode)
+            }
+        }
+    }
+
+    @Test
+    fun publicJobsService_attachesVersionHeaders_andMapsMaintenanceModeMessage() = runBlocking {
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val service = PublicJobsPortalService(baseUrl = baseUrl)
+        val slug = "cong-ty-tnhh-luxshare-ict-11111111-1111-4111-8111-111111111111"
+
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(listEnvelopeJson(sampleJobJson()))
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(503)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"code":"MAINTENANCE_MODE","message":"Hệ thống đang nâng cấp định kỳ 10 phút."}""")
+        )
+
+        service.fetchPublicJobs()
+        val getReq = server.takeRequest()
+        assertEquals(BuildConfig.VERSION_NAME, getReq.getHeader("X-App-Version"))
+        assertEquals(BuildConfig.VERSION_CODE.toString(), getReq.getHeader("X-App-Build"))
+        assertEquals("vn.com.vieclammienbac.app", getReq.getHeader("X-App-Id"))
+
+        try {
+            service.submitQuickApply(slug, "Nguyễn Văn A", "0366060116")
+            fail("Expected 503 MAINTENANCE_MODE PublicJobsApiException")
+        } catch (e: PublicJobsApiException) {
+            assertEquals(503, e.statusCode)
+            assertEquals("MAINTENANCE_MODE", e.backendCode)
+            assertEquals("Hệ thống đang nâng cấp định kỳ 10 phút.", e.message)
+        }
+        val postReq = server.takeRequest()
+        assertEquals(BuildConfig.VERSION_NAME, postReq.getHeader("X-App-Version"))
+        assertEquals(BuildConfig.VERSION_CODE.toString(), postReq.getHeader("X-App-Build"))
+        assertEquals("vn.com.vieclammienbac.app", postReq.getHeader("X-App-Id"))
     }
 }
