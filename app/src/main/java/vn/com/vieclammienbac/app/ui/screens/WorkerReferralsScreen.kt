@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -327,10 +328,10 @@ fun WorkerReferralsScreen(
                         color = SemanticColors.TextPrimary
                     )
                     Text(
-                        text = "Chia sẻ mã cá nhân hoặc điền nhanh thông tin ứng viên",
+                        text = "Gửi mã hoặc số điện thoại bạn bè để công ty gọi tư vấn việc làm",
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.TextSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -423,13 +424,13 @@ fun WorkerReferralsScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Mã giới thiệu cá nhân",
+                                            text = "Mã giới thiệu của bạn",
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = SemanticColors.TextPrimary
                                         )
                                         Text(
-                                            text = "Mã cố định, không chứa thông tin CCCD",
+                                            text = "Gửi mã hoặc link này cho bạn bè đăng ký đi làm",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = SemanticColors.TextSecondary
                                         )
@@ -438,27 +439,30 @@ fun WorkerReferralsScreen(
 
                                 Surface(
                                     shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = referralCode,
-                                        style = MaterialTheme.typography.titleLarge.copy(
+                                        style = MaterialTheme.typography.headlineMedium.copy(
                                             fontFamily = FontFamily.Monospace,
-                                            letterSpacing = 1.5.sp
+                                            fontSize = 26.sp,
+                                            letterSpacing = 2.sp
                                         ),
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.primary,
+                                        textAlign = TextAlign.Center,
                                         modifier = Modifier
-                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp)
                                             .testTag("worker_referral_code_value")
                                     )
                                 }
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     OutlinedButton(
                                         onClick = {
@@ -469,15 +473,15 @@ fun WorkerReferralsScreen(
                                             }
                                             copiedNotice = "Đã sao chép mã $referralCode"
                                         },
-                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(42.dp)
+                                            .height(48.dp)
                                             .testTag("worker_referral_copy_button")
                                     ) {
-                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Sao chép mã", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text("Sao chép mã", fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                     Button(
                                         onClick = {
@@ -489,13 +493,13 @@ fun WorkerReferralsScreen(
                                             )
                                             launchReferralShareIntent(context, text)
                                         },
-                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(42.dp)
+                                            .height(48.dp)
                                             .testTag("worker_referral_share_button")
                                     ) {
-                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Chia sẻ link", fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
@@ -524,9 +528,9 @@ fun WorkerReferralsScreen(
                                 .testTag("worker_referral_form_card"),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            PublicSectionHeading(title = "Điền nhanh thông tin bạn bè")
+                            PublicSectionHeading(title = "Gửi thông tin bạn bè")
                             Text(
-                                text = "Bộ phận tuyển dụng HRPartner sẽ liên hệ tư vấn công việc cho bạn bè của bạn.",
+                                text = "Điền tên và số điện thoại, công ty sẽ gọi tư vấn việc cho bạn của bạn.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SemanticColors.TextSecondary
                             )
@@ -538,8 +542,8 @@ fun WorkerReferralsScreen(
                                     nameError = null
                                     formError = null
                                 },
-                                label = { Text("Họ và tên bạn bè *") },
-                                placeholder = { Text("VD: Trần Văn B") },
+                                label = { Text("Tên bạn bè *") },
+                                placeholder = { Text("Ví dụ: Trần Văn B") },
                                 isError = nameError != null,
                                 supportingText = nameError?.let { msg -> { Text(msg) } },
                                 singleLine = true,
@@ -558,8 +562,8 @@ fun WorkerReferralsScreen(
                                     phoneError = null
                                     formError = null
                                 },
-                                label = { Text("Số điện thoại bạn bè *") },
-                                placeholder = { Text("VD: 0912345678") },
+                                label = { Text("Số điện thoại *") },
+                                placeholder = { Text("Ví dụ: 0912345678") },
                                 isError = phoneError != null,
                                 supportingText = phoneError?.let { msg -> { Text(msg) } },
                                 singleLine = true,
@@ -589,13 +593,13 @@ fun WorkerReferralsScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                                                .padding(horizontal = 12.dp, vertical = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Tin tuyển dụng quan tâm (tùy chọn)",
+                                                    text = "Việc làm (không bắt buộc)",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = SemanticColors.TextMuted
                                                 )
@@ -606,7 +610,7 @@ fun WorkerReferralsScreen(
                                                         } else {
                                                             job.jobTitle
                                                         }
-                                                    } ?: "Không chọn tin cụ thể (HR tự tư vấn)",
+                                                    } ?: "Để công ty tự tư vấn việc phù hợp",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = SemanticColors.TextPrimary,
@@ -616,7 +620,7 @@ fun WorkerReferralsScreen(
                                             }
                                             Icon(
                                                 imageVector = Icons.Default.ExpandMore,
-                                                contentDescription = "Chọn tin tuyển dụng",
+                                                contentDescription = "Chọn việc làm",
                                                 tint = SemanticColors.TextSecondary
                                             )
                                         }
@@ -628,7 +632,7 @@ fun WorkerReferralsScreen(
                                         modifier = Modifier.fillMaxWidth(0.88f)
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("Không chọn tin cụ thể (HR tự tư vấn)") },
+                                            text = { Text("Để công ty tự tư vấn việc phù hợp") },
                                             onClick = {
                                                 selectedJob = null
                                                 jobMenuExpanded = false
@@ -669,8 +673,8 @@ fun WorkerReferralsScreen(
                                     noteInput = updated.take(WorkerPortalService.REFERRAL_NOTE_MAX_LEN)
                                     formError = null
                                 },
-                                label = { Text("Ghi chú (tùy chọn)") },
-                                placeholder = { Text("VD: Bạn có thể đi làm ngay, ưu tiên ca ngày…") },
+                                label = { Text("Ghi chú thêm (không bắt buộc)") },
+                                placeholder = { Text("Ví dụ: Đi làm ngay, muốn làm ca ngày…") },
                                 minLines = 2,
                                 maxLines = 4,
                                 enabled = !submitting,
@@ -735,7 +739,7 @@ fun WorkerReferralsScreen(
                                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(46.dp)
+                                    .height(50.dp)
                                     .testTag("referral_submit_button")
                             ) {
                                 if (submitting) {
@@ -745,11 +749,11 @@ fun WorkerReferralsScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Đang gửi…", fontWeight = FontWeight.Bold)
+                                    Text("Đang gửi…", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 } else {
                                     Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Gửi giới thiệu bạn bè", fontWeight = FontWeight.Bold)
+                                    Text("Gửi giới thiệu", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -758,7 +762,7 @@ fun WorkerReferralsScreen(
                     // 3. Progress Summary & Referred List
                     item(key = "referrals_history_header") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PublicSectionHeading(title = "Danh sách đã giới thiệu (${counts.total})")
+                            PublicSectionHeading(title = "Bạn bè đã giới thiệu (${counts.total})")
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -772,13 +776,13 @@ fun WorkerReferralsScreen(
                                     testTag = "referrals_filter_ALL"
                                 )
                                 VlmbCompactFilterChip(
-                                    label = "Đã tiếp nhận (${counts.submitted})",
+                                    label = "Đã gửi (${counts.submitted})",
                                     selected = selectedProgressFilter == WorkerReferralContract.PROGRESS_SUBMITTED,
                                     onClick = { selectedProgressFilter = WorkerReferralContract.PROGRESS_SUBMITTED },
                                     testTag = "referrals_filter_SUBMITTED"
                                 )
                                 VlmbCompactFilterChip(
-                                    label = "Đang liên hệ (${counts.contacting})",
+                                    label = "Đã liên hệ (${counts.contacting})",
                                     selected = selectedProgressFilter == WorkerReferralContract.PROGRESS_CONTACTING,
                                     onClick = { selectedProgressFilter = WorkerReferralContract.PROGRESS_CONTACTING },
                                     testTag = "referrals_filter_CONTACTING"
@@ -811,12 +815,13 @@ fun WorkerReferralsScreen(
                             ) {
                                 Text(
                                     text = if (selectedProgressFilter == null) {
-                                        "Chưa có lượt giới thiệu nào. Hãy chia sẻ mã hoặc điền nhanh thông tin bạn bè ở trên."
+                                        "Bạn chưa giới thiệu ai. Hãy gửi mã hoặc điền tên, SĐT bạn bè ở trên."
                                     } else {
-                                        "Chưa có ứng viên nào ở trạng thái \"${WorkerReferralContract.progressLabelVi(selectedProgressFilter)}\"."
+                                        "Chưa có ai ở mục \"${WorkerReferralContract.progressLabelVi(selectedProgressFilter)}\"."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = SemanticColors.TextSecondary
+                                    color = SemanticColors.TextSecondary,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }

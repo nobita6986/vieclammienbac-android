@@ -249,7 +249,7 @@ fun WorkerProfileScreen(
                         color = SemanticColors.TextPrimary
                     )
                     Text(
-                        text = "Mã GT- & gửi nhanh",
+                        text = "Chia sẻ mã, gửi SĐT bạn",
                         style = MaterialTheme.typography.labelSmall,
                         color = SemanticColors.TextSecondary
                     )
@@ -276,13 +276,13 @@ fun WorkerProfileScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Khiếu nại / Phản ánh",
+                        text = "Khiếu nại của tôi",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = SemanticColors.TextPrimary
                     )
                     Text(
-                        text = "Hỗ trợ bảo mật HR/BoD",
+                        text = "Chấm công, lương, công việc",
                         style = MaterialTheme.typography.labelSmall,
                         color = SemanticColors.TextSecondary
                     )

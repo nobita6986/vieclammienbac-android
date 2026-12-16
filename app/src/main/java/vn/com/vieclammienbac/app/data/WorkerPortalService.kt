@@ -197,8 +197,8 @@ enum class WorkerComplaintCategory(val wireValue: String, val labelVi: String) {
         val creatableCategories: List<WorkerComplaintCategory> = listOf(
             ATTENDANCE,
             PAYROLL_ADVANCE,
-            PROJECT_MANAGER,
-            WORKPLACE_ENVIRONMENT
+            WORKPLACE_ENVIRONMENT,
+            PROJECT_MANAGER
         )
 
         fun fromWireOrNull(raw: String?): WorkerComplaintCategory? {
@@ -229,9 +229,9 @@ object WorkerComplaintStatusContract {
     const val ROUTING_HR_BOD_ONLY = "HR_BOD_ONLY"
 
     fun labelVi(status: String?): String = when (status?.trim()?.uppercase(Locale.ROOT)) {
-        OPEN -> "Mới tiếp nhận"
+        OPEN -> "Mới gửi"
         IN_PROGRESS -> "Đang xử lý"
-        RESOLVED -> "Đã giải quyết"
+        RESOLVED -> "Đã xong"
         REJECTED -> "Từ chối"
         else -> status?.trim()?.ifEmpty { "Đang cập nhật" } ?: "Đang cập nhật"
     }
@@ -258,8 +258,8 @@ object WorkerReferralContract {
     }
 
     fun progressLabelVi(progressStatus: String?): String = when (progressStatus?.trim()?.uppercase(Locale.ROOT)) {
-        PROGRESS_SUBMITTED -> "Đã tiếp nhận"
-        PROGRESS_CONTACTING -> "Đang liên hệ"
+        PROGRESS_SUBMITTED -> "Đã gửi"
+        PROGRESS_CONTACTING -> "Đã liên hệ"
         PROGRESS_HIRED -> "Đã đi làm"
         PROGRESS_NOT_ELIGIBLE -> "Chưa phù hợp"
         else -> progressStatus?.trim()?.ifEmpty { "Đang cập nhật" } ?: "Đang cập nhật"

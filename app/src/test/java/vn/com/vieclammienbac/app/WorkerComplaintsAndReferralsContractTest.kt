@@ -163,6 +163,10 @@ class WorkerComplaintsAndReferralsContractTest {
         assertEquals("NEW_FUTURE_CATEGORY", page.items[1].category)
         assertEquals("NEW_FUTURE_CATEGORY", WorkerComplaintCategory.labelForWire(page.items[1].category))
         assertEquals("Khác", WorkerComplaintCategory.labelForWire("OTHER"))
+        assertEquals("Mới gửi", WorkerComplaintStatusContract.labelVi(WorkerComplaintStatusContract.OPEN))
+        assertEquals("Đang xử lý", WorkerComplaintStatusContract.labelVi(WorkerComplaintStatusContract.IN_PROGRESS))
+        assertEquals("Đã xong", WorkerComplaintStatusContract.labelVi(WorkerComplaintStatusContract.RESOLVED))
+        assertEquals("Từ chối", WorkerComplaintStatusContract.labelVi(WorkerComplaintStatusContract.REJECTED))
         assertEquals("WAITING_WORKER_INFO", WorkerComplaintStatusContract.labelVi(page.items[1].status))
         assertEquals(1, page.episodes.size)
         assertEquals("ep-001", page.episodes[0].entryId)
@@ -306,8 +310,8 @@ class WorkerComplaintsAndReferralsContractTest {
             listOf(
                 WorkerComplaintCategory.ATTENDANCE,
                 WorkerComplaintCategory.PAYROLL_ADVANCE,
-                WorkerComplaintCategory.PROJECT_MANAGER,
-                WorkerComplaintCategory.WORKPLACE_ENVIRONMENT
+                WorkerComplaintCategory.WORKPLACE_ENVIRONMENT,
+                WorkerComplaintCategory.PROJECT_MANAGER
             ),
             WorkerComplaintCategory.creatableCategories
         )
@@ -571,7 +575,10 @@ class WorkerComplaintsAndReferralsContractTest {
         assertEquals("https://hrpartner.vn", page.shareBaseUrl)
         assertEquals(2, page.items.size)
         assertEquals("Qua link", WorkerReferralContract.sourceModeLabelVi(page.items[0].sourceMode))
-        assertEquals("Đang liên hệ", WorkerReferralContract.progressLabelVi(page.items[0].progressStatus))
+        assertEquals("Đã liên hệ", WorkerReferralContract.progressLabelVi(page.items[0].progressStatus))
+        assertEquals("Đã gửi", WorkerReferralContract.progressLabelVi(WorkerReferralContract.PROGRESS_SUBMITTED))
+        assertEquals("Đã đi làm", WorkerReferralContract.progressLabelVi(WorkerReferralContract.PROGRESS_HIRED))
+        assertEquals("Chưa phù hợp", WorkerReferralContract.progressLabelVi(WorkerReferralContract.PROGRESS_NOT_ELIGIBLE))
         assertEquals("QR_CODE_FUTURE", WorkerReferralContract.sourceModeLabelVi(page.items[1].sourceMode))
         assertEquals("INTERVIEW_SCHEDULED", WorkerReferralContract.progressLabelVi(page.items[1].progressStatus))
         assertEquals(1, page.activeJobs.size)
