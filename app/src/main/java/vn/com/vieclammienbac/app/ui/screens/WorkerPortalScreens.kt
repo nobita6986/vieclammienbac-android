@@ -27,6 +27,8 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Feedback
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
@@ -81,6 +83,8 @@ fun WorkerProfileScreen(
     onOpenChangePassword: () -> Unit,
     onSessionExpired: () -> Unit,
     onLogout: () -> Unit,
+    onOpenComplaints: () -> Unit = {},
+    onOpenReferrals: () -> Unit = {},
     websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
@@ -207,6 +211,80 @@ fun WorkerProfileScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.InfoText,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("worker_profile_utilities_row"),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                    .clickable(onClick = onOpenReferrals)
+                    .testTag("worker_profile_referrals_button")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GroupAdd,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Giới thiệu bạn bè",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Mã GT- & gửi nhanh",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                    .clickable(onClick = onOpenComplaints)
+                    .testTag("worker_profile_complaints_button")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Feedback,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Khiếu nại / Phản ánh",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Hỗ trợ bảo mật HR/BoD",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.TextSecondary
                     )
                 }
             }

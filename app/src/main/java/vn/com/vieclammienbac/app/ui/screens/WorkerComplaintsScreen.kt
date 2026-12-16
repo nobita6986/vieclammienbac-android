@@ -1,0 +1,1878 @@
+package vn.com.vieclammienbac.app.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
+import vn.com.vieclammienbac.app.data.PortalApiException
+import vn.com.vieclammienbac.app.data.WorkerComplaintCategory
+import vn.com.vieclammienbac.app.data.WorkerComplaintCounts
+import vn.com.vieclammienbac.app.data.WorkerComplaintDetail
+import vn.com.vieclammienbac.app.data.WorkerComplaintEpisodeOption
+import vn.com.vieclammienbac.app.data.WorkerComplaintMessage
+import vn.com.vieclammienbac.app.data.WorkerComplaintPhoto
+import vn.com.vieclammienbac.app.data.WorkerComplaintStatusContract
+import vn.com.vieclammienbac.app.data.WorkerComplaintSummary
+import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.ComplaintPhotoPreparer
+import vn.com.vieclammienbac.app.ui.components.VlmbCompactFilterChip
+import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
+import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
+import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
+import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
+import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
+import vn.com.vieclammienbac.app.ui.theme.SemanticColors
+import vn.com.vieclammienbac.app.ui.theme.tabularNums
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+
+private const val COMPLAINTS_PAGE_SIZE = 20
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WorkerComplaintsScreen(
+    workerService: WorkerPortalService,
+    onSessionExpired: () -> Unit,
+    onBackToProfile: () -> Unit = {},
+    initialComplaintId: String? = null,
+    onConsumeInitialComplaintId: () -> Unit = {},
+    directPhotoForTest: ComplaintPhotoUpload? = null,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    var selectedStatus by remember { mutableStateOf<String?>(null) }
+    var items by remember { mutableStateOf<List<WorkerComplaintSummary>>(emptyList()) }
+    var counts by remember { mutableStateOf(WorkerComplaintCounts(0, 0, 0, 0, 0)) }
+    var episodes by remember { mutableStateOf<List<WorkerComplaintEpisodeOption>>(emptyList()) }
+    var total by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var refreshing by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var successBanner by remember { mutableStateOf<String?>(null) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+
+    var createDialogOpen by remember { mutableStateOf(false) }
+    var detailComplaintId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialComplaintId) {
+        val target = initialComplaintId?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        detailComplaintId = target
+        onConsumeInitialComplaintId()
+    }
+
+    LaunchedEffect(workerService, selectedStatus, refreshNonce) {
+        if (!refreshing) loading = true
+        errorMsg = null
+        try {
+            val page = workerService.fetchComplaints(
+                status = selectedStatus,
+                limit = COMPLAINTS_PAGE_SIZE,
+                offset = 0
+            )
+            items = page.items
+            counts = page.counts
+            total = page.total
+            if (page.episodes.isNotEmpty() || episodes.isEmpty()) {
+                episodes = page.episodes
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không thể tải danh sách khiếu nại / phản ánh."
+        } finally {
+            loading = false
+            refreshing = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .testTag("worker_complaints_screen")
+    ) {
+        Surface(color = SemanticColors.SurfaceLight, modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = SemanticColors.SurfaceSubtle,
+                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                VlmbHaptics.tick(haptic)
+                                onBackToProfile()
+                            }
+                            .testTag("worker_complaints_back_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại hồ sơ NLĐ",
+                                tint = SemanticColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Khiếu nại / Phản ánh",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticColors.TextPrimary
+                        )
+                        Text(
+                            text = "Gửi phản ánh minh bạch, hỗ trợ bảo mật HR/BoD",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            VlmbHaptics.tick(haptic)
+                            successBanner = null
+                            createDialogOpen = true
+                        },
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("worker_complaints_create_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Gửi mới", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VlmbCompactFilterChip(
+                        label = "Tất cả (${counts.total})",
+                        selected = selectedStatus == null,
+                        onClick = { selectedStatus = null },
+                        testTag = "complaints_filter_ALL"
+                    )
+                    VlmbCompactFilterChip(
+                        label = "Mới tiếp nhận (${counts.open})",
+                        selected = selectedStatus == WorkerComplaintStatusContract.OPEN,
+                        onClick = { selectedStatus = WorkerComplaintStatusContract.OPEN },
+                        testTag = "complaints_filter_OPEN"
+                    )
+                    VlmbCompactFilterChip(
+                        label = "Đang xử lý (${counts.inProgress})",
+                        selected = selectedStatus == WorkerComplaintStatusContract.IN_PROGRESS,
+                        onClick = { selectedStatus = WorkerComplaintStatusContract.IN_PROGRESS },
+                        testTag = "complaints_filter_IN_PROGRESS"
+                    )
+                    VlmbCompactFilterChip(
+                        label = "Đã giải quyết (${counts.resolved})",
+                        selected = selectedStatus == WorkerComplaintStatusContract.RESOLVED,
+                        onClick = { selectedStatus = WorkerComplaintStatusContract.RESOLVED },
+                        testTag = "complaints_filter_RESOLVED"
+                    )
+                    VlmbCompactFilterChip(
+                        label = "Từ chối (${counts.rejected})",
+                        selected = selectedStatus == WorkerComplaintStatusContract.REJECTED,
+                        onClick = { selectedStatus = WorkerComplaintStatusContract.REJECTED },
+                        testTag = "complaints_filter_REJECTED"
+                    )
+                }
+            }
+        }
+        HorizontalDivider(color = SemanticColors.SurfaceBorder)
+
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = {
+                refreshing = true
+                refreshNonce++
+            },
+            modifier = Modifier.fillMaxSize()
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("worker_complaints_list"),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!successBanner.isNullOrBlank()) {
+                    item(key = "success_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            color = SemanticColors.SuccessBg,
+                            border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("worker_complaints_success_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SemanticColors.SuccessText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = successBanner.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SemanticColors.SuccessText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { successBanner = null },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Đóng",
+                                        tint = SemanticColors.SuccessText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when {
+                    loading && items.isEmpty() -> {
+                        item(key = "loading") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(28.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                    }
+
+                    !errorMsg.isNullOrBlank() && items.isEmpty() -> {
+                        item(key = "error") {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.ErrorBg,
+                                border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("worker_complaints_error_box")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = errorMsg.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SemanticColors.ErrorText
+                                    )
+                                    OutlinedButton(
+                                        onClick = { refreshNonce++ },
+                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                        modifier = Modifier.testTag("worker_complaints_retry_button")
+                                    ) {
+                                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Thử lại")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    items.isEmpty() -> {
+                        item(key = "empty") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .vlmbCardSurface()
+                                    .padding(20.dp)
+                                    .testTag("worker_complaints_empty"),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = if (selectedStatus == null) {
+                                        "Bạn chưa gửi khiếu nại / phản ánh nào."
+                                    } else {
+                                        "Không có khiếu nại nào ở trạng thái \"${WorkerComplaintStatusContract.labelVi(selectedStatus)}\"."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SemanticColors.TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = { createDialogOpen = true },
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Tạo khiếu nại / phản ánh")
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        if (!errorMsg.isNullOrBlank()) {
+                            item(key = "inline_error") {
+                                Surface(
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                    color = SemanticColors.ErrorBg,
+                                    border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = errorMsg.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SemanticColors.ErrorText,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        items(items, key = { it.complaintId }) { item ->
+                            WorkerComplaintCard(
+                                item = item,
+                                onClick = { detailComplaintId = item.complaintId }
+                            )
+                        }
+
+                        if (items.size < total) {
+                            item(key = "load_more") {
+                                OutlinedButton(
+                                    onClick = {
+                                        if (loadingMore) return@OutlinedButton
+                                        loadingMore = true
+                                        scope.launch {
+                                            try {
+                                                val nextPage = workerService.fetchComplaints(
+                                                    status = selectedStatus,
+                                                    limit = COMPLAINTS_PAGE_SIZE,
+                                                    offset = items.size
+                                                )
+                                                val seen = items.mapTo(HashSet()) { it.complaintId }
+                                                items = items + nextPage.items.filter { it.complaintId !in seen }
+                                                total = nextPage.total
+                                                counts = nextPage.counts
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: PortalApiException) {
+                                                if (e.isSessionExpired) onSessionExpired()
+                                                else errorMsg = e.message
+                                            } catch (_: Exception) {
+                                                errorMsg = "Không thể tải thêm khiếu nại."
+                                            } finally {
+                                                loadingMore = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !loadingMore,
+                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("worker_complaints_load_more")
+                                ) {
+                                    Text(if (loadingMore) "Đang tải thêm…" else "Tải thêm khiếu nại")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (createDialogOpen) {
+        CreateComplaintDialog(
+            workerService = workerService,
+            episodes = episodes,
+            directPhotoForTest = directPhotoForTest,
+            onSessionExpired = {
+                createDialogOpen = false
+                onSessionExpired()
+            },
+            onCreated = { created ->
+                createDialogOpen = false
+                successBanner = "Đã gửi khiếu nại ${created.complaintCode} thành công."
+                refreshNonce++
+                detailComplaintId = created.complaintId
+            },
+            onDismiss = { createDialogOpen = false }
+        )
+    }
+
+    detailComplaintId?.let { activeId ->
+        ComplaintDetailDialog(
+            complaintId = activeId,
+            workerService = workerService,
+            onSessionExpired = {
+                detailComplaintId = null
+                onSessionExpired()
+            },
+            onUpdated = { refreshNonce++ },
+            onDismiss = { detailComplaintId = null }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkerComplaintCard(
+    item: WorkerComplaintSummary,
+    onClick: () -> Unit
+) {
+    val (statusBg, statusFg, statusBorder) = complaintStatusColors(item.status)
+    val isConfidential = item.isConfidentialToPm ||
+        item.routingTier == WorkerComplaintStatusContract.ROUTING_HR_BOD_ONLY
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+            .testTag("complaint_card_${item.complaintId}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = item.complaintCode.ifBlank { "KN" },
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            VlmbStatusBadge(
+                text = WorkerComplaintStatusContract.labelVi(item.status),
+                containerColor = statusBg,
+                contentColor = statusFg,
+                borderColor = statusBorder
+            )
+        }
+
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = SemanticColors.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            VlmbStatusBadge(
+                text = WorkerComplaintCategory.labelForWire(item.category),
+                containerColor = SemanticColors.SurfaceSubtle,
+                contentColor = SemanticColors.TextPrimary,
+                borderColor = SemanticColors.SurfaceBorder
+            )
+            if (isConfidential) {
+                VlmbStatusBadge(
+                    text = "Bảo mật HR/BoD",
+                    icon = Icons.Default.Lock,
+                    containerColor = SemanticColors.WarningBg,
+                    contentColor = SemanticColors.WarningText,
+                    borderColor = SemanticColors.WarningBorder
+                )
+            }
+            item.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                VlmbStatusBadge(
+                    text = proj,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Image,
+                        contentDescription = null,
+                        tint = SemanticColors.TextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "${item.photoCount} ảnh",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = null,
+                        tint = SemanticColors.TextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "${item.messageCount} phản hồi",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+            }
+            Text(
+                text = VlmbAttendanceDateUtils.formatTimestampVi(item.createdAt),
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                color = SemanticColors.TextMuted
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreateComplaintDialog(
+    workerService: WorkerPortalService,
+    episodes: List<WorkerComplaintEpisodeOption>,
+    directPhotoForTest: ComplaintPhotoUpload? = null,
+    onSessionExpired: () -> Unit,
+    onCreated: (WorkerComplaintDetail) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var selectedCategory by remember { mutableStateOf(WorkerComplaintCategory.ATTENDANCE) }
+    var selectedEntryId by remember { mutableStateOf<String?>(null) }
+    var userConfidential by remember { mutableStateOf(false) }
+    var titleInput by remember { mutableStateOf("") }
+    var descriptionInput by remember { mutableStateOf("") }
+    var photos by remember { mutableStateOf<List<ComplaintPhotoUpload>>(emptyList()) }
+    var photoBusy by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+    var titleError by remember { mutableStateOf<String?>(null) }
+    var descriptionError by remember { mutableStateOf<String?>(null) }
+    var serverError by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
+    var idempotencyKey by remember { mutableStateOf(UUID.randomUUID().toString()) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+
+    val lockedByPm = WorkerComplaintCategory.forcesConfidentialToPm(selectedCategory.wireValue)
+    val effectiveConfidential = WorkerComplaintCategory.effectiveConfidentialToPm(
+        selectedCategory.wireValue,
+        userConfidential
+    )
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val remaining = (WorkerPortalService.MAX_COMPLAINT_PHOTOS - photos.size).coerceAtLeast(0)
+        if (remaining <= 0) {
+            photoError = "Chỉ được đính kèm tối đa ${WorkerPortalService.MAX_COMPLAINT_PHOTOS} ảnh."
+            return@rememberLauncherForActivityResult
+        }
+        val toProcess = uris.take(remaining)
+        photoBusy = true
+        photoError = if (uris.size > remaining) {
+            "Chỉ chọn tối đa ${WorkerPortalService.MAX_COMPLAINT_PHOTOS} ảnh, các ảnh thừa đã được bỏ qua."
+        } else {
+            null
+        }
+        scope.launch {
+            try {
+                val added = mutableListOf<ComplaintPhotoUpload>()
+                for ((idx, uri) in toProcess.withIndex()) {
+                    val compressed = ComplaintPhotoPreparer.prepareFromContentUri(context, uri)
+                    compressed.fold(
+                        onSuccess = { bytes ->
+                            added.add(
+                                ComplaintPhotoUpload(
+                                    fileName = "complaint_${photos.size + idx + 1}.jpg",
+                                    mimeType = "image/jpeg",
+                                    bytes = bytes
+                                )
+                            )
+                        },
+                        onFailure = { err ->
+                            photoError = err.message ?: "Không xử lý được một ảnh đã chọn."
+                        }
+                    )
+                }
+                if (added.isNotEmpty()) {
+                    photos = (photos + added).take(WorkerPortalService.MAX_COMPLAINT_PHOTOS)
+                }
+            } finally {
+                photoBusy = false
+            }
+        }
+    }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        pendingCameraFile = null
+        if (!success || file == null) {
+            runCatching { file?.delete() }
+            return@rememberLauncherForActivityResult
+        }
+        photoBusy = true
+        photoError = null
+        scope.launch {
+            try {
+                ComplaintPhotoPreparer.prepareFromCameraFile(file).fold(
+                    onSuccess = { bytes ->
+                        if (photos.size < WorkerPortalService.MAX_COMPLAINT_PHOTOS) {
+                            photos = photos + ComplaintPhotoUpload(
+                                fileName = "complaint_cam_${photos.size + 1}.jpg",
+                                mimeType = "image/jpeg",
+                                bytes = bytes
+                            )
+                        }
+                    },
+                    onFailure = { err ->
+                        photoError = err.message ?: "Không xử lý được ảnh vừa chụp."
+                    }
+                )
+            } finally {
+                photoBusy = false
+            }
+        }
+    }
+
+    val launchCameraCapture: () -> Unit = {
+        runCatching {
+            val (file, uri) = ComplaintPhotoPreparer.createTempCameraFile(context)
+            pendingCameraFile = file
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraFile = null
+            photoError = "Không thể mở camera trên thiết bị này."
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCapture()
+        } else {
+            photoError = "Cần cấp quyền Camera để chụp ảnh bằng chứng."
+        }
+    }
+
+    val submitComplaint: () -> Unit = submit@{
+        if (submitting || photoBusy) return@submit
+        titleError = null
+        descriptionError = null
+        serverError = null
+
+        val trimmedTitle = titleInput.trim()
+        val trimmedDesc = descriptionInput.trim()
+        if (trimmedTitle.length !in WorkerPortalService.COMPLAINT_TITLE_MIN_LEN..WorkerPortalService.COMPLAINT_TITLE_MAX_LEN) {
+            titleError = "Tiêu đề cần từ ${WorkerPortalService.COMPLAINT_TITLE_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_TITLE_MAX_LEN} ký tự."
+        }
+        if (trimmedDesc.length !in WorkerPortalService.COMPLAINT_DESCRIPTION_MIN_LEN..WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN) {
+            descriptionError = "Mô tả chi tiết cần từ ${WorkerPortalService.COMPLAINT_DESCRIPTION_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN} ký tự."
+        }
+        if (titleError != null || descriptionError != null) return@submit
+
+        submitting = true
+        scope.launch {
+            try {
+                val created = workerService.createComplaint(
+                    category = selectedCategory.wireValue,
+                    title = trimmedTitle,
+                    description = trimmedDesc,
+                    entryId = selectedEntryId,
+                    isConfidentialToPm = effectiveConfidential,
+                    photos = photos,
+                    idempotencyKey = idempotencyKey
+                )
+                onCreated(created.complaint)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PortalApiException) {
+                if (e.isSessionExpired) {
+                    onSessionExpired()
+                    return@launch
+                }
+                serverError = e.message
+            } catch (_: Exception) {
+                serverError = "Không thể gửi khiếu nại lúc này. Vui lòng thử lại."
+            } finally {
+                submitting = false
+            }
+        }
+    }
+
+    VlmbSafeDialogShell(
+        title = "Gửi khiếu nại / Phản ánh",
+        subtitle = "Thông tin sẽ được tiếp nhận và phản hồi trực tiếp trên ứng dụng",
+        onDismiss = onDismiss,
+        dialogTestTag = "create_complaint_dialog",
+        dismissible = !submitting && !photoBusy,
+        footer = {
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !submitting && !photoBusy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .weight(0.8f)
+                    .height(44.dp)
+                    .testTag("complaint_create_cancel_button")
+            ) {
+                Text("Hủy")
+            }
+            Button(
+                onClick = submitComplaint,
+                enabled = !submitting && !photoBusy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .weight(1.6f)
+                    .height(44.dp)
+                    .testTag("complaint_create_submit_button")
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Đang gửi…", fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Gửi khiếu nại", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    ) {
+        Text(
+            text = "Loại khiếu nại",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = SemanticColors.TextPrimary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WorkerComplaintCategory.entries.forEach { cat ->
+                VlmbCompactFilterChip(
+                    label = cat.labelVi,
+                    selected = selectedCategory == cat,
+                    onClick = {
+                        if (!submitting) {
+                            selectedCategory = cat
+                            serverError = null
+                        }
+                    },
+                    testTag = "complaint_category_${cat.wireValue}"
+                )
+            }
+        }
+
+        if (episodes.isNotEmpty()) {
+            Text(
+                text = "Đợt làm việc liên quan (tùy chọn)",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = SemanticColors.TextPrimary
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VlmbCompactFilterChip(
+                    label = "Không chọn cụ thể",
+                    selected = selectedEntryId == null,
+                    onClick = { if (!submitting) selectedEntryId = null },
+                    testTag = "complaint_episode_none"
+                )
+                episodes.forEach { ep ->
+                    val label = if (ep.employeeCode.isNotBlank()) {
+                        "${ep.projectName} (${ep.employeeCode})"
+                    } else {
+                        ep.projectName
+                    }
+                    VlmbCompactFilterChip(
+                        label = label,
+                        selected = selectedEntryId == ep.entryId,
+                        onClick = { if (!submitting) selectedEntryId = ep.entryId },
+                        testTag = "complaint_episode_${ep.entryId}"
+                    )
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            color = if (effectiveConfidential) SemanticColors.WarningBg else SemanticColors.SurfaceSubtle,
+            border = BorderStroke(
+                1.dp,
+                if (effectiveConfidential) SemanticColors.WarningBorder else SemanticColors.SurfaceBorder
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (effectiveConfidential) Icons.Default.Shield else Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Bảo mật với QLDA (chỉ HR/BoD xem)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextPrimary
+                            )
+                            Text(
+                                text = if (lockedByPm) {
+                                    "Tự động bật & khóa với khiếu nại Quản lý dự án"
+                                } else {
+                                    "Bật nếu bạn không muốn QLDA dự án nhìn thấy"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextSecondary
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = effectiveConfidential,
+                        onCheckedChange = { checked ->
+                            if (!lockedByPm && !submitting) {
+                                userConfidential = checked
+                            }
+                        },
+                        enabled = !lockedByPm && !submitting,
+                        modifier = Modifier.testTag("complaint_confidential_switch")
+                    )
+                }
+                if (lockedByPm) {
+                    Text(
+                        text = "Khiếu nại về Quản lý dự án luôn được chuyển thẳng HR/Ban Giám đốc và ẩn tuyệt đối với QLDA dự án đó.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = SemanticColors.WarningText,
+                        modifier = Modifier.testTag("complaint_pm_confidential_lock_notice")
+                    )
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = titleInput,
+            onValueChange = { updated ->
+                titleInput = updated.take(WorkerPortalService.COMPLAINT_TITLE_MAX_LEN)
+                titleError = null
+                serverError = null
+            },
+            label = { Text("Tiêu đề (3–200 ký tự)") },
+            placeholder = { Text("VD: Thiếu công ca đêm ngày 12/12") },
+            isError = titleError != null,
+            supportingText = {
+                Text(
+                    text = titleError ?: "${titleInput.trim().length}/${WorkerPortalService.COMPLAINT_TITLE_MAX_LEN}",
+                    style = MaterialTheme.typography.labelSmall.tabularNums()
+                )
+            },
+            singleLine = true,
+            enabled = !submitting,
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("complaint_title_input")
+        )
+
+        OutlinedTextField(
+            value = descriptionInput,
+            onValueChange = { updated ->
+                descriptionInput = updated.take(WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN)
+                descriptionError = null
+                serverError = null
+            },
+            label = { Text("Mô tả chi tiết (10–4000 ký tự)") },
+            placeholder = { Text("Nêu rõ thời gian, sự việc, bộ phận liên quan để HR hỗ trợ nhanh nhất…") },
+            isError = descriptionError != null,
+            supportingText = {
+                Text(
+                    text = descriptionError ?: "${descriptionInput.trim().length}/${WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN}",
+                    style = MaterialTheme.typography.labelSmall.tabularNums()
+                )
+            },
+            minLines = 3,
+            maxLines = 6,
+            enabled = !submitting,
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("complaint_description_input")
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Ảnh bằng chứng (${photos.size}/${WorkerPortalService.MAX_COMPLAINT_PHOTOS})",
+                    style = MaterialTheme.typography.labelLarge.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.TextPrimary,
+                    modifier = Modifier.testTag("complaint_photo_count_label")
+                )
+                if (photoBusy) {
+                    CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                }
+            }
+            Text(
+                text = "Tùy chọn, tối đa 3 ảnh (tự động nén gọn <= 10 MB/ảnh).",
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.TextMuted
+            )
+
+            if (photos.size < WorkerPortalService.MAX_COMPLAINT_PHOTOS) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (directPhotoForTest != null) {
+                                if (photos.size < WorkerPortalService.MAX_COMPLAINT_PHOTOS) {
+                                    photos = photos + directPhotoForTest.copy(
+                                        fileName = "test_photo_${photos.size + 1}.jpg"
+                                    )
+                                }
+                            } else {
+                                galleryLauncher.launch("image/*")
+                            }
+                        },
+                        enabled = !submitting && !photoBusy,
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("complaint_pick_photo_button")
+                    ) {
+                        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Thư viện", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                launchCameraCapture()
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        enabled = !submitting && !photoBusy,
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("complaint_camera_photo_button")
+                    ) {
+                        Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Chụp ảnh", maxLines = 1)
+                    }
+                }
+            }
+
+            if (photos.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    photos.forEachIndexed { idx, photo ->
+                        ComplaintDraftPhotoThumb(
+                            photo = photo,
+                            index = idx,
+                            enabled = !submitting,
+                            onRemove = {
+                                photos = photos.filterIndexed { i, _ -> i != idx }
+                                photoError = null
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (!photoError.isNullOrBlank()) {
+                Text(
+                    text = photoError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.ErrorText
+                )
+            }
+        }
+
+        if (!serverError.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                color = SemanticColors.ErrorBg,
+                border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("complaint_create_error_box")
+            ) {
+                Text(
+                    text = serverError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SemanticColors.ErrorText,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplaintDraftPhotoThumb(
+    photo: ComplaintPhotoUpload,
+    index: Int,
+    enabled: Boolean,
+    onRemove: () -> Unit
+) {
+    val previewBitmap = remember(photo.bytes) {
+        runCatching {
+            BitmapFactory.decodeByteArray(photo.bytes, 0, photo.bytes.size)?.asImageBitmap()
+        }.getOrNull()
+    }
+    val sizeKb = ((photo.bytes.size + 1023) / 1024).coerceAtLeast(1)
+
+    Box(
+        modifier = Modifier
+            .size(84.dp)
+            .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+            .background(SemanticColors.SurfaceSubtle)
+            .border(1.dp, SemanticColors.SurfaceBorder, RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+            .testTag("complaint_photo_thumb_$index")
+    ) {
+        if (previewBitmap != null) {
+            Image(
+                bitmap = previewBitmap,
+                contentDescription = "Ảnh bằng chứng ${index + 1}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Default.Image, contentDescription = null, tint = SemanticColors.TextMuted)
+                Text("${sizeKb} KB", style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextMuted)
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.65f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(4.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, onClick = onRemove)
+                .testTag("complaint_photo_remove_$index")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Xóa ảnh ${index + 1}",
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComplaintDetailDialog(
+    complaintId: String,
+    workerService: WorkerPortalService,
+    onSessionExpired: () -> Unit,
+    onUpdated: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var detail by remember(complaintId) { mutableStateOf<WorkerComplaintDetail?>(null) }
+    var loading by remember(complaintId) { mutableStateOf(true) }
+    var errorMsg by remember(complaintId) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(complaintId) { mutableIntStateOf(0) }
+
+    var replyInput by remember(complaintId) { mutableStateOf("") }
+    var replySending by remember(complaintId) { mutableStateOf(false) }
+    var replyError by remember(complaintId) { mutableStateOf<String?>(null) }
+    var replyIdempotencyKey by remember(complaintId) { mutableStateOf(UUID.randomUUID().toString()) }
+
+    var photoBytesMap by remember(complaintId) { mutableStateOf<Map<String, ByteArray>>(emptyMap()) }
+    var viewerPhoto by remember(complaintId) { mutableStateOf<WorkerComplaintPhoto?>(null) }
+
+    LaunchedEffect(complaintId, retryNonce) {
+        loading = true
+        errorMsg = null
+        try {
+            detail = workerService.fetchComplaintDetail(complaintId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không thể tải chi tiết khiếu nại."
+        } finally {
+            loading = false
+        }
+    }
+
+    val sendReply: () -> Unit = send@{
+        if (replySending) return@send
+        val active = detail ?: return@send
+        if (WorkerComplaintStatusContract.isClosed(active.status)) return@send
+        val trimmed = replyInput.trim()
+        if (trimmed.isEmpty()) {
+            replyError = "Vui lòng nhập nội dung phản hồi."
+            return@send
+        }
+        replySending = true
+        replyError = null
+        scope.launch {
+            try {
+                val res = workerService.postComplaintMessage(
+                    complaintId = complaintId,
+                    body = trimmed,
+                    idempotencyKey = replyIdempotencyKey
+                )
+                val existingIds = active.messages.mapTo(HashSet()) { it.messageId }
+                val updatedMsgs = if (res.message.messageId in existingIds) {
+                    active.messages
+                } else {
+                    active.messages + res.message
+                }
+                detail = active.copy(messages = updatedMsgs)
+                replyInput = ""
+                replyIdempotencyKey = UUID.randomUUID().toString()
+                onUpdated()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PortalApiException) {
+                if (e.isSessionExpired) {
+                    onSessionExpired()
+                    return@launch
+                }
+                replyError = e.message
+                if (e.backendCode == "WORKER_COMPLAINT_CLOSED" || e.statusCode == 409) {
+                    retryNonce++
+                    onUpdated()
+                }
+            } catch (_: Exception) {
+                replyError = "Không thể gửi phản hồi lúc này. Vui lòng thử lại."
+            } finally {
+                replySending = false
+            }
+        }
+    }
+
+    VlmbSafeDialogShell(
+        title = detail?.complaintCode?.ifBlank { "Chi tiết khiếu nại" } ?: "Chi tiết khiếu nại",
+        subtitle = detail?.let { WorkerComplaintCategory.labelForWire(it.category) },
+        onDismiss = onDismiss,
+        dialogTestTag = "complaint_detail_dialog",
+        dismissible = !replySending,
+        footer = {
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !replySending,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .testTag("complaint_detail_close_button")
+            ) {
+                Text("Đóng")
+            }
+        }
+    ) {
+        when {
+            loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            !errorMsg.isNullOrBlank() -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(
+                        onClick = { retryNonce++ },
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                        modifier = Modifier.testTag("complaint_detail_retry_button")
+                    ) {
+                        Text("Thử lại")
+                    }
+                }
+            }
+
+            detail != null -> {
+                val item = detail!!
+                val (statusBg, statusFg, statusBorder) = complaintStatusColors(item.status)
+                val isConfidential = item.isConfidentialToPm ||
+                    item.routingTier == WorkerComplaintStatusContract.ROUTING_HR_BOD_ONLY
+                val isClosed = WorkerComplaintStatusContract.isClosed(item.status)
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    VlmbStatusBadge(
+                        text = WorkerComplaintStatusContract.labelVi(item.status),
+                        containerColor = statusBg,
+                        contentColor = statusFg,
+                        borderColor = statusBorder
+                    )
+                    if (isConfidential) {
+                        VlmbStatusBadge(
+                            text = "Bảo mật HR/BoD",
+                            icon = Icons.Default.Lock,
+                            containerColor = SemanticColors.WarningBg,
+                            contentColor = SemanticColors.WarningText,
+                            borderColor = SemanticColors.WarningBorder
+                        )
+                    }
+                    item.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
+                        VlmbStatusBadge(
+                            text = proj,
+                            containerColor = SemanticColors.SurfaceSubtle,
+                            contentColor = SemanticColors.TextPrimary,
+                            borderColor = SemanticColors.SurfaceBorder
+                        )
+                    }
+                }
+
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.TextPrimary
+                )
+
+                Text(
+                    text = "Gửi lúc: ${VlmbAttendanceDateUtils.formatTimestampVi(item.createdAt)}",
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    color = SemanticColors.TextMuted
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .vlmbMutedTile()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Nội dung phản ánh",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextSecondary
+                    )
+                    Text(
+                        text = item.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SemanticColors.TextPrimary
+                    )
+                }
+
+                if (!item.resolutionSummary.isNullOrBlank()) {
+                    val resBg = if (item.status == WorkerComplaintStatusContract.RESOLVED) {
+                        SemanticColors.SuccessBg
+                    } else {
+                        SemanticColors.SurfaceSubtle
+                    }
+                    val resFg = if (item.status == WorkerComplaintStatusContract.RESOLVED) {
+                        SemanticColors.SuccessText
+                    } else {
+                        SemanticColors.TextPrimary
+                    }
+                    val resBorder = if (item.status == WorkerComplaintStatusContract.RESOLVED) {
+                        SemanticColors.SuccessBorder
+                    } else {
+                        SemanticColors.SurfaceBorder
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                        color = resBg,
+                        border = BorderStroke(1.dp, resBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("complaint_detail_resolution_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Kết quả xử lý",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = resFg
+                            )
+                            Text(
+                                text = item.resolutionSummary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = resFg
+                            )
+                            item.resolvedAt?.takeIf { it.isNotBlank() }?.let { resolvedAt ->
+                                Text(
+                                    text = "Cập nhật: ${VlmbAttendanceDateUtils.formatTimestampVi(resolvedAt)}",
+                                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                    color = resFg.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (item.photos.isNotEmpty()) {
+                    Text(
+                        text = "Ảnh bằng chứng (${item.photos.size})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item.photos.forEach { photo ->
+                            AuthenticatedComplaintPhotoThumb(
+                                complaintId = item.complaintId,
+                                photo = photo,
+                                cachedBytes = photoBytesMap[photo.photoId],
+                                workerService = workerService,
+                                onBytesLoaded = { bytes ->
+                                    photoBytesMap = photoBytesMap + (photo.photoId to bytes)
+                                },
+                                onSessionExpired = onSessionExpired,
+                                onClick = { viewerPhoto = photo }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = SemanticColors.SurfaceBorder)
+
+                Text(
+                    text = "Trao đổi (${item.messages.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.TextPrimary
+                )
+
+                if (item.messages.isEmpty()) {
+                    Text(
+                        text = if (isClosed) {
+                            "Không có tin nhắn trao đổi."
+                        } else {
+                            "Chưa có phản hồi nào. Bạn có thể bổ sung thêm thông tin bên dưới."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextMuted
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item.messages.forEach { msg ->
+                            ComplaintMessageBubble(message = msg)
+                        }
+                    }
+                }
+
+                if (isClosed) {
+                    Surface(
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                        color = SemanticColors.SurfaceSubtle,
+                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("complaint_closed_notice")
+                    ) {
+                        Text(
+                            text = "Khiếu nại đã ở trạng thái \"${WorkerComplaintStatusContract.labelVi(item.status)}\", không thể gửi thêm phản hồi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = replyInput,
+                            onValueChange = { updated ->
+                                replyInput = updated.take(WorkerPortalService.COMPLAINT_BODY_MAX_LEN)
+                                replyError = null
+                            },
+                            label = { Text("Gửi thêm phản hồi") },
+                            placeholder = { Text("Nhập thông tin bổ sung…") },
+                            enabled = !replySending,
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("complaint_reply_input")
+                        )
+                        if (!replyError.isNullOrBlank()) {
+                            Text(
+                                text = replyError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SemanticColors.ErrorText,
+                                modifier = Modifier.testTag("complaint_reply_error")
+                            )
+                        }
+                        Button(
+                            onClick = sendReply,
+                            enabled = !replySending && replyInput.isNotBlank(),
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .testTag("complaint_reply_send_button")
+                        ) {
+                            if (replySending) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Đang gửi…")
+                            } else {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Gửi phản hồi", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    viewerPhoto?.let { activePhoto ->
+        ComplaintPhotoViewerDialog(
+            complaintId = complaintId,
+            photo = activePhoto,
+            initialBytes = photoBytesMap[activePhoto.photoId],
+            workerService = workerService,
+            onBytesLoaded = { bytes ->
+                photoBytesMap = photoBytesMap + (activePhoto.photoId to bytes)
+            },
+            onSessionExpired = {
+                viewerPhoto = null
+                onSessionExpired()
+            },
+            onDismiss = { viewerPhoto = null }
+        )
+    }
+}
+
+@Composable
+private fun AuthenticatedComplaintPhotoThumb(
+    complaintId: String,
+    photo: WorkerComplaintPhoto,
+    cachedBytes: ByteArray?,
+    workerService: WorkerPortalService,
+    onBytesLoaded: (ByteArray) -> Unit,
+    onSessionExpired: () -> Unit,
+    onClick: () -> Unit
+) {
+    var loading by remember(photo.photoId) { mutableStateOf(cachedBytes == null) }
+    var failed by remember(photo.photoId) { mutableStateOf(false) }
+
+    LaunchedEffect(complaintId, photo.photoId, cachedBytes) {
+        if (cachedBytes != null) {
+            loading = false
+            failed = false
+            return@LaunchedEffect
+        }
+        loading = true
+        failed = false
+        try {
+            val bytes = workerService.fetchComplaintPhotoBytes(complaintId, photo.photoId)
+            onBytesLoaded(bytes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            failed = true
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+
+    val bitmap = remember(cachedBytes) {
+        cachedBytes?.let { bytes ->
+            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .size(88.dp)
+            .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+            .background(SemanticColors.SurfaceSubtle)
+            .border(1.dp, SemanticColors.SurfaceBorder, RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+            .clickable(onClick = onClick)
+            .testTag("complaint_detail_photo_${photo.photoId}"),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            bitmap != null -> Image(
+                bitmap = bitmap,
+                contentDescription = "Ảnh bằng chứng ${photo.sortOrder}",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            loading -> CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+            failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.Image, contentDescription = null, tint = SemanticColors.ErrorText, modifier = Modifier.size(18.dp))
+                Text("Xem lại", style = MaterialTheme.typography.labelSmall, color = SemanticColors.ErrorText)
+            }
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Default.Image, contentDescription = null, tint = SemanticColors.TextMuted, modifier = Modifier.size(20.dp))
+                Text("Ảnh ${photo.sortOrder}", style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplaintPhotoViewerDialog(
+    complaintId: String,
+    photo: WorkerComplaintPhoto,
+    initialBytes: ByteArray?,
+    workerService: WorkerPortalService,
+    onBytesLoaded: (ByteArray) -> Unit,
+    onSessionExpired: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var bytes by remember(photo.photoId) { mutableStateOf(initialBytes) }
+    var loading by remember(photo.photoId) { mutableStateOf(initialBytes == null) }
+    var errorMsg by remember(photo.photoId) { mutableStateOf<String?>(null) }
+    var retryNonce by remember(photo.photoId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(photo.photoId, retryNonce) {
+        if (bytes != null && retryNonce == 0) {
+            loading = false
+            return@LaunchedEffect
+        }
+        loading = true
+        errorMsg = null
+        try {
+            val loaded = workerService.fetchComplaintPhotoBytes(complaintId, photo.photoId)
+            bytes = loaded
+            onBytesLoaded(loaded)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: PortalApiException) {
+            if (e.isSessionExpired) {
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+            errorMsg = e.message
+        } catch (_: Exception) {
+            errorMsg = "Không tải được ảnh bằng chứng."
+        } finally {
+            loading = false
+        }
+    }
+
+    val bitmap = remember(bytes) {
+        bytes?.let { raw ->
+            runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap() }.getOrNull()
+        }
+    }
+
+    VlmbSafeDialogShell(
+        title = "Ảnh bằng chứng #${photo.sortOrder}",
+        onDismiss = onDismiss,
+        dialogTestTag = "complaint_photo_viewer_dialog",
+        footer = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+            ) {
+                Text("Đóng")
+            }
+        }
+    ) {
+        when {
+            loading -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator()
+            }
+            !errorMsg.isNullOrBlank() -> Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { retryNonce++ }) { Text("Thử lại") }
+            }
+            bitmap != null -> Image(
+                bitmap = bitmap,
+                contentDescription = "Ảnh bằng chứng #${photo.sortOrder}",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 220.dp, max = 420.dp)
+                    .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+            )
+            else -> Text(
+                text = "Không giải mã được định dạng ảnh.",
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.ErrorText
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComplaintMessageBubble(message: WorkerComplaintMessage) {
+    val isWorker = message.senderKind.equals("WORKER", ignoreCase = true)
+    val bgColor = if (isWorker) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+    } else {
+        SemanticColors.SurfaceSubtle
+    }
+    val borderColor = if (isWorker) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
+    } else {
+        SemanticColors.SurfaceBorder
+    }
+
+    Surface(
+        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("complaint_message_${message.messageId}")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = message.senderDisplayLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isWorker) MaterialTheme.colorScheme.onPrimaryContainer else SemanticColors.TextPrimary
+                )
+                Text(
+                    text = VlmbAttendanceDateUtils.formatTimestampVi(message.createdAt),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    color = SemanticColors.TextMuted
+                )
+            }
+            Text(
+                text = message.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = SemanticColors.TextPrimary
+            )
+        }
+    }
+}
+
+private fun complaintStatusColors(status: String): Triple<Color, Color, Color> =
+    when (status.trim().uppercase(Locale.ROOT)) {
+        WorkerComplaintStatusContract.OPEN ->
+            Triple(SemanticColors.InfoBg, SemanticColors.InfoText, SemanticColors.InfoBorder)
+        WorkerComplaintStatusContract.IN_PROGRESS ->
+            Triple(SemanticColors.WarningBg, SemanticColors.WarningText, SemanticColors.WarningBorder)
+        WorkerComplaintStatusContract.RESOLVED ->
+            Triple(SemanticColors.SuccessBg, SemanticColors.SuccessText, SemanticColors.SuccessBorder)
+        WorkerComplaintStatusContract.REJECTED ->
+            Triple(SemanticColors.ErrorBg, SemanticColors.ErrorText, SemanticColors.ErrorBorder)
+        else ->
+            Triple(SemanticColors.SurfaceSubtle, SemanticColors.TextSecondary, SemanticColors.SurfaceBorder)
+    }

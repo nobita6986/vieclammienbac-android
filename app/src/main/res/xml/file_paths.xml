@@ -3,4 +3,7 @@
     <cache-path
         name="attendance_photos"
         path="attendance_photos/" />
+    <cache-path
+        name="complaint_photos"
+        path="complaint_photos/" />
 </paths>

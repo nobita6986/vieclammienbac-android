@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Feedback
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
@@ -41,6 +43,8 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.Feedback
+import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
@@ -80,6 +84,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import vn.com.vieclammienbac.app.R
+import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
 import vn.com.vieclammienbac.app.data.PartnerPortalService
 import vn.com.vieclammienbac.app.data.PortalActor
@@ -112,6 +117,8 @@ private fun PortalAppTab.toNavItem(): VlmbShellNavItem<PortalAppTab> = when (thi
     PortalAppTab.WORKER_EPISODES -> VlmbShellNavItem(this, route, label, Icons.Filled.History, Icons.Outlined.History)
     PortalAppTab.WORKER_PAYROLL -> VlmbShellNavItem(this, route, label, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
     PortalAppTab.WORKER_PROFILE -> VlmbShellNavItem(this, route, label, Icons.Filled.Badge, Icons.Outlined.Badge)
+    PortalAppTab.WORKER_COMPLAINTS -> VlmbShellNavItem(this, route, label, Icons.Filled.Feedback, Icons.Outlined.Feedback)
+    PortalAppTab.WORKER_REFERRALS -> VlmbShellNavItem(this, route, label, Icons.Filled.GroupAdd, Icons.Outlined.GroupAdd)
     PortalAppTab.PARTNER_RECRUITMENT -> VlmbShellNavItem(this, route, label, Icons.Filled.Analytics, Icons.Outlined.Analytics)
     PortalAppTab.PARTNER_WORKERS -> VlmbShellNavItem(this, route, label, Icons.Filled.Groups, Icons.Outlined.Groups)
     PortalAppTab.PARTNER_FINANCE -> VlmbShellNavItem(this, route, label, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
@@ -132,7 +139,8 @@ fun VlmbAppShell(
     onConsumeDeepLink: () -> Unit = {},
     locationProvider: AttendanceLocationProvider = DefaultAttendanceLocationProvider,
     bypassRuntimePermissionsInTest: Boolean = false,
-    directPhotoBytesForTest: ByteArray? = null
+    directPhotoBytesForTest: ByteArray? = null,
+    directComplaintPhotoForTest: ComplaintPhotoUpload? = null
 ) {
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
@@ -159,6 +167,15 @@ fun VlmbAppShell(
     var statusBannerError by remember { mutableStateOf<String?>(null) }
     var sessionExpiredNotice by remember { mutableStateOf<String?>(null) }
     var pendingPostLoginDeepLink by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingJobSlug by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeReferralCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingComplaintId by rememberSaveable { mutableStateOf<String?>(null) }
+    var cachedWorkerReferralCode by remember(sessionEpoch) {
+        mutableStateOf(currentActor?.workerAccount?.referralCode)
+    }
+    var cachedShareBaseUrl by remember(sessionEpoch) {
+        mutableStateOf(httpClient.origin)
+    }
 
     LaunchedEffect(authService) {
         if (initialActor != null) {
@@ -192,7 +209,12 @@ fun VlmbAppShell(
         val rawPath = deepLinkPath?.trim().orEmpty()
         if (rawPath.isEmpty()) return@LaunchedEffect
         when (val decision = PortalRouteGuard.resolveDeepLink(rawPath, currentActor)) {
-            is DeepLinkDecision.OpenTab -> activeTab = decision.tab
+            is DeepLinkDecision.OpenTab -> {
+                activeTab = decision.tab
+                decision.jobSlug?.let { pendingJobSlug = it }
+                decision.referralCode?.let { activeReferralCode = it }
+                decision.complaintId?.let { pendingComplaintId = it }
+            }
             is DeepLinkDecision.Denied -> {
                 if (currentActor == null && decision.fallbackTab == PortalAppTab.LOGIN) {
                     pendingPostLoginDeepLink = rawPath
@@ -209,6 +231,7 @@ fun VlmbAppShell(
         currentActor = null
         sessionEpoch++
         pendingPostLoginDeepLink = null
+        pendingComplaintId = null
         accountMenuOpen = false
         changePasswordOpen = false
         sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
@@ -222,6 +245,7 @@ fun VlmbAppShell(
             currentActor = null
             sessionEpoch++
             pendingPostLoginDeepLink = null
+            pendingComplaintId = null
             accountMenuOpen = false
             changePasswordOpen = false
             sessionExpiredNotice = null
@@ -279,11 +303,12 @@ fun VlmbAppShell(
 
     val actorSnapshot = currentActor
     val allowedTabs = remember(actorSnapshot) { PortalRouteGuard.tabsForRole(actorSnapshot) }
-    val resolvedTab = if (activeTab in allowedTabs) {
+    val resolvedTab = if (PortalRouteGuard.isTabAllowedForRole(activeTab, actorSnapshot)) {
         activeTab
     } else {
         PortalRouteGuard.defaultLandingTab(actorSnapshot)
     }
+    val bottomSelectedTab = PortalRouteGuard.bottomNavHighlightTab(resolvedTab, actorSnapshot)
     val navItems = remember(allowedTabs) { allowedTabs.map { it.toNavItem() } }
 
     Scaffold(
@@ -349,7 +374,7 @@ fun VlmbAppShell(
         bottomBar = {
             VlmbShellBottomBar(
                 items = navItems,
-                selectedId = resolvedTab,
+                selectedId = bottomSelectedTab,
                 onSelect = { tab ->
                     statusBannerError = null
                     activeTab = tab
@@ -402,6 +427,16 @@ fun VlmbAppShell(
                         PortalAppTab.JOBS -> PublicJobsPortalContent(
                             service = portalService,
                             actor = actorSnapshot,
+                            workerService = if (actorSnapshot?.isWorker == true) workerService else null,
+                            initialDetailSlug = pendingJobSlug,
+                            onConsumeInitialDetailSlug = { pendingJobSlug = null },
+                            referralCodeFromLink = activeReferralCode,
+                            workerReferralCode = cachedWorkerReferralCode ?: actorSnapshot?.workerAccount?.referralCode,
+                            shareBaseUrl = cachedShareBaseUrl,
+                            onWorkerReferralCodeLoaded = { code, baseUrl ->
+                                cachedWorkerReferralCode = code
+                                if (baseUrl.isNotBlank()) cachedShareBaseUrl = baseUrl
+                            },
                             onSessionExpired = handleSessionExpired
                         )
                         PortalAppTab.INTRO -> PublicIntroScreen(
@@ -423,6 +458,9 @@ fun VlmbAppShell(
                                         is DeepLinkDecision.OpenTab -> {
                                             statusBannerError = null
                                             activeTab = decision.tab
+                                            decision.jobSlug?.let { pendingJobSlug = it }
+                                            decision.referralCode?.let { activeReferralCode = it }
+                                            decision.complaintId?.let { pendingComplaintId = it }
                                         }
                                         is DeepLinkDecision.Denied -> {
                                             statusBannerError = decision.message
@@ -469,7 +507,36 @@ fun VlmbAppShell(
                                 onOpenChangePassword = { changePasswordOpen = true },
                                 onSessionExpired = handleSessionExpired,
                                 onLogout = handleLogout,
+                                onOpenComplaints = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_COMPLAINTS
+                                },
+                                onOpenReferrals = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_REFERRALS
+                                },
                                 websiteUrl = httpClient.origin
+                            )
+                        }
+                        PortalAppTab.WORKER_COMPLAINTS -> if (actorSnapshot?.isWorker == true) {
+                            WorkerComplaintsScreen(
+                                workerService = workerService,
+                                onSessionExpired = handleSessionExpired,
+                                onBackToProfile = { activeTab = PortalAppTab.WORKER_PROFILE },
+                                initialComplaintId = pendingComplaintId,
+                                onConsumeInitialComplaintId = { pendingComplaintId = null },
+                                directPhotoForTest = directComplaintPhotoForTest
+                            )
+                        }
+                        PortalAppTab.WORKER_REFERRALS -> if (actorSnapshot?.isWorker == true) {
+                            WorkerReferralsScreen(
+                                workerService = workerService,
+                                onSessionExpired = handleSessionExpired,
+                                onBackToProfile = { activeTab = PortalAppTab.WORKER_PROFILE },
+                                onReferralInfoLoaded = { code, baseUrl ->
+                                    cachedWorkerReferralCode = code
+                                    if (baseUrl.isNotBlank()) cachedShareBaseUrl = baseUrl
+                                }
                             )
                         }
                         PortalAppTab.PARTNER_RECRUITMENT -> if (actorSnapshot?.isVendor == true) {

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -109,6 +110,7 @@ import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.R
 import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalActor
+import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.PublicJobCardViewModel
 import vn.com.vieclammienbac.app.data.PublicJobDetailResult
 import vn.com.vieclammienbac.app.data.PublicJobItem
@@ -119,6 +121,7 @@ import vn.com.vieclammienbac.app.data.PublicJobsListResult
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.PublicJobsQuery
 import vn.com.vieclammienbac.app.data.QuickApplySubmitResult
+import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.VlmbCompactFilterChip
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbFilterChipItem
@@ -146,6 +149,13 @@ fun PublicJobsPortalContent(
     service: PublicJobsPortalService,
     modifier: Modifier = Modifier,
     actor: PortalActor? = null,
+    workerService: WorkerPortalService? = null,
+    initialDetailSlug: String? = null,
+    onConsumeInitialDetailSlug: () -> Unit = {},
+    referralCodeFromLink: String? = null,
+    workerReferralCode: String? = null,
+    shareBaseUrl: String = service.origin,
+    onWorkerReferralCodeLoaded: (String, String) -> Unit = { _, _ -> },
     onSessionExpired: () -> Unit = {}
 ) {
     val canApply = actor?.isPartner != true
@@ -166,6 +176,12 @@ fun PublicJobsPortalContent(
     var filterDialogOpen by remember { mutableStateOf(false) }
     var detailSlug by remember { mutableStateOf<String?>(null) }
     var quickApplyTarget by remember { mutableStateOf<QuickApplyTarget?>(null) }
+
+    LaunchedEffect(initialDetailSlug) {
+        val targetSlug = initialDetailSlug?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        detailSlug = targetSlug
+        onConsumeInitialDetailSlug()
+    }
 
     LaunchedEffect(searchInput) {
         val normalized = searchInput.trim().take(PublicJobsContract.MAX_QUERY_LENGTH).ifEmpty { null }
@@ -411,6 +427,15 @@ fun PublicJobsPortalContent(
             slug = activeSlug,
             service = service,
             showQuickApply = canApply,
+            actor = actor,
+            workerService = workerService,
+            workerReferralCode = workerReferralCode,
+            shareBaseUrl = shareBaseUrl,
+            onWorkerReferralCodeLoaded = onWorkerReferralCodeLoaded,
+            onSessionExpired = {
+                detailSlug = null
+                onSessionExpired()
+            },
             onSelectRelatedSlug = { relatedSlug -> detailSlug = relatedSlug },
             onQuickApply = { item ->
                 quickApplyTarget = QuickApplyTarget(
@@ -428,6 +453,7 @@ fun PublicJobsPortalContent(
             target = target,
             service = service,
             workerActor = actor?.takeIf { it.isWorker },
+            refCode = referralCodeFromLink,
             onSessionExpired = {
                 quickApplyTarget = null
                 onSessionExpired()
@@ -1346,14 +1372,30 @@ private fun PublicJobDetailDialog(
     slug: String,
     service: PublicJobsPortalService,
     showQuickApply: Boolean = true,
+    actor: PortalActor? = null,
+    workerService: WorkerPortalService? = null,
+    workerReferralCode: String? = null,
+    shareBaseUrl: String = service.origin,
+    onWorkerReferralCodeLoaded: (String, String) -> Unit = { _, _ -> },
+    onSessionExpired: () -> Unit = {},
     onSelectRelatedSlug: (String) -> Unit,
     onQuickApply: (PublicJobItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var detailResult by remember(slug) { mutableStateOf<PublicJobDetailResult?>(null) }
     var loading by remember(slug) { mutableStateOf(true) }
     var error by remember(slug) { mutableStateOf<String?>(null) }
     var retryNonce by remember(slug) { mutableIntStateOf(0) }
+    var shareBusy by remember(slug) { mutableStateOf(false) }
+    var shareError by remember(slug) { mutableStateOf<String?>(null) }
+
+    val isActiveWorker = actor?.isWorker == true && (
+        actor.workerAccount?.accountState.isNullOrBlank() ||
+            actor.workerAccount?.accountState.equals("ACTIVE", ignoreCase = true)
+        )
+    val showReferFriendButton = isActiveWorker && (!workerReferralCode.isNullOrBlank() || workerService != null)
 
     LaunchedEffect(slug, retryNonce) {
         loading = true
@@ -1583,6 +1625,86 @@ private fun PublicJobDetailDialog(
                                 text = labor.displayName,
                                 containerColor = SemanticColors.SurfaceSubtle,
                                 contentColor = SemanticColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    if (showReferFriendButton) {
+                        OutlinedButton(
+                            onClick = {
+                                if (shareBusy) return@OutlinedButton
+                                shareError = null
+                                val knownCode = workerReferralCode?.trim()?.takeIf { it.isNotEmpty() }
+                                if (knownCode != null) {
+                                    val shareUrl = PublicJobsContract.buildReferralJobShareUrl(
+                                        shareBaseUrl = shareBaseUrl,
+                                        publicSlug = rawItem.publicSlug,
+                                        referralCode = knownCode
+                                    )
+                                    launchReferralShareIntent(
+                                        context = context,
+                                        shareText = "Mình giới thiệu việc làm ${g.customerNameDisplay} (${g.industrialParkName} · ${g.provinceName}). Ứng tuyển qua link: $shareUrl",
+                                        chooserTitle = "Giới thiệu bạn bè"
+                                    )
+                                    return@OutlinedButton
+                                }
+                                val svc = workerService ?: return@OutlinedButton
+                                shareBusy = true
+                                scope.launch {
+                                    try {
+                                        val refPage = svc.fetchReferrals(limit = 1, offset = 0)
+                                        if (refPage.referralCode.isBlank()) {
+                                            shareError = "Không lấy được mã giới thiệu cá nhân."
+                                        } else {
+                                            onWorkerReferralCodeLoaded(refPage.referralCode, refPage.shareBaseUrl)
+                                            val shareUrl = PublicJobsContract.buildReferralJobShareUrl(
+                                                shareBaseUrl = refPage.shareBaseUrl,
+                                                publicSlug = rawItem.publicSlug,
+                                                referralCode = refPage.referralCode
+                                            )
+                                            launchReferralShareIntent(
+                                                context = context,
+                                                shareText = "Mình giới thiệu việc làm ${g.customerNameDisplay} (${g.industrialParkName} · ${g.provinceName}). Ứng tuyển qua link: $shareUrl",
+                                                chooserTitle = "Giới thiệu bạn bè"
+                                            )
+                                        }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: PortalApiException) {
+                                        if (e.isSessionExpired) {
+                                            onSessionExpired()
+                                            return@launch
+                                        }
+                                        shareError = e.message
+                                    } catch (_: Exception) {
+                                        shareError = "Không thể tạo link giới thiệu lúc này."
+                                    } finally {
+                                        shareBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !shareBusy,
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                                .testTag("public_job_detail_refer_share_button")
+                        ) {
+                            if (shareBusy) {
+                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Đang lấy mã giới thiệu…", style = MaterialTheme.typography.labelLarge)
+                            } else {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Giới thiệu bạn bè", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (!shareError.isNullOrBlank()) {
+                            Text(
+                                text = shareError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SemanticColors.ErrorText
                             )
                         }
                     }
@@ -1951,6 +2073,7 @@ private fun QuickApplyDialog(
     target: QuickApplyTarget,
     service: PublicJobsPortalService,
     workerActor: PortalActor? = null,
+    refCode: String? = null,
     onSessionExpired: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -2020,7 +2143,8 @@ private fun QuickApplyDialog(
                     val result = service.submitWorkerProfileQuickApply(
                         slug = target.slug,
                         supplementalPhone = supplemental,
-                        idempotencyKey = keyForRequest
+                        idempotencyKey = keyForRequest,
+                        refCode = refCode
                     )
                     submitResult = result
                     lastCompletedFingerprint = currentFingerprint
@@ -2074,7 +2198,8 @@ private fun QuickApplyDialog(
                     slug = target.slug,
                     applicantName = normalizedName,
                     applicantPhone = normalizedPhone,
-                    idempotencyKey = keyForRequest
+                    idempotencyKey = keyForRequest,
+                    refCode = refCode
                 )
                 submitResult = result
                 lastCompletedFingerprint = currentFingerprint
@@ -2142,6 +2267,36 @@ private fun QuickApplyDialog(
             }
         }
     ) {
+        if (!refCode.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                color = SemanticColors.InfoBg,
+                border = BorderStroke(1.dp, SemanticColors.InfoBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_apply_ref_badge")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Share,
+                        contentDescription = null,
+                        tint = SemanticColors.InfoText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Được giới thiệu qua mã $refCode",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SemanticColors.InfoText
+                    )
+                }
+            }
+        }
+
         if (workerActor != null) {
             Column(
                 modifier = Modifier

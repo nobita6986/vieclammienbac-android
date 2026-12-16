@@ -1,11 +1,13 @@
 package vn.com.vieclammienbac.app.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.UUID
 
 data class WorkerPortalProfile(
     val workerAccountId: String,
@@ -21,7 +23,8 @@ data class WorkerPortalProfile(
     val version: Int,
     val cccdPlain: String? = null,
     val workerId: String? = null,
-    val workerCode: String? = null
+    val workerCode: String? = null,
+    val referralCode: String? = null
 )
 
 data class WorkerEpisodeSummary(
@@ -183,6 +186,240 @@ data class WorkerAttendanceHistoryPage(
     val hasMore: Boolean
 )
 
+enum class WorkerComplaintCategory(val wireValue: String, val labelVi: String) {
+    ATTENDANCE("ATTENDANCE", "Chấm công"),
+    PAYROLL_ADVANCE("PAYROLL_ADVANCE", "Lương & Ứng lương"),
+    PROJECT_MANAGER("PROJECT_MANAGER", "Quản lý dự án"),
+    WORKPLACE_ENVIRONMENT("WORKPLACE_ENVIRONMENT", "Môi trường làm việc"),
+    OTHER("OTHER", "Khác");
+
+    companion object {
+        fun fromWireOrNull(raw: String?): WorkerComplaintCategory? {
+            val norm = raw?.trim()?.uppercase(Locale.ROOT) ?: return null
+            return entries.firstOrNull { it.wireValue == norm }
+        }
+
+        fun labelForWire(raw: String?): String =
+            fromWireOrNull(raw)?.labelVi ?: raw?.trim()?.ifEmpty { "Khác" } ?: "Khác"
+
+        fun forcesConfidentialToPm(categoryWire: String?): Boolean =
+            categoryWire?.trim()?.uppercase(Locale.ROOT) == PROJECT_MANAGER.wireValue
+
+        fun effectiveConfidentialToPm(categoryWire: String?, requestedConfidential: Boolean): Boolean =
+            forcesConfidentialToPm(categoryWire) || requestedConfidential
+    }
+}
+
+object WorkerComplaintStatusContract {
+    const val OPEN = "OPEN"
+    const val IN_PROGRESS = "IN_PROGRESS"
+    const val RESOLVED = "RESOLVED"
+    const val REJECTED = "REJECTED"
+
+    const val ROUTING_PROJECT_AND_HR = "PROJECT_AND_HR"
+    const val ROUTING_HR_BOD_ONLY = "HR_BOD_ONLY"
+
+    fun labelVi(status: String?): String = when (status?.trim()?.uppercase(Locale.ROOT)) {
+        OPEN -> "Mới tiếp nhận"
+        IN_PROGRESS -> "Đang xử lý"
+        RESOLVED -> "Đã giải quyết"
+        REJECTED -> "Từ chối"
+        else -> status?.trim()?.ifEmpty { "Đang cập nhật" } ?: "Đang cập nhật"
+    }
+
+    fun isClosed(status: String?): Boolean {
+        val norm = status?.trim()?.uppercase(Locale.ROOT)
+        return norm == RESOLVED || norm == REJECTED
+    }
+}
+
+object WorkerReferralContract {
+    const val SOURCE_DIRECT_FORM = "DIRECT_FORM"
+    const val SOURCE_REFERRAL_LINK = "REFERRAL_LINK"
+
+    const val PROGRESS_SUBMITTED = "SUBMITTED"
+    const val PROGRESS_CONTACTING = "CONTACTING"
+    const val PROGRESS_HIRED = "HIRED"
+    const val PROGRESS_NOT_ELIGIBLE = "NOT_ELIGIBLE"
+
+    fun sourceModeLabelVi(sourceMode: String?): String = when (sourceMode?.trim()?.uppercase(Locale.ROOT)) {
+        SOURCE_DIRECT_FORM -> "Gửi trực tiếp"
+        SOURCE_REFERRAL_LINK -> "Qua link"
+        else -> sourceMode?.trim()?.ifEmpty { "Khác" } ?: "Khác"
+    }
+
+    fun progressLabelVi(progressStatus: String?): String = when (progressStatus?.trim()?.uppercase(Locale.ROOT)) {
+        PROGRESS_SUBMITTED -> "Đã tiếp nhận"
+        PROGRESS_CONTACTING -> "Đang liên hệ"
+        PROGRESS_HIRED -> "Đã đi làm"
+        PROGRESS_NOT_ELIGIBLE -> "Chưa phù hợp"
+        else -> progressStatus?.trim()?.ifEmpty { "Đang cập nhật" } ?: "Đang cập nhật"
+    }
+}
+
+data class WorkerComplaintCounts(
+    val total: Int,
+    val open: Int,
+    val inProgress: Int,
+    val resolved: Int,
+    val rejected: Int
+)
+
+data class WorkerComplaintEpisodeOption(
+    val entryId: String,
+    val employeeCode: String,
+    val projectId: String,
+    val projectName: String,
+    val firstWorkDate: String,
+    val employmentStatus: String
+)
+
+data class WorkerComplaintSummary(
+    val complaintId: String,
+    val complaintCode: String,
+    val category: String,
+    val isConfidentialToPm: Boolean,
+    val routingTier: String,
+    val title: String,
+    val status: String,
+    val entryId: String?,
+    val projectId: String?,
+    val projectName: String?,
+    val photoCount: Int,
+    val messageCount: Int,
+    val resolutionSummary: String?,
+    val version: Int,
+    val createdAt: String,
+    val updatedAt: String,
+    val resolvedAt: String?
+)
+
+data class WorkerComplaintsPage(
+    val workerAccountId: String,
+    val total: Int,
+    val limit: Int,
+    val offset: Int,
+    val counts: WorkerComplaintCounts,
+    val items: List<WorkerComplaintSummary>,
+    val episodes: List<WorkerComplaintEpisodeOption>
+)
+
+data class ComplaintPhotoUpload(
+    val fileName: String = "evidence.jpg",
+    val mimeType: String = "image/jpeg",
+    val bytes: ByteArray
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ComplaintPhotoUpload) return false
+        return fileName == other.fileName && mimeType == other.mimeType && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = fileName.hashCode()
+        result = 31 * result + mimeType.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+}
+
+data class WorkerComplaintPhoto(
+    val photoId: String,
+    val sortOrder: Int,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val url: String,
+    val createdAt: String
+)
+
+data class WorkerComplaintMessage(
+    val messageId: String,
+    val senderKind: String,
+    val senderDisplayLabel: String,
+    val visibility: String,
+    val body: String,
+    val createdAt: String
+)
+
+data class WorkerComplaintDetail(
+    val complaintId: String,
+    val complaintCode: String,
+    val category: String,
+    val isConfidentialToPm: Boolean,
+    val routingTier: String,
+    val title: String,
+    val description: String,
+    val status: String,
+    val entryId: String?,
+    val projectId: String?,
+    val projectName: String?,
+    val resolutionSummary: String?,
+    val version: Int,
+    val createdAt: String,
+    val updatedAt: String,
+    val resolvedAt: String?,
+    val photos: List<WorkerComplaintPhoto>,
+    val messages: List<WorkerComplaintMessage>
+)
+
+data class WorkerComplaintCreateResult(
+    val idempotentReplay: Boolean,
+    val complaint: WorkerComplaintDetail
+)
+
+data class WorkerComplaintMessagePostResult(
+    val idempotentReplay: Boolean,
+    val message: WorkerComplaintMessage
+)
+
+data class WorkerReferralCounts(
+    val total: Int,
+    val submitted: Int,
+    val contacting: Int,
+    val hired: Int,
+    val notEligible: Int
+)
+
+data class WorkerReferralItem(
+    val referralId: String,
+    val sourceMode: String,
+    val candidateName: String,
+    val candidatePhoneMasked: String,
+    val briefId: String?,
+    val jobTitle: String?,
+    val projectId: String?,
+    val projectName: String?,
+    val progressStatus: String,
+    val note: String?,
+    val createdAt: String,
+    val updatedAt: String
+)
+
+data class WorkerReferralActiveJob(
+    val briefId: String,
+    val publicSlug: String,
+    val jobTitle: String,
+    val projectId: String?,
+    val projectName: String?
+)
+
+data class WorkerReferralsPage(
+    val workerAccountId: String,
+    val referralCode: String,
+    val shareBaseUrl: String,
+    val counts: WorkerReferralCounts,
+    val total: Int,
+    val limit: Int,
+    val offset: Int,
+    val items: List<WorkerReferralItem>,
+    val activeJobs: List<WorkerReferralActiveJob>
+)
+
+data class WorkerReferralCreateResult(
+    val idempotentReplay: Boolean,
+    val referral: WorkerReferralItem
+)
+
 class WorkerPortalService(
     private val httpClient: PortalHttpClient
 ) {
@@ -204,7 +441,8 @@ class WorkerPortalService(
             version = p.optInt("version", 1),
             cccdPlain = p.optNullableStr("cccd"),
             workerId = p.optNullableStr("worker_id"),
-            workerCode = p.optNullableStr("worker_code")
+            workerCode = p.optNullableStr("worker_code"),
+            referralCode = p.optNullableStr("referral_code")
         )
     }
 
@@ -437,9 +675,544 @@ class WorkerPortalService(
     suspend fun fetchAttendancePhoto(eventId: String): ByteArray =
         httpClient.getBytes("/api/worker/attendance/photos/$eventId")
 
+    suspend fun fetchComplaints(
+        status: String? = null,
+        limit: Int = 20,
+        offset: Int = 0
+    ): WorkerComplaintsPage {
+        val safeLimit = limit.coerceIn(1, 100)
+        val safeOffset = offset.coerceAtLeast(0)
+        val urlBuilder = "https://placeholder.local/api/worker/complaints"
+            .toHttpUrlOrNull()!!
+            .newBuilder()
+            .addQueryParameter("limit", safeLimit.toString())
+            .addQueryParameter("offset", safeOffset.toString())
+        status?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let {
+            urlBuilder.addQueryParameter("status", it)
+        }
+        val built = urlBuilder.build()
+        val relative = buildString {
+            append(built.encodedPath)
+            built.encodedQuery?.let { q -> append('?').append(q) }
+        }
+        val json = httpClient.getJson(relative)
+        return parseComplaintsPage(json, defaultLimit = safeLimit, defaultOffset = safeOffset)
+    }
+
+    suspend fun createComplaint(
+        category: String,
+        title: String,
+        description: String,
+        entryId: String? = null,
+        isConfidentialToPm: Boolean = false,
+        photos: List<ComplaintPhotoUpload> = emptyList(),
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerComplaintCreateResult {
+        val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+        val multipart = buildCreateComplaintMultipartBody(
+            category = category,
+            title = title,
+            description = description,
+            entryId = entryId,
+            isConfidentialToPm = isConfidentialToPm,
+            photos = photos,
+            idempotencyKey = cleanKey
+        )
+        val json = httpClient.postMultipart(
+            path = "/api/worker/complaints",
+            multipartBody = multipart,
+            step = "complaint_create",
+            extraHeaders = mapOf("Idempotency-Key" to cleanKey)
+        )
+        return parseComplaintCreateResult(json)
+    }
+
+    suspend fun fetchComplaintDetail(complaintId: String): WorkerComplaintDetail {
+        val safeId = requireSafePathSegment(complaintId, "complaint_id")
+        val json = httpClient.getJson("/api/worker/complaints/$safeId")
+        val obj = json.optJSONObject("complaint")
+            ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu chi tiết khiếu nại.")
+        return parseComplaintDetail(obj)
+    }
+
+    suspend fun postComplaintMessage(
+        complaintId: String,
+        body: String,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerComplaintMessagePostResult {
+        val safeId = requireSafePathSegment(complaintId, "complaint_id")
+        val trimmedBody = body.trim()
+        if (trimmedBody.length !in 1..COMPLAINT_BODY_MAX_LEN) {
+            throw PortalApiException(
+                422,
+                "WORKER_COMPLAINT_INVALID_INPUT",
+                field = "body",
+                message = "Nội dung phản hồi cần từ 1 đến $COMPLAINT_BODY_MAX_LEN ký tự."
+            )
+        }
+        val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+        val payload = JSONObject().apply {
+            put("body", trimmedBody)
+            put("idempotency_key", cleanKey)
+        }
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/complaints/$safeId/messages",
+            bodyJson = payload,
+            extraHeaders = mapOf("Idempotency-Key" to cleanKey)
+        )
+        return parseComplaintMessagePostResult(json)
+    }
+
+    suspend fun fetchComplaintPhotoBytes(complaintId: String, photoId: String): ByteArray {
+        val safeComplaintId = requireSafePathSegment(complaintId, "complaint_id")
+        val safePhotoId = requireSafePathSegment(photoId, "photo_id")
+        return httpClient.getBytes("/api/worker/complaints/$safeComplaintId/photos/$safePhotoId")
+    }
+
+    suspend fun fetchReferrals(
+        limit: Int = 30,
+        offset: Int = 0
+    ): WorkerReferralsPage {
+        val safeLimit = limit.coerceIn(1, 100)
+        val safeOffset = offset.coerceAtLeast(0)
+        val json = httpClient.getJson("/api/worker/referrals?limit=$safeLimit&offset=$safeOffset")
+        return parseReferralsPage(json, defaultLimit = safeLimit, defaultOffset = safeOffset)
+    }
+
+    suspend fun createReferral(
+        candidateName: String,
+        candidatePhone: String,
+        briefId: String? = null,
+        note: String? = null,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerReferralCreateResult {
+        val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+        val payload = buildCreateReferralPayload(
+            candidateName = candidateName,
+            candidatePhone = candidatePhone,
+            briefId = briefId,
+            note = note,
+            idempotencyKey = cleanKey
+        )
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/referrals",
+            bodyJson = payload,
+            extraHeaders = mapOf("Idempotency-Key" to cleanKey)
+        )
+        return parseReferralCreateResult(json)
+    }
+
     companion object {
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
+        private val ALLOWED_COMPLAINT_PHOTO_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+        private val SAFE_PATH_SEGMENT_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")
         const val EXPIRED_PHOTO_NOTICE = "Ảnh chấm công chỉ hiển thị trong 60 ngày."
+        const val MAX_COMPLAINT_PHOTOS = 3
+        const val MAX_COMPLAINT_PHOTO_BYTES = 10 * 1024 * 1024
+        const val COMPLAINT_TITLE_MIN_LEN = 3
+        const val COMPLAINT_TITLE_MAX_LEN = 200
+        const val COMPLAINT_DESCRIPTION_MIN_LEN = 10
+        const val COMPLAINT_DESCRIPTION_MAX_LEN = 4000
+        const val COMPLAINT_BODY_MAX_LEN = 4000
+        const val REFERRAL_NOTE_MAX_LEN = 1000
+
+        private fun requireSafePathSegment(raw: String, field: String): String {
+            val clean = raw.trim()
+            if (!SAFE_PATH_SEGMENT_PATTERN.matches(clean)) {
+                throw PortalApiException(
+                    400,
+                    "INVALID_PATH_PARAM",
+                    field = field,
+                    message = "Mã định danh không hợp lệ."
+                )
+            }
+            return clean
+        }
+
+        private fun requireValidIdempotencyKey(raw: String): String {
+            val clean = raw.trim()
+            if (clean.length !in 16..128) {
+                throw PortalApiException(
+                    400,
+                    "INVALID_IDEMPOTENCY_KEY",
+                    message = "Khóa phiên gửi yêu cầu không hợp lệ. Vui lòng thử lại."
+                )
+            }
+            return clean
+        }
+
+        fun buildCreateComplaintMultipartBody(
+            category: String,
+            title: String,
+            description: String,
+            entryId: String? = null,
+            isConfidentialToPm: Boolean = false,
+            photos: List<ComplaintPhotoUpload> = emptyList(),
+            idempotencyKey: String = UUID.randomUUID().toString()
+        ): MultipartBody {
+            val normalizedCategory = category.trim().uppercase(Locale.ROOT)
+            if (normalizedCategory.isEmpty()) {
+                throw PortalApiException(
+                    422,
+                    "WORKER_COMPLAINT_INVALID_INPUT",
+                    field = "category",
+                    message = "Vui lòng chọn loại khiếu nại."
+                )
+            }
+            val trimmedTitle = title.trim()
+            if (trimmedTitle.length !in COMPLAINT_TITLE_MIN_LEN..COMPLAINT_TITLE_MAX_LEN) {
+                throw PortalApiException(
+                    422,
+                    "WORKER_COMPLAINT_INVALID_INPUT",
+                    field = "title",
+                    message = "Tiêu đề khiếu nại cần từ $COMPLAINT_TITLE_MIN_LEN đến $COMPLAINT_TITLE_MAX_LEN ký tự."
+                )
+            }
+            val trimmedDescription = description.trim()
+            if (trimmedDescription.length !in COMPLAINT_DESCRIPTION_MIN_LEN..COMPLAINT_DESCRIPTION_MAX_LEN) {
+                throw PortalApiException(
+                    422,
+                    "WORKER_COMPLAINT_INVALID_INPUT",
+                    field = "description",
+                    message = "Mô tả chi tiết cần từ $COMPLAINT_DESCRIPTION_MIN_LEN đến $COMPLAINT_DESCRIPTION_MAX_LEN ký tự."
+                )
+            }
+            if (photos.size > MAX_COMPLAINT_PHOTOS) {
+                throw PortalApiException(
+                    400,
+                    "WORKER_COMPLAINT_TOO_MANY_PHOTOS",
+                    field = "photos",
+                    message = "Chỉ được đính kèm tối đa $MAX_COMPLAINT_PHOTOS ảnh bằng chứng cho mỗi khiếu nại."
+                )
+            }
+            val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+            val effectiveConfidential = WorkerComplaintCategory.effectiveConfidentialToPm(
+                normalizedCategory,
+                isConfidentialToPm
+            )
+
+            val builder = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("category", normalizedCategory)
+                .addFormDataPart("title", trimmedTitle)
+                .addFormDataPart("description", trimmedDescription)
+                .addFormDataPart("is_confidential_to_pm", effectiveConfidential.toString())
+                .addFormDataPart("idempotency_key", cleanKey)
+
+            entryId?.trim()?.takeIf { it.isNotEmpty() }?.let { cleanEntryId ->
+                builder.addFormDataPart("entry_id", cleanEntryId)
+            }
+
+            photos.forEachIndexed { idx, photo ->
+                val normalizedMime = photo.mimeType.trim().lowercase(Locale.ROOT)
+                if (normalizedMime !in ALLOWED_COMPLAINT_PHOTO_MIMES) {
+                    throw PortalApiException(
+                        400,
+                        "WORKER_COMPLAINT_PHOTO_INVALID",
+                        field = "photos",
+                        message = "Định dạng ảnh bằng chứng không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP."
+                    )
+                }
+                if (photo.bytes.isEmpty() || photo.bytes.size > MAX_COMPLAINT_PHOTO_BYTES) {
+                    throw PortalApiException(
+                        413,
+                        "WORKER_COMPLAINT_PHOTO_TOO_LARGE",
+                        field = "photos",
+                        message = "Ảnh bằng chứng phải lớn hơn 0 byte và không vượt quá 10 MB."
+                    )
+                }
+                val safeFileName = photo.fileName.trim()
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .ifEmpty { "complaint_photo_${idx + 1}.jpg" }
+                builder.addFormDataPart(
+                    "photos",
+                    safeFileName,
+                    photo.bytes.toRequestBody(normalizedMime.toMediaType())
+                )
+            }
+            return builder.build()
+        }
+
+        fun buildCreateReferralPayload(
+            candidateName: String,
+            candidatePhone: String,
+            briefId: String? = null,
+            note: String? = null,
+            idempotencyKey: String = UUID.randomUUID().toString()
+        ): JSONObject {
+            val normalizedName = PublicJobsContract.normalizeApplicantName(candidateName)
+                ?: throw PortalApiException(
+                    422,
+                    "WORKER_REFERRAL_INVALID_INPUT",
+                    field = "candidate_name",
+                    message = "Họ tên bạn bè cần từ 2 đến 120 ký tự và không chứa ký tự điều khiển."
+                )
+            val normalizedPhone = PublicJobsContract.normalizeVietnamPhone(candidatePhone)
+                ?: throw PortalApiException(
+                    422,
+                    "WORKER_REFERRAL_INVALID_INPUT",
+                    field = "candidate_phone",
+                    message = "Số điện thoại Việt Nam chưa hợp lệ (VD: 0912345678 hoặc +84912345678)."
+                )
+            val trimmedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+            if (trimmedNote != null && trimmedNote.length > REFERRAL_NOTE_MAX_LEN) {
+                throw PortalApiException(
+                    422,
+                    "WORKER_REFERRAL_INVALID_INPUT",
+                    field = "note",
+                    message = "Ghi chú không được vượt quá $REFERRAL_NOTE_MAX_LEN ký tự."
+                )
+            }
+            val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+            val cleanBriefId = briefId?.trim()?.takeIf { it.isNotEmpty() }
+            return JSONObject().apply {
+                put("candidate_name", normalizedName)
+                put("candidate_phone", normalizedPhone)
+                put("brief_id", cleanBriefId ?: JSONObject.NULL)
+                if (trimmedNote != null) {
+                    put("note", trimmedNote)
+                }
+                put("idempotency_key", cleanKey)
+            }
+        }
+
+        fun parseComplaintsPage(
+            json: JSONObject,
+            defaultLimit: Int = 20,
+            defaultOffset: Int = 0
+        ): WorkerComplaintsPage {
+            val countsObj = json.optJSONObject("counts")
+            val itemsArr = json.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val obj = itemsArr.optJSONObject(i) ?: continue
+                    add(
+                        WorkerComplaintSummary(
+                            complaintId = obj.optString("complaint_id", ""),
+                            complaintCode = obj.optString("complaint_code", ""),
+                            category = obj.optString("category", WorkerComplaintCategory.OTHER.wireValue)
+                                .trim().uppercase(Locale.ROOT),
+                            isConfidentialToPm = obj.optBoolean("is_confidential_to_pm", false),
+                            routingTier = obj.optString("routing_tier", WorkerComplaintStatusContract.ROUTING_PROJECT_AND_HR)
+                                .trim().uppercase(Locale.ROOT),
+                            title = obj.optString("title", "").trim(),
+                            status = obj.optString("status", WorkerComplaintStatusContract.OPEN)
+                                .trim().uppercase(Locale.ROOT),
+                            entryId = obj.optNullableStr("entry_id"),
+                            projectId = obj.optNullableStr("project_id"),
+                            projectName = obj.optNullableStr("project_name"),
+                            photoCount = obj.optInt("photo_count", 0).coerceAtLeast(0),
+                            messageCount = obj.optInt("message_count", 0).coerceAtLeast(0),
+                            resolutionSummary = obj.optNullableStr("resolution_summary"),
+                            version = obj.optInt("version", 1),
+                            createdAt = obj.optString("created_at", ""),
+                            updatedAt = obj.optString("updated_at", ""),
+                            resolvedAt = obj.optNullableStr("resolved_at")
+                        )
+                    )
+                }
+            }
+            val episodesArr = json.optJSONArray("episodes") ?: JSONArray()
+            val episodes = buildList {
+                for (i in 0 until episodesArr.length()) {
+                    val ep = episodesArr.optJSONObject(i) ?: continue
+                    val entryId = ep.optString("entry_id", "").trim()
+                    if (entryId.isEmpty()) continue
+                    add(
+                        WorkerComplaintEpisodeOption(
+                            entryId = entryId,
+                            employeeCode = ep.optString("employee_code", "").trim(),
+                            projectId = ep.optString("project_id", "").trim(),
+                            projectName = ep.optString("project_name", "").trim(),
+                            firstWorkDate = ep.optString("first_work_date", "").trim(),
+                            employmentStatus = ep.optString("employment_status", "").trim().uppercase(Locale.ROOT)
+                        )
+                    )
+                }
+            }
+            val total = json.optInt("total", items.size).coerceAtLeast(0)
+            return WorkerComplaintsPage(
+                workerAccountId = json.optString("worker_account_id", ""),
+                total = total,
+                limit = json.optInt("limit", defaultLimit).coerceAtLeast(1),
+                offset = json.optInt("offset", defaultOffset).coerceAtLeast(0),
+                counts = WorkerComplaintCounts(
+                    total = countsObj?.optInt("total", total) ?: total,
+                    open = countsObj?.optInt("open", 0) ?: 0,
+                    inProgress = countsObj?.optInt("in_progress", 0) ?: 0,
+                    resolved = countsObj?.optInt("resolved", 0) ?: 0,
+                    rejected = countsObj?.optInt("rejected", 0) ?: 0
+                ),
+                items = items,
+                episodes = episodes
+            )
+        }
+
+        fun parseComplaintCreateResult(json: JSONObject): WorkerComplaintCreateResult {
+            val complaintObj = json.optJSONObject("complaint")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu thông tin khiếu nại vừa tạo.")
+            return WorkerComplaintCreateResult(
+                idempotentReplay = json.optBoolean("idempotent_replay", false),
+                complaint = parseComplaintDetail(complaintObj)
+            )
+        }
+
+        fun parseComplaintDetail(obj: JSONObject): WorkerComplaintDetail {
+            val photosArr = obj.optJSONArray("photos") ?: JSONArray()
+            val photos = buildList {
+                for (i in 0 until photosArr.length()) {
+                    val p = photosArr.optJSONObject(i) ?: continue
+                    val photoId = p.optString("photo_id", "").trim()
+                    if (photoId.isEmpty()) continue
+                    add(
+                        WorkerComplaintPhoto(
+                            photoId = photoId,
+                            sortOrder = p.optInt("sort_order", i + 1),
+                            mimeType = p.optString("mime_type", "image/jpeg").trim(),
+                            sizeBytes = p.optLong("size_bytes", 0L).coerceAtLeast(0L),
+                            url = p.optString("url", "").trim(),
+                            createdAt = p.optString("created_at", "")
+                        )
+                    )
+                }
+            }.sortedBy { it.sortOrder }
+
+            val messagesArr = obj.optJSONArray("messages") ?: JSONArray()
+            val messages = buildList {
+                for (i in 0 until messagesArr.length()) {
+                    val m = messagesArr.optJSONObject(i) ?: continue
+                    val visibility = m.optString("visibility", "PUBLIC").trim().uppercase(Locale.ROOT)
+                    if (visibility == "INTERNAL_ONLY") continue
+                    val msg = parseComplaintMessage(m)
+                    if (msg.messageId.isNotEmpty() || msg.body.isNotEmpty()) {
+                        add(msg)
+                    }
+                }
+            }
+
+            return WorkerComplaintDetail(
+                complaintId = obj.optString("complaint_id", ""),
+                complaintCode = obj.optString("complaint_code", ""),
+                category = obj.optString("category", WorkerComplaintCategory.OTHER.wireValue)
+                    .trim().uppercase(Locale.ROOT),
+                isConfidentialToPm = obj.optBoolean("is_confidential_to_pm", false),
+                routingTier = obj.optString("routing_tier", WorkerComplaintStatusContract.ROUTING_PROJECT_AND_HR)
+                    .trim().uppercase(Locale.ROOT),
+                title = obj.optString("title", "").trim(),
+                description = obj.optString("description", "").trim(),
+                status = obj.optString("status", WorkerComplaintStatusContract.OPEN)
+                    .trim().uppercase(Locale.ROOT),
+                entryId = obj.optNullableStr("entry_id"),
+                projectId = obj.optNullableStr("project_id"),
+                projectName = obj.optNullableStr("project_name"),
+                resolutionSummary = obj.optNullableStr("resolution_summary"),
+                version = obj.optInt("version", 1),
+                createdAt = obj.optString("created_at", ""),
+                updatedAt = obj.optString("updated_at", ""),
+                resolvedAt = obj.optNullableStr("resolved_at"),
+                photos = photos,
+                messages = messages
+            )
+        }
+
+        fun parseComplaintMessagePostResult(json: JSONObject): WorkerComplaintMessagePostResult {
+            val msgObj = json.optJSONObject("message")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu nội dung phản hồi từ máy chủ.")
+            return WorkerComplaintMessagePostResult(
+                idempotentReplay = json.optBoolean("idempotent_replay", false),
+                message = parseComplaintMessage(msgObj)
+            )
+        }
+
+        private fun parseComplaintMessage(obj: JSONObject): WorkerComplaintMessage {
+            val senderKind = obj.optString("sender_kind", "STAFF").trim().uppercase(Locale.ROOT)
+            val defaultLabel = if (senderKind == "WORKER") "Bạn" else "Nhân sự / Ban Quản trị"
+            return WorkerComplaintMessage(
+                messageId = obj.optString("message_id", "").trim(),
+                senderKind = senderKind,
+                senderDisplayLabel = obj.optNullableStr("sender_display_label") ?: defaultLabel,
+                visibility = obj.optString("visibility", "PUBLIC").trim().uppercase(Locale.ROOT),
+                body = obj.optString("body", "").trim(),
+                createdAt = obj.optString("created_at", "")
+            )
+        }
+
+        fun parseReferralsPage(
+            json: JSONObject,
+            defaultLimit: Int = 30,
+            defaultOffset: Int = 0
+        ): WorkerReferralsPage {
+            val countsObj = json.optJSONObject("counts")
+            val itemsArr = json.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val obj = itemsArr.optJSONObject(i) ?: continue
+                    add(parseReferralItem(obj))
+                }
+            }
+            val jobsArr = json.optJSONArray("active_jobs") ?: JSONArray()
+            val activeJobs = buildList {
+                for (i in 0 until jobsArr.length()) {
+                    val j = jobsArr.optJSONObject(i) ?: continue
+                    val briefId = j.optString("brief_id", "").trim()
+                    if (briefId.isEmpty()) continue
+                    add(
+                        WorkerReferralActiveJob(
+                            briefId = briefId,
+                            publicSlug = j.optString("public_slug", "").trim(),
+                            jobTitle = j.optString("job_title", "").trim(),
+                            projectId = j.optNullableStr("project_id"),
+                            projectName = j.optNullableStr("project_name")
+                        )
+                    )
+                }
+            }
+            val total = json.optInt("total", items.size).coerceAtLeast(0)
+            return WorkerReferralsPage(
+                workerAccountId = json.optString("worker_account_id", ""),
+                referralCode = json.optString("referral_code", "").trim(),
+                shareBaseUrl = json.optNullableStr("share_base_url") ?: HrpCompanyProfileData.profile.website,
+                counts = WorkerReferralCounts(
+                    total = countsObj?.optInt("total", total) ?: total,
+                    submitted = countsObj?.optInt("submitted", 0) ?: 0,
+                    contacting = countsObj?.optInt("contacting", 0) ?: 0,
+                    hired = countsObj?.optInt("hired", 0) ?: 0,
+                    notEligible = countsObj?.optInt("not_eligible", 0) ?: 0
+                ),
+                total = total,
+                limit = json.optInt("limit", defaultLimit).coerceAtLeast(1),
+                offset = json.optInt("offset", defaultOffset).coerceAtLeast(0),
+                items = items,
+                activeJobs = activeJobs
+            )
+        }
+
+        fun parseReferralCreateResult(json: JSONObject): WorkerReferralCreateResult {
+            val refObj = json.optJSONObject("referral")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu thông tin giới thiệu vừa tạo.")
+            return WorkerReferralCreateResult(
+                idempotentReplay = json.optBoolean("idempotent_replay", false),
+                referral = parseReferralItem(refObj)
+            )
+        }
+
+        private fun parseReferralItem(obj: JSONObject): WorkerReferralItem =
+            WorkerReferralItem(
+                referralId = obj.optString("referral_id", "").trim(),
+                sourceMode = obj.optString("source_mode", WorkerReferralContract.SOURCE_DIRECT_FORM)
+                    .trim().uppercase(Locale.ROOT),
+                candidateName = obj.optString("candidate_name", "").trim(),
+                candidatePhoneMasked = obj.optString("candidate_phone_masked", "").trim(),
+                briefId = obj.optNullableStr("brief_id"),
+                jobTitle = obj.optNullableStr("job_title"),
+                projectId = obj.optNullableStr("project_id"),
+                projectName = obj.optNullableStr("project_name"),
+                progressStatus = obj.optString("progress_status", WorkerReferralContract.PROGRESS_SUBMITTED)
+                    .trim().uppercase(Locale.ROOT),
+                note = obj.optNullableStr("note"),
+                createdAt = obj.optString("created_at", ""),
+                updatedAt = obj.optString("updated_at", "")
+            )
     }
 }
 

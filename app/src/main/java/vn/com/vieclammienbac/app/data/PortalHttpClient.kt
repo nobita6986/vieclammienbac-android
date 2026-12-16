@@ -521,12 +521,15 @@ class PortalHttpClient(
     suspend fun postMultipart(
         path: String,
         multipartBody: RequestBody,
-        step: String = "punch_upload"
+        step: String = "punch_upload",
+        extraHeaders: Map<String, String> = emptyMap()
     ): JSONObject {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(resolveUrl(path))
             .header("Accept", "application/json")
             .header("Origin", origin)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        val request = builder
             .post(multipartBody)
             .build()
         return executeJson(
@@ -898,6 +901,34 @@ class PortalHttpClient(
                     "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca."
                 code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE" ->
                     "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
+                code == "WORKER_COMPLAINT_CLOSED" ->
+                    "Khiếu nại này đã được đóng, không thể gửi thêm phản hồi."
+                code == "WORKER_COMPLAINT_NOT_FOUND" ->
+                    "Không tìm thấy khiếu nại hoặc bạn không có quyền truy cập."
+                code == "WORKER_COMPLAINT_FORBIDDEN" ->
+                    "Bạn không có quyền truy cập khiếu nại này."
+                code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS" ->
+                    "Chỉ được đính kèm tối đa 3 ảnh bằng chứng cho mỗi khiếu nại."
+                code == "WORKER_COMPLAINT_PHOTO_TOO_LARGE" ->
+                    "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB. Vui lòng chọn ảnh nhỏ hơn."
+                code == "WORKER_COMPLAINT_PHOTO_INVALID" || code == "WORKER_COMPLAINT_PHOTO_UNSUPPORTED" ->
+                    "Định dạng ảnh bằng chứng không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP."
+                code == "WORKER_COMPLAINT_ENTRY_INVALID" ->
+                    "Đợt làm việc đã chọn không hợp lệ hoặc chưa được xác minh."
+                code == "WORKER_COMPLAINT_INVALID_INPUT" ->
+                    "Nội dung khiếu nại chưa hợp lệ. Vui lòng kiểm tra tiêu đề và mô tả."
+                code == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT" ->
+                    "Yêu cầu khiếu nại bị trùng khóa phiên với dữ liệu khác. Vui lòng thử lại."
+                code == "WORKER_COMPLAINT_STORAGE_UNAVAILABLE" ->
+                    "Hệ thống lưu trữ ảnh tạm thời gián đoạn. Vui lòng bấm Gửi lại."
+                code == "WORKER_REFERRAL_SELF_FORBIDDEN" ->
+                    "Bạn không thể tự giới thiệu số điện thoại của chính mình."
+                code == "WORKER_REFERRAL_DUPLICATE_ACTIVE" ->
+                    "Bạn đã giới thiệu số điện thoại này trong 30 ngày gần đây."
+                code == "WORKER_REFERRAL_INVALID_INPUT" ->
+                    "Thông tin giới thiệu chưa hợp lệ. Vui lòng kiểm tra họ tên và số điện thoại."
+                code == "WORKER_REFERRAL_BRIEF_INVALID" ->
+                    "Tin tuyển dụng đã chọn không còn mở hoặc không hợp lệ."
                 statusCode == 503 ->
                     backendMessage ?: "Hệ thống đang bảo trì hoặc tạm thời không khả dụng. Vui lòng thử lại sau."
                 statusCode == 429 ->

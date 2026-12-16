@@ -1,0 +1,732 @@
+package vn.com.vieclammienbac.app
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.printToString
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
+import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
+import vn.com.vieclammienbac.app.data.CookieCipher
+import vn.com.vieclammienbac.app.data.HostScopedCookieJar
+import vn.com.vieclammienbac.app.data.PortalActor
+import vn.com.vieclammienbac.app.data.PortalAppTab
+import vn.com.vieclammienbac.app.data.PortalHttpClient
+import vn.com.vieclammienbac.app.data.PublicJobsPortalService
+import vn.com.vieclammienbac.app.data.WorkerAccountInfo
+import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
+import vn.com.vieclammienbac.app.ui.theme.VlmbTheme
+import java.net.InetAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w480dp-h1400dp")
+class WorkerComplaintsAndReferralsUiRobolectricTest {
+
+    @get:Rule
+    val composeTestRule = createComposeRule()
+
+    private val serversToClose = mutableListOf<MockWebServer>()
+    private val clientsToClose = mutableListOf<OkHttpClient>()
+
+    @After
+    fun tearDown() {
+        clientsToClose.forEach { client ->
+            runCatching { client.dispatcher.cancelAll() }
+            runCatching { client.dispatcher.executorService.shutdownNow() }
+            runCatching { client.connectionPool.evictAll() }
+        }
+        clientsToClose.clear()
+        serversToClose.forEach { runCatching { it.shutdown() } }
+        serversToClose.clear()
+    }
+
+    private fun testCipher(): CookieCipher = object : CookieCipher {
+        override fun encrypt(plainBytes: ByteArray): ByteArray = plainBytes.reversedArray()
+        override fun decrypt(cipherBytes: ByteArray): ByteArray = cipherBytes.reversedArray()
+    }
+
+    private fun startLoopbackServer(dispatcher: Dispatcher): MockWebServer =
+        MockWebServer().apply {
+            this.dispatcher = dispatcher
+            start(InetAddress.getByName("127.0.0.1"), 0)
+            serversToClose.add(this)
+        }
+
+    private fun trackClient(client: PortalHttpClient): PortalHttpClient = client.also {
+        clientsToClose.add(it.okHttpClient)
+    }
+
+    private fun waitUntilOrFail(
+        label: String,
+        timeoutMillis: Long = 20_000,
+        condition: () -> Boolean
+    ) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            composeTestRule.mainClock.advanceTimeByFrame()
+            ShadowLooper.runUiThreadTasksIncludingDelayedTasks()
+            if (condition()) return
+            Thread.sleep(25)
+        }
+        val tree = runCatching {
+            composeTestRule.onRoot(useUnmergedTree = true).printToString()
+        }.getOrElse { "<tree error: ${it.message}>" }
+        throw AssertionError("$label timed out after ${timeoutMillis}ms:\n$tree")
+    }
+
+    private fun sampleWorkerActor(): PortalActor = PortalActor(
+        appUserId = "w-100",
+        displayName = "Nguyễn Văn An",
+        workerAccount = WorkerAccountInfo(
+            cccdMasked = "********0123",
+            cccdLast4 = "0123",
+            accountState = "ACTIVE",
+            mustChangePassword = false,
+            verifiedEpisodeCount = 1,
+            cccdPlain = "001199000123"
+        )
+    )
+
+    private fun sampleJobItemJson(slug: String): String = """
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "brief_id": "11111111-1111-4111-8111-111111111111",
+          "public_slug": "$slug",
+          "version": 1,
+          "published_at": "2026-12-01T08:00:00Z",
+          "updated_at": "2026-12-02T08:00:00Z",
+          "location": {
+            "province_code": "BG",
+            "province_name": "Bắc Giang",
+            "industrial_park_code": "BG_QUANG_CHAU",
+            "industrial_park_name": "KCN Quang Châu"
+          },
+          "general": {
+            "customer_name": "Công ty TNHH Luxshare ICT",
+            "investment_origin": null,
+            "manufacturing_industry": null,
+            "job_description": "Lắp ráp linh kiện điện tử",
+            "environment_types": ["CLEAN_ROOM"],
+            "work_postures": ["SITTING"],
+            "shift_pattern": "TWO_SHIFTS",
+            "shift_details": null,
+            "labor_types": [{"labor_type_key": "THOI_VU", "display_name": "Thời vụ"}],
+            "supply_schedule_text": null,
+            "expected_headcount": 50
+          },
+          "candidate": {
+            "age_min": 18, "age_max": 40,
+            "gender_requirement": "ANY", "gender_label": "Nam / Nữ",
+            "education_requirement": "SECONDARY", "experience_required": false,
+            "experience_details": null, "accept_former_customer_workers": true,
+            "entry_assessment_text": null, "other_requirements_text": null
+          },
+          "compensation": {
+            "base_salary_vnd": "5500000", "base_salary_conditions": null,
+            "attendance_bonus_vnd": null, "attendance_bonus_conditions": null,
+            "living_allowance_vnd": null, "living_allowance_conditions": null,
+            "seniority_allowance_vnd": null, "seniority_allowance_conditions": null,
+            "eyesight_allowance_vnd": null, "eyesight_allowance_conditions": null,
+            "other_allowance_text": null,
+            "average_income_min_vnd": "9000000", "average_income_max_vnd": "13000000",
+            "salary_payment_schedule": "Ngày 15 hàng tháng",
+            "salary_advance_available": true, "salary_advance_amount_vnd": null, "salary_advance_schedule": null,
+            "weekly_salary_available": false, "weekly_salary_payment_schedule": null,
+            "day_shift_8h_vnd": null, "day_shift_11h_vnd": null,
+            "night_shift_8h_vnd": null, "night_shift_11h_vnd": null,
+            "sunday_day_11h_vnd": null, "sunday_night_11h_vnd": null,
+            "holiday_day_11h_vnd": null, "holiday_night_11h_vnd": null,
+            "ppe_provided": true, "ppe_details": null, "other_benefits": null
+          },
+          "documents": {
+            "require_original_cccd_and_copy": true, "require_certified_resume": false,
+            "require_health_certificate_within_6_months": false, "require_photo_3x4": false,
+            "require_degree_or_certificate": false, "require_social_insurance_book": false,
+            "require_other_documents": false, "other_documents_text": null
+          }
+        }
+    """.trimIndent()
+
+    @Test
+    fun workerComplaintsUi_pmConfidentialLockMaxPhotosCreateReplyAndClosedView() {
+        val createdBodies = CopyOnWriteArrayList<String>()
+        val photoFetched = AtomicBoolean(false)
+        val tinyJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/profile" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "profile": {
+                            "worker_account_id": "wa-100",
+                            "app_user_id": "w-100",
+                            "display_name": "Nguyễn Văn An",
+                            "cccd_masked": "********0123",
+                            "cccd_last4": "0123",
+                            "account_state": "ACTIVE",
+                            "activated_at": "2026-12-01T08:00:00Z",
+                            "must_change_password": false,
+                            "password_changed_at": null,
+                            "verified_episode_count": 1,
+                            "version": 1
+                          }
+                        }
+                        """.trimIndent()
+                    )
+                    path.startsWith("/api/worker/complaints?") && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "worker_account_id": "wa-100",
+                              "total": 1,
+                              "limit": 20,
+                              "offset": 0,
+                              "counts": {"total": 1, "open": 0, "in_progress": 0, "resolved": 1, "rejected": 0},
+                              "items": [
+                                {
+                                  "complaint_id": "cmp-closed",
+                                  "complaint_code": "KN-202612-0001",
+                                  "category": "ATTENDANCE",
+                                  "is_confidential_to_pm": false,
+                                  "routing_tier": "PROJECT_AND_HR",
+                                  "title": "Thiếu công ca ngày",
+                                  "status": "RESOLVED",
+                                  "entry_id": "ep-1",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX",
+                                  "photo_count": 0,
+                                  "message_count": 1,
+                                  "resolution_summary": "Đã bổ sung công vào kỳ lương tháng 12.",
+                                  "version": 2,
+                                  "created_at": "2026-12-10T05:00:00.000Z",
+                                  "updated_at": "2026-12-11T05:00:00.000Z",
+                                  "resolved_at": "2026-12-11T05:00:00.000Z"
+                                }
+                              ],
+                              "episodes": [
+                                {
+                                  "entry_id": "ep-1",
+                                  "employee_code": "HRP-001",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX",
+                                  "first_work_date": "2026-12-01",
+                                  "employment_status": "WORKING"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints" && request.method == "POST" -> {
+                        createdBodies.add(request.body.readUtf8())
+                        MockResponse().setResponseCode(201).setBody(
+                            """
+                            {
+                              "idempotent_replay": false,
+                              "complaint": {
+                                "complaint_id": "cmp-new",
+                                "complaint_code": "KN-202612-0002",
+                                "category": "PROJECT_MANAGER",
+                                "is_confidential_to_pm": true,
+                                "routing_tier": "HR_BOD_ONLY",
+                                "title": "Phản ánh điều phối ca",
+                                "description": "Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.",
+                                "status": "OPEN",
+                                "entry_id": "ep-1",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "resolution_summary": null,
+                                "version": 1,
+                                "created_at": "2026-12-16T05:30:00.000Z",
+                                "updated_at": "2026-12-16T05:30:00.000Z",
+                                "resolved_at": null,
+                                "photos": [
+                                  {
+                                    "photo_id": "p-1",
+                                    "sort_order": 1,
+                                    "mime_type": "image/jpeg",
+                                    "size_bytes": 4,
+                                    "url": "/api/worker/complaints/cmp-new/photos/p-1",
+                                    "created_at": "2026-12-16T05:30:00.000Z"
+                                  }
+                                ],
+                                "messages": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/complaints/cmp-new" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "complaint": {
+                                "complaint_id": "cmp-new",
+                                "complaint_code": "KN-202612-0002",
+                                "category": "PROJECT_MANAGER",
+                                "is_confidential_to_pm": true,
+                                "routing_tier": "HR_BOD_ONLY",
+                                "title": "Phản ánh điều phối ca",
+                                "description": "Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.",
+                                "status": "OPEN",
+                                "entry_id": "ep-1",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "resolution_summary": null,
+                                "version": 1,
+                                "created_at": "2026-12-16T05:30:00.000Z",
+                                "updated_at": "2026-12-16T05:30:00.000Z",
+                                "resolved_at": null,
+                                "photos": [
+                                  {
+                                    "photo_id": "p-1",
+                                    "sort_order": 1,
+                                    "mime_type": "image/jpeg",
+                                    "size_bytes": 4,
+                                    "url": "/api/worker/complaints/cmp-new/photos/p-1",
+                                    "created_at": "2026-12-16T05:30:00.000Z"
+                                  }
+                                ],
+                                "messages": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints/cmp-new/photos/p-1" -> {
+                        photoFetched.set(true)
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "image/jpeg")
+                            .setBody(Buffer().write(tinyJpeg))
+                    }
+                    path == "/api/worker/complaints/cmp-new/messages" && request.method == "POST" -> MockResponse()
+                        .setResponseCode(201)
+                        .setBody(
+                            """
+                            {
+                              "idempotent_replay": false,
+                              "message": {
+                                "message_id": "msg-1",
+                                "sender_kind": "WORKER",
+                                "sender_display_label": "Bạn",
+                                "visibility": "PUBLIC",
+                                "body": "Em bổ sung thêm thời gian ca đêm ạ.",
+                                "created_at": "2026-12-16T05:35:00.000Z"
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints/cmp-closed" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "complaint": {
+                                "complaint_id": "cmp-closed",
+                                "complaint_code": "KN-202612-0001",
+                                "category": "ATTENDANCE",
+                                "is_confidential_to_pm": false,
+                                "routing_tier": "PROJECT_AND_HR",
+                                "title": "Thiếu công ca ngày",
+                                "description": "Thiếu công ngày 10/12.",
+                                "status": "RESOLVED",
+                                "entry_id": "ep-1",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "resolution_summary": "Đã bổ sung công vào kỳ lương tháng 12.",
+                                "version": 2,
+                                "created_at": "2026-12-10T05:00:00.000Z",
+                                "updated_at": "2026-12-11T05:00:00.000Z",
+                                "resolved_at": "2026-12-11T05:00:00.000Z",
+                                "photos": [],
+                                "messages": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.WORKER_PROFILE,
+                    directComplaintPhotoForTest = ComplaintPhotoUpload("ev.jpg", "image/jpeg", tinyJpeg)
+                )
+            }
+        }
+        waitUntilOrFail("worker_profile_complaints_button") {
+            composeTestRule.onAllNodes(hasTestTag("worker_profile_complaints_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_profile_complaints_button").performClick()
+
+        waitUntilOrFail("complaint_card_cmp-closed") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_card_cmp-closed")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Open closed complaint -> reply disabled & closed notice + resolution shown
+        composeTestRule.onNodeWithTag("complaint_card_cmp-closed").performClick()
+        waitUntilOrFail("complaint_closed_notice") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_closed_notice")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_detail_resolution_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_reply_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_detail_close_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Create new complaint with PROJECT_MANAGER -> confidential switch locked ON!
+        composeTestRule.onNodeWithTag("worker_complaints_create_button").performClick()
+        waitUntilOrFail("create_complaint_dialog") {
+            composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertIsOn()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertIsDisplayed()
+
+        // Add 3 photos -> hits max 3 and hides picker -> remove 1 -> 2 photos
+        repeat(3) {
+            composeTestRule.onNodeWithTag("complaint_pick_photo_button").performScrollTo().performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithTag("complaint_pick_photo_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_photo_remove_2").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_pick_photo_button").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("complaint_title_input").performScrollTo().performTextReplacement("Phản ánh điều phối ca")
+        composeTestRule.onNodeWithTag("complaint_description_input")
+            .performScrollTo()
+            .performTextReplacement("Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.")
+        composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
+
+        waitUntilOrFail("complaint_detail_open_after_create") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_reply_input")).fetchSemanticsNodes().isNotEmpty() &&
+                photoFetched.get()
+        }
+        assertEquals(1, createdBodies.size)
+        assertTrue(createdBodies[0].contains("PROJECT_MANAGER"))
+        assertTrue(createdBodies[0].contains("test_photo_1.jpg"))
+        assertTrue(createdBodies[0].contains("test_photo_2.jpg"))
+
+        // Reply on open complaint
+        composeTestRule.onNodeWithTag("complaint_reply_input")
+            .performScrollTo()
+            .performTextReplacement("Em bổ sung thêm thời gian ca đêm ạ.")
+        composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
+        waitUntilOrFail("complaint_message_msg-1") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_message_msg-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun workerReferralsUi_codeCopyShareFormErrorAndSuccess() {
+        var postAttempt = 0
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/referrals") && request.method == "GET" -> {
+                        val itemsJson = if (postAttempt >= 2) {
+                            """
+                            [
+                              {
+                                "referral_id": "ref-new",
+                                "source_mode": "DIRECT_FORM",
+                                "candidate_name": "Trần Văn B",
+                                "candidate_phone_masked": "09****5678",
+                                "brief_id": "brief-1",
+                                "job_title": "Tuyển công nhân CH FLEX",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "progress_status": "SUBMITTED",
+                                "note": null,
+                                "created_at": "2026-12-16T05:40:00.000Z",
+                                "updated_at": "2026-12-16T05:40:00.000Z"
+                              }
+                            ]
+                            """.trimIndent()
+                        } else {
+                            "[]"
+                        }
+                        MockResponse().setResponseCode(200).setBody(
+                            """
+                            {
+                              "worker_account_id": "wa-100",
+                              "referral_code": "GT-7K9M2P4Q",
+                              "share_base_url": "https://hrpartner.vn",
+                              "counts": {"total": ${if (postAttempt >= 2) 1 else 0}, "submitted": ${if (postAttempt >= 2) 1 else 0}, "contacting": 0, "hired": 0, "not_eligible": 0},
+                              "total": ${if (postAttempt >= 2) 1 else 0},
+                              "limit": 30,
+                              "offset": 0,
+                              "items": $itemsJson,
+                              "active_jobs": [
+                                {
+                                  "brief_id": "brief-1",
+                                  "public_slug": "tuyen-cn-chflex-11111111-1111-4111-8111-111111111111",
+                                  "job_title": "Tuyển công nhân CH FLEX",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX"
+                                }
+                              ]
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/referrals" && request.method == "POST" -> {
+                        postAttempt++
+                        if (postAttempt == 1) {
+                            MockResponse().setResponseCode(409).setBody(
+                                """{"code":"WORKER_REFERRAL_DUPLICATE_ACTIVE","message":"Duplicate"}"""
+                            )
+                        } else {
+                            MockResponse().setResponseCode(201).setBody(
+                                """
+                                {
+                                  "idempotent_replay": false,
+                                  "referral": {
+                                    "referral_id": "ref-new",
+                                    "source_mode": "DIRECT_FORM",
+                                    "candidate_name": "Trần Văn B",
+                                    "candidate_phone_masked": "09****5678",
+                                    "brief_id": "brief-1",
+                                    "job_title": "Tuyển công nhân CH FLEX",
+                                    "project_id": "chflex",
+                                    "project_name": "CH FLEX",
+                                    "progress_status": "SUBMITTED",
+                                    "note": null,
+                                    "created_at": "2026-12-16T05:40:00.000Z",
+                                    "updated_at": "2026-12-16T05:40:00.000Z"
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.WORKER_REFERRALS
+                )
+            }
+        }
+        waitUntilOrFail("worker_referral_code_value") {
+            composeTestRule.onAllNodes(hasTestTag("worker_referral_code_value")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("GT-7K9M2P4Q", useUnmergedTree = true).assertIsDisplayed()
+
+        // Copy code -> clipboard + notice
+        composeTestRule.onNodeWithTag("worker_referral_copy_button").performClick()
+        composeTestRule.waitForIdle()
+        val cm = RuntimeEnvironment.getApplication().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        assertEquals("GT-7K9M2P4Q", cm.primaryClip?.getItemAt(0)?.text?.toString())
+        composeTestRule.onNodeWithTag("worker_referral_copied_notice").assertIsDisplayed()
+
+        // Share personal referral link
+        composeTestRule.onNodeWithTag("worker_referral_share_button").performClick()
+        composeTestRule.waitForIdle()
+        val shareIntent = Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertNotNull(shareIntent)
+        assertEquals(Intent.ACTION_CHOOSER, shareIntent.action)
+        @Suppress("DEPRECATION")
+        val targetIntent = shareIntent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertEquals(Intent.ACTION_SEND, targetIntent?.action)
+        assertTrue(targetIntent?.getStringExtra(Intent.EXTRA_TEXT)?.contains("https://hrpartner.vn/viec-lam?ref=GT-7K9M2P4Q") == true)
+
+        // Submit form -> 409 duplicate inline error -> retry -> 201 success + item displayed
+        composeTestRule.onNodeWithTag("referral_candidate_name_input").performTextReplacement("Trần Văn B")
+        composeTestRule.onNodeWithTag("referral_candidate_phone_input").performTextReplacement("0912345678")
+        composeTestRule.onNodeWithTag("referral_submit_button").performClick()
+        waitUntilOrFail("referral_error_box") {
+            composeTestRule.onAllNodes(hasTestTag("referral_error_box")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onAllNodesWithText("30 ngày", substring = true, useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("referral_submit_button").performClick()
+        waitUntilOrFail("referral_item_ref-new") {
+            composeTestRule.onAllNodes(hasTestTag("referral_item_ref-new")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("09****5678", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Gửi trực tiếp", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun publicJobsDeepLinkRef_passesRefCodeOnApplyAndActiveWorkerSharesJobReferralLink() {
+        val slug = "cong-ty-tnhh-luxshare-11111111-1111-4111-8111-111111111111"
+        val applyBodies = CopyOnWriteArrayList<JSONObject>()
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/public/jobs?") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "schema_version": 1,
+                          "data": {
+                            "items": [${sampleJobItemJson(slug)}],
+                            "pagination": {"page": 1, "page_size": 12, "total_count": 1, "total_pages": 1},
+                            "facets": {"total_published_count": 1, "provinces": [], "industrial_parks": [], "labor_types": []}
+                          }
+                        }
+                        """.trimIndent()
+                    )
+                    path == "/api/public/jobs/$slug" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "schema_version": 1,
+                          "data": {
+                            "match_status": "FOUND_CANONICAL",
+                            "canonical_slug": "$slug",
+                            "item": ${sampleJobItemJson(slug)},
+                            "related_items": []
+                          }
+                        }
+                        """.trimIndent()
+                    )
+                    path == "/api/public/jobs/$slug/apply" && request.method == "POST" -> {
+                        applyBodies.add(JSONObject(request.body.readUtf8()))
+                        MockResponse().setResponseCode(201).setBody(
+                            """
+                            {
+                              "schema_version": 1,
+                              "data": {
+                                "status": "ACCEPTED",
+                                "application_id": "77777777-7777-4777-8777-777777777777",
+                                "submitted_at": "2026-12-16T05:30:00Z",
+                                "idempotent_replay": false
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path.startsWith("/api/worker/referrals") -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "worker_account_id": "wa-100",
+                          "referral_code": "GT-7K9M2P4Q",
+                          "share_base_url": "https://hrpartner.vn",
+                          "counts": {"total": 0, "submitted": 0, "contacting": 0, "hired": 0, "not_eligible": 0},
+                          "total": 0,
+                          "limit": 1,
+                          "offset": 0,
+                          "items": [],
+                          "active_jobs": []
+                        }
+                        """.trimIndent()
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        // Active worker opening deep link /viec-lam/{slug}?ref=GT-7K9M2P4Q
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.JOBS,
+                    deepLinkPath = "/viec-lam/$slug?ref=GT-7K9M2P4Q"
+                )
+            }
+        }
+
+        // Detail opens automatically with "Giới thiệu bạn bè" button
+        waitUntilOrFail("public_job_detail_refer_share_button") {
+            composeTestRule.onAllNodes(hasTestTag("public_job_detail_refer_share_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("public_job_detail_refer_share_button").performClick()
+        waitUntilOrFail("share_job_intent") {
+            val started = Shadows.shadowOf(RuntimeEnvironment.getApplication()).peekNextStartedActivity()
+            started != null
+        }
+        val shareChooser = Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, shareChooser.action)
+        @Suppress("DEPRECATION")
+        val innerSend = shareChooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        assertEquals(Intent.ACTION_SEND, innerSend?.action)
+        val sharedText = innerSend?.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        assertTrue(
+            "Expected job referral link in share text, got: $sharedText",
+            sharedText.contains("https://hrpartner.vn/viec-lam/$slug?ref=GT-7K9M2P4Q")
+        )
+
+        // Click "Ứng tuyển ngay" -> Quick Apply shows ref badge & sends ref_code in POST body
+        composeTestRule.onNodeWithTag("public_job_detail_quick_apply_button").performClick()
+        waitUntilOrFail("quick_apply_ref_badge") {
+            composeTestRule.onAllNodes(hasTestTag("quick_apply_ref_badge")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Được giới thiệu qua mã GT-7K9M2P4Q", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_apply_submit_button").performClick()
+        waitUntilOrFail("quick_apply_success_card") {
+            composeTestRule.onAllNodes(hasTestTag("quick_apply_success_card")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(1, applyBodies.size)
+        assertEquals("GT-7K9M2P4Q", applyBodies[0].getString("ref_code"))
+    }
+}

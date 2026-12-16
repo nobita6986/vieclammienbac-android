@@ -1,6 +1,7 @@
 package vn.com.vieclammienbac.app
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -73,14 +74,19 @@ class MainActivity : ComponentActivity() {
         pendingDeepLinkPath.value = extractDeepLinkPath(intent)
     }
 
-    private fun extractDeepLinkPath(intent: Intent?): String? {
-        val data = intent?.data ?: return null
-        val path = data.encodedPath?.takeIf { it.isNotBlank() }
-        return if (data.scheme == "vlmb") {
-            val hostPart = data.host?.takeIf { it.isNotBlank() }?.let { "/$it" }.orEmpty()
-            hostPart + (path ?: "")
-        } else {
-            path
-        }
-    }
+    private fun extractDeepLinkPath(intent: Intent?): String? =
+        extractPortalDeepLinkPath(intent?.data)
+}
+
+internal fun extractPortalDeepLinkPath(data: Uri?): String? {
+    if (data == null) return null
+    val path = data.encodedPath?.takeIf { it.isNotBlank() }
+    val query = data.encodedQuery?.takeIf { it.isNotBlank() }
+    val basePath = if (data.scheme == "vlmb") {
+        val hostPart = data.host?.takeIf { it.isNotBlank() }?.let { "/$it" }.orEmpty()
+        (hostPart + (path ?: "")).takeIf { it.isNotBlank() }
+    } else {
+        path ?: if (query != null) "/" else null
+    } ?: return null
+    return if (query != null) "$basePath?$query" else basePath
 }

@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.data
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.util.Locale
 
@@ -15,7 +16,8 @@ data class WorkerAccountInfo(
     val accountState: String,
     val mustChangePassword: Boolean,
     val verifiedEpisodeCount: Int,
-    val cccdPlain: String? = null
+    val cccdPlain: String? = null,
+    val referralCode: String? = null
 ) {
     val cccdDisplay: String
         get() = cccdPlain?.takeIf { it.isNotBlank() } ?: cccdMasked
@@ -63,6 +65,8 @@ enum class PortalAppTab(val route: String, val label: String) {
     WORKER_EPISODES("worker_history", "Lịch sử"),
     WORKER_PAYROLL("worker_payroll", "Bảng lương"),
     WORKER_PROFILE("worker_profile", "Hồ sơ"),
+    WORKER_COMPLAINTS("worker_complaints", "Khiếu nại"),
+    WORKER_REFERRALS("worker_referrals", "Giới thiệu"),
 
     // Vendor
     PARTNER_RECRUITMENT("partner_recruitment", "Tuyển dụng"),
@@ -74,7 +78,12 @@ enum class PortalAppTab(val route: String, val label: String) {
 }
 
 sealed interface DeepLinkDecision {
-    data class OpenTab(val tab: PortalAppTab) : DeepLinkDecision
+    data class OpenTab(
+        val tab: PortalAppTab,
+        val jobSlug: String? = null,
+        val referralCode: String? = null,
+        val complaintId: String? = null
+    ) : DeepLinkDecision
     data class Denied(val fallbackTab: PortalAppTab, val message: String) : DeepLinkDecision
 }
 
@@ -119,11 +128,53 @@ object PortalRouteGuard {
         else -> PortalAppTab.JOBS
     }
 
+    fun isTabAllowedForRole(tab: PortalAppTab, actor: PortalActor?): Boolean {
+        if (tab in tabsForRole(actor)) return true
+        return actor?.isWorker == true &&
+            (tab == PortalAppTab.WORKER_COMPLAINTS || tab == PortalAppTab.WORKER_REFERRALS)
+    }
+
+    fun bottomNavHighlightTab(activeTab: PortalAppTab, actor: PortalActor?): PortalAppTab =
+        if (actor?.isWorker == true &&
+            (activeTab == PortalAppTab.WORKER_COMPLAINTS || activeTab == PortalAppTab.WORKER_REFERRALS)
+        ) {
+            PortalAppTab.WORKER_PROFILE
+        } else {
+            activeTab
+        }
+
+    private fun extractQueryParam(rawPath: String, key: String): String? {
+        if (!rawPath.contains('?')) return null
+        val normalized = if (rawPath.startsWith("/")) rawPath else "/$rawPath"
+        val parsed = "https://placeholder.local$normalized".toHttpUrlOrNull()
+        if (parsed != null) {
+            return parsed.queryParameter(key)
+        }
+        val query = rawPath.substringAfter('?', "").substringBefore('#')
+        if (query.isEmpty()) return null
+        return query.split('&')
+            .firstOrNull { it.substringBefore('=').equals(key, ignoreCase = true) }
+            ?.substringAfter('=', "")
+            ?.takeIf { it.isNotBlank() }
+    }
+
     fun resolveDeepLink(rawPath: String?, actor: PortalActor?): DeepLinkDecision {
-        val clean = rawPath?.trim()?.substringBefore('?')?.trimEnd('/').orEmpty()
-            .lowercase(Locale.ROOT)
-        if (clean.isEmpty() || clean == "/" || clean.startsWith("/viec-lam")) {
-            return DeepLinkDecision.OpenTab(PortalAppTab.JOBS)
+        val trimmedRaw = rawPath?.trim().orEmpty()
+        val parsedRef = extractQueryParam(trimmedRaw, "ref")
+            ?.let { PublicJobsContract.normalizeReferralCode(it) }
+        val pathNoQuery = trimmedRaw.substringBefore('?').substringBefore('#').trimEnd('/')
+        val clean = pathNoQuery.lowercase(Locale.ROOT)
+        if (clean.isEmpty() || clean == "/" || clean == "/viec-lam") {
+            return DeepLinkDecision.OpenTab(PortalAppTab.JOBS, referralCode = parsedRef)
+        }
+        if (clean.startsWith("/viec-lam/")) {
+            val rawSlug = pathNoQuery.substring("/viec-lam/".length).trim().lowercase(Locale.ROOT)
+            val validSlug = rawSlug.takeIf { !it.contains('/') && PublicJobsContract.isValidJobSlug(it) }
+            return DeepLinkDecision.OpenTab(
+                tab = PortalAppTab.JOBS,
+                jobSlug = validSlug,
+                referralCode = parsedRef
+            )
         }
         if (clean == "/gioi-thieu") return DeepLinkDecision.OpenTab(PortalAppTab.INTRO)
         if (clean == "/lien-he") return DeepLinkDecision.OpenTab(PortalAppTab.CONTACT)
@@ -139,6 +190,27 @@ object PortalRouteGuard {
             }
             if (!actor.isWorker) {
                 return DeepLinkDecision.Denied(defaultLandingTab(actor), "Tài khoản này không có quyền truy cập khu vực NLĐ.")
+            }
+            if (clean == "/worker/complaints" || clean.startsWith("/worker/complaints/")) {
+                val complaintId = if (clean.startsWith("/worker/complaints/")) {
+                    pathNoQuery.substring("/worker/complaints/".length)
+                        .trim()
+                        .substringBefore('/')
+                        .takeIf { seg ->
+                            seg.isNotEmpty() &&
+                                seg.length <= 128 &&
+                                seg.all { ch -> ch.isLetterOrDigit() || ch == '-' || ch == '_' }
+                        }
+                } else {
+                    null
+                }
+                return DeepLinkDecision.OpenTab(
+                    tab = PortalAppTab.WORKER_COMPLAINTS,
+                    complaintId = complaintId
+                )
+            }
+            if (clean == "/worker/referrals" || clean.startsWith("/worker/referrals/")) {
+                return DeepLinkDecision.OpenTab(PortalAppTab.WORKER_REFERRALS)
             }
             val target = when {
                 clean.startsWith("/worker/attendance") -> PortalAppTab.WORKER_ATTENDANCE
@@ -220,7 +292,8 @@ object PortalAuthContract {
                 accountState = w.optString("account_state", "ACTIVE"),
                 mustChangePassword = w.optBoolean("must_change_password", false),
                 verifiedEpisodeCount = w.optInt("verified_episode_count", 0),
-                cccdPlain = w.optString("cccd", "").trim().takeIf { it.isNotEmpty() }
+                cccdPlain = w.optString("cccd", "").trim().takeIf { it.isNotEmpty() },
+                referralCode = w.optString("referral_code", "").trim().takeIf { it.isNotEmpty() }
             )
         }
 

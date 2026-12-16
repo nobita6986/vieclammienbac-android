@@ -10,7 +10,9 @@
 # Shard 1: Public Jobs, Auth, Cookie Isolation, Worker & Partner Service Contracts
 1:vn.com.vieclammienbac.app.PublicJobsPortalContractTest
 1:vn.com.vieclammienbac.app.PortalAuthAndServicesContractTest
+1:vn.com.vieclammienbac.app.WorkerComplaintsAndReferralsContractTest
 
 # Shard 2: Compose UI Robolectric Guest, Worker, Attendance, CTV & Vendor End-to-End Flows
 2:vn.com.vieclammienbac.app.VlmbAppRobolectricTest
 2:vn.com.vieclammienbac.app.PortalRoleFlowsRobolectricTest
+2:vn.com.vieclammienbac.app.WorkerComplaintsAndReferralsUiRobolectricTest
