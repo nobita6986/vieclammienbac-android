@@ -283,6 +283,12 @@ data class WorkerComplaintEpisodeOption(
     val employmentStatus: String
 )
 
+data class ComplaintContactPerson(
+    val displayName: String,
+    val roleLabel: String,
+    val phone: String? = null
+)
+
 data class WorkerComplaintSummary(
     val complaintId: String,
     val complaintCode: String,
@@ -300,7 +306,11 @@ data class WorkerComplaintSummary(
     val version: Int,
     val createdAt: String,
     val updatedAt: String,
-    val resolvedAt: String?
+    val resolvedAt: String?,
+    val assignedHandlerName: String? = null,
+    val appealedAt: String? = null,
+    val appealCount: Int = 0,
+    val canAppeal: Boolean = false
 )
 
 data class WorkerComplaintsPage(
@@ -347,7 +357,9 @@ data class WorkerComplaintMessage(
     val senderDisplayLabel: String,
     val visibility: String,
     val body: String,
-    val createdAt: String
+    val createdAt: String,
+    val senderRoleLabel: String? = null,
+    val senderPhone: String? = null
 )
 
 data class WorkerComplaintDetail(
@@ -368,10 +380,25 @@ data class WorkerComplaintDetail(
     val updatedAt: String,
     val resolvedAt: String?,
     val photos: List<WorkerComplaintPhoto>,
-    val messages: List<WorkerComplaintMessage>
+    val messages: List<WorkerComplaintMessage>,
+    val hotlinePhone: String = HrpCompanyProfileData.BOD_HOTLINE_DISPLAY,
+    val hotlineTel: String = HrpCompanyProfileData.BOD_HOTLINE_DIGITS,
+    val recipientsSummary: String? = null,
+    val projectManagers: List<ComplaintContactPerson> = emptyList(),
+    val assignedHandler: ComplaintContactPerson? = null,
+    val resolvedByHandler: ComplaintContactPerson? = null,
+    val canAppeal: Boolean = false,
+    val appealCount: Int = 0,
+    val appealedAt: String? = null,
+    val appealReason: String? = null
 )
 
 data class WorkerComplaintCreateResult(
+    val idempotentReplay: Boolean,
+    val complaint: WorkerComplaintDetail
+)
+
+data class WorkerComplaintAppealResult(
     val idempotentReplay: Boolean,
     val complaint: WorkerComplaintDetail
 )
@@ -734,10 +761,26 @@ class WorkerPortalService(
 
     suspend fun fetchComplaintDetail(complaintId: String): WorkerComplaintDetail {
         val safeId = requireSafePathSegment(complaintId, "complaint_id")
-        val json = httpClient.getJson("/api/worker/complaints/$safeId")
+        val json = unwrapDataEnvelope(httpClient.getJson("/api/worker/complaints/$safeId"))
         val obj = json.optJSONObject("complaint")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu chi tiết khiếu nại.")
         return parseComplaintDetail(obj)
+    }
+
+    suspend fun appealComplaint(
+        complaintId: String,
+        reason: String,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerComplaintAppealResult {
+        val safeId = requireSafePathSegment(complaintId, "complaint_id")
+        val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+        val payload = buildAppealComplaintPayload(reason = reason, idempotencyKey = cleanKey)
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/complaints/$safeId/appeal",
+            bodyJson = payload,
+            extraHeaders = mapOf("Idempotency-Key" to cleanKey)
+        )
+        return parseComplaintAppealResult(json)
     }
 
     suspend fun postComplaintMessage(
@@ -817,6 +860,8 @@ class WorkerPortalService(
         const val COMPLAINT_DESCRIPTION_MIN_LEN = 10
         const val COMPLAINT_DESCRIPTION_MAX_LEN = 4000
         const val COMPLAINT_BODY_MAX_LEN = 4000
+        const val COMPLAINT_APPEAL_REASON_MIN_LEN = 10
+        const val COMPLAINT_APPEAL_REASON_MAX_LEN = 2000
         const val REFERRAL_NOTE_MAX_LEN = 1000
 
         private fun requireSafePathSegment(raw: String, field: String): String {
@@ -919,6 +964,26 @@ class WorkerPortalService(
             return builder.build()
         }
 
+        fun buildAppealComplaintPayload(
+            reason: String,
+            idempotencyKey: String = UUID.randomUUID().toString()
+        ): JSONObject {
+            val trimmedReason = reason.trim()
+            if (trimmedReason.length !in COMPLAINT_APPEAL_REASON_MIN_LEN..COMPLAINT_APPEAL_REASON_MAX_LEN) {
+                throw PortalApiException(
+                    422,
+                    "WORKER_COMPLAINT_INVALID_INPUT",
+                    field = "reason",
+                    message = "Lý do gửi lên Ban Giám đốc cần từ $COMPLAINT_APPEAL_REASON_MIN_LEN đến $COMPLAINT_APPEAL_REASON_MAX_LEN ký tự."
+                )
+            }
+            val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+            return JSONObject().apply {
+                put("reason", trimmedReason)
+                put("idempotency_key", cleanKey)
+            }
+        }
+
         fun buildCreateReferralPayload(
             candidateName: String,
             candidatePhone: String,
@@ -962,13 +1027,33 @@ class WorkerPortalService(
             }
         }
 
+        private fun unwrapDataEnvelope(json: JSONObject): JSONObject {
+            val dataObj = json.optJSONObject("data")
+            return if (dataObj != null && (json.has("ok") || (!json.has("complaint") && !json.has("items") && !json.has("message")))) {
+                dataObj
+            } else {
+                json
+            }
+        }
+
+        private fun parseContactPerson(obj: JSONObject): ComplaintContactPerson? {
+            val displayName = obj.optString("display_name", "").trim()
+            if (displayName.isEmpty()) return null
+            return ComplaintContactPerson(
+                displayName = displayName,
+                roleLabel = obj.optNullableStr("role_label") ?: "Nhân sự / Ban Điều hành",
+                phone = obj.optNullableStr("phone")
+            )
+        }
+
         fun parseComplaintsPage(
             json: JSONObject,
             defaultLimit: Int = 20,
             defaultOffset: Int = 0
         ): WorkerComplaintsPage {
-            val countsObj = json.optJSONObject("counts")
-            val itemsArr = json.optJSONArray("items") ?: JSONArray()
+            val root = unwrapDataEnvelope(json)
+            val countsObj = root.optJSONObject("counts")
+            val itemsArr = root.optJSONArray("items") ?: JSONArray()
             val items = buildList {
                 for (i in 0 until itemsArr.length()) {
                     val obj = itemsArr.optJSONObject(i) ?: continue
@@ -993,12 +1078,16 @@ class WorkerPortalService(
                             version = obj.optInt("version", 1),
                             createdAt = obj.optString("created_at", ""),
                             updatedAt = obj.optString("updated_at", ""),
-                            resolvedAt = obj.optNullableStr("resolved_at")
+                            resolvedAt = obj.optNullableStr("resolved_at"),
+                            assignedHandlerName = obj.optNullableStr("assigned_handler_name"),
+                            appealedAt = obj.optNullableStr("appealed_at"),
+                            appealCount = obj.optInt("appeal_count", 0).coerceAtLeast(0),
+                            canAppeal = obj.optBoolean("can_appeal", false)
                         )
                     )
                 }
             }
-            val episodesArr = json.optJSONArray("episodes") ?: JSONArray()
+            val episodesArr = root.optJSONArray("episodes") ?: JSONArray()
             val episodes = buildList {
                 for (i in 0 until episodesArr.length()) {
                     val ep = episodesArr.optJSONObject(i) ?: continue
@@ -1016,12 +1105,12 @@ class WorkerPortalService(
                     )
                 }
             }
-            val total = json.optInt("total", items.size).coerceAtLeast(0)
+            val total = root.optInt("total", items.size).coerceAtLeast(0)
             return WorkerComplaintsPage(
-                workerAccountId = json.optString("worker_account_id", ""),
+                workerAccountId = root.optString("worker_account_id", ""),
                 total = total,
-                limit = json.optInt("limit", defaultLimit).coerceAtLeast(1),
-                offset = json.optInt("offset", defaultOffset).coerceAtLeast(0),
+                limit = root.optInt("limit", defaultLimit).coerceAtLeast(1),
+                offset = root.optInt("offset", defaultOffset).coerceAtLeast(0),
                 counts = WorkerComplaintCounts(
                     total = countsObj?.optInt("total", total) ?: total,
                     open = countsObj?.optInt("open", 0) ?: 0,
@@ -1035,10 +1124,21 @@ class WorkerPortalService(
         }
 
         fun parseComplaintCreateResult(json: JSONObject): WorkerComplaintCreateResult {
-            val complaintObj = json.optJSONObject("complaint")
+            val root = unwrapDataEnvelope(json)
+            val complaintObj = root.optJSONObject("complaint")
                 ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu thông tin khiếu nại vừa tạo.")
             return WorkerComplaintCreateResult(
-                idempotentReplay = json.optBoolean("idempotent_replay", false),
+                idempotentReplay = root.optBoolean("idempotent_replay", false),
+                complaint = parseComplaintDetail(complaintObj)
+            )
+        }
+
+        fun parseComplaintAppealResult(json: JSONObject): WorkerComplaintAppealResult {
+            val root = unwrapDataEnvelope(json)
+            val complaintObj = root.optJSONObject("complaint")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu thông tin khiếu nại sau khi gửi Ban Giám đốc.")
+            return WorkerComplaintAppealResult(
+                idempotentReplay = root.optBoolean("idempotent_replay", false),
                 complaint = parseComplaintDetail(complaintObj)
             )
         }
@@ -1076,14 +1176,33 @@ class WorkerPortalService(
                 }
             }
 
+            val isConfidentialToPm = obj.optBoolean("is_confidential_to_pm", false)
+            val routingTier = obj.optString("routing_tier", WorkerComplaintStatusContract.ROUTING_PROJECT_AND_HR)
+                .trim().uppercase(Locale.ROOT)
+            val appealedAt = obj.optNullableStr("appealed_at")
+            val hideProjectManagers = isConfidentialToPm ||
+                routingTier == WorkerComplaintStatusContract.ROUTING_HR_BOD_ONLY ||
+                appealedAt != null
+
+            val pmArr = obj.optJSONArray("project_managers") ?: JSONArray()
+            val projectManagers = if (hideProjectManagers) {
+                emptyList()
+            } else {
+                buildList {
+                    for (i in 0 until pmArr.length()) {
+                        val pmObj = pmArr.optJSONObject(i) ?: continue
+                        parseContactPerson(pmObj)?.let(::add)
+                    }
+                }
+            }
+
             return WorkerComplaintDetail(
                 complaintId = obj.optString("complaint_id", ""),
                 complaintCode = obj.optString("complaint_code", ""),
                 category = obj.optString("category", WorkerComplaintCategory.OTHER.wireValue)
                     .trim().uppercase(Locale.ROOT),
-                isConfidentialToPm = obj.optBoolean("is_confidential_to_pm", false),
-                routingTier = obj.optString("routing_tier", WorkerComplaintStatusContract.ROUTING_PROJECT_AND_HR)
-                    .trim().uppercase(Locale.ROOT),
+                isConfidentialToPm = isConfidentialToPm,
+                routingTier = routingTier,
                 title = obj.optString("title", "").trim(),
                 description = obj.optString("description", "").trim(),
                 status = obj.optString("status", WorkerComplaintStatusContract.OPEN)
@@ -1097,29 +1216,42 @@ class WorkerPortalService(
                 updatedAt = obj.optString("updated_at", ""),
                 resolvedAt = obj.optNullableStr("resolved_at"),
                 photos = photos,
-                messages = messages
+                messages = messages,
+                hotlinePhone = obj.optNullableStr("hotline_phone") ?: HrpCompanyProfileData.BOD_HOTLINE_DISPLAY,
+                hotlineTel = obj.optNullableStr("hotline_tel") ?: HrpCompanyProfileData.BOD_HOTLINE_DIGITS,
+                recipientsSummary = obj.optNullableStr("recipients_summary"),
+                projectManagers = projectManagers,
+                assignedHandler = obj.optJSONObject("assigned_handler")?.let(::parseContactPerson),
+                resolvedByHandler = obj.optJSONObject("resolved_by_handler")?.let(::parseContactPerson),
+                canAppeal = obj.optBoolean("can_appeal", false),
+                appealCount = obj.optInt("appeal_count", 0).coerceAtLeast(0),
+                appealedAt = appealedAt,
+                appealReason = obj.optNullableStr("appeal_reason")
             )
         }
 
         fun parseComplaintMessagePostResult(json: JSONObject): WorkerComplaintMessagePostResult {
-            val msgObj = json.optJSONObject("message")
+            val root = unwrapDataEnvelope(json)
+            val msgObj = root.optJSONObject("message")
                 ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu nội dung phản hồi từ máy chủ.")
             return WorkerComplaintMessagePostResult(
-                idempotentReplay = json.optBoolean("idempotent_replay", false),
+                idempotentReplay = root.optBoolean("idempotent_replay", false),
                 message = parseComplaintMessage(msgObj)
             )
         }
 
         private fun parseComplaintMessage(obj: JSONObject): WorkerComplaintMessage {
             val senderKind = obj.optString("sender_kind", "STAFF").trim().uppercase(Locale.ROOT)
-            val defaultLabel = if (senderKind == "WORKER") "Bạn" else "Nhân sự / Ban Quản trị"
+            val defaultLabel = if (senderKind == "WORKER") "Bạn" else "Nhân sự / Ban Điều hành"
             return WorkerComplaintMessage(
                 messageId = obj.optString("message_id", "").trim(),
                 senderKind = senderKind,
                 senderDisplayLabel = obj.optNullableStr("sender_display_label") ?: defaultLabel,
                 visibility = obj.optString("visibility", "PUBLIC").trim().uppercase(Locale.ROOT),
                 body = obj.optString("body", "").trim(),
-                createdAt = obj.optString("created_at", "")
+                createdAt = obj.optString("created_at", ""),
+                senderRoleLabel = obj.optNullableStr("sender_role_label"),
+                senderPhone = obj.optNullableStr("sender_phone")
             )
         }
 

@@ -1,8 +1,12 @@
 package vn.com.vieclammienbac.app.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -48,6 +52,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shield
@@ -94,7 +100,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import vn.com.vieclammienbac.app.data.ComplaintContactPerson
 import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
+import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.WorkerComplaintCategory
 import vn.com.vieclammienbac.app.data.WorkerComplaintCounts
@@ -185,6 +193,33 @@ internal fun computeComplaintDraftFingerprint(
         "${it.fileName}:${it.mimeType}:${it.bytes.size}:${it.bytes.contentHashCode()}"
     }
     return "$categoryWire|${entryId.orEmpty()}|$description|$photosSig"
+}
+
+internal fun normalizeTelUri(rawPhone: String?): String? {
+    val cleaned = rawPhone?.trim().orEmpty()
+    if (cleaned.isEmpty()) return null
+    val withoutPrefix = if (cleaned.startsWith("tel:", ignoreCase = true)) {
+        cleaned.substring(4)
+    } else {
+        cleaned
+    }
+    val dialDigits = buildString {
+        withoutPrefix.forEachIndexed { idx, ch ->
+            if (ch.isDigit() || (ch == '+' && idx == 0)) append(ch)
+        }
+    }
+    return if (dialDigits.count { it.isDigit() } >= 6) "tel:$dialDigits" else null
+}
+
+private fun launchComplaintDialIntent(context: Context, rawPhone: String?) {
+    val telUri = normalizeTelUri(rawPhone) ?: return
+    runCatching {
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse(telUri))
+        if (context !is Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -708,7 +743,15 @@ private fun WorkerComplaintCard(
                 contentColor = SemanticColors.TextPrimary,
                 borderColor = SemanticColors.SurfaceBorder
             )
-            if (isConfidential) {
+            if (!item.appealedAt.isNullOrBlank()) {
+                VlmbStatusBadge(
+                    text = "Đã gửi Ban Giám đốc",
+                    icon = Icons.Default.Lock,
+                    containerColor = SemanticColors.WarningBg,
+                    contentColor = SemanticColors.WarningText,
+                    borderColor = SemanticColors.WarningBorder
+                )
+            } else if (isConfidential) {
                 VlmbStatusBadge(
                     text = "Gửi riêng cấp trên",
                     icon = Icons.Default.Lock,
@@ -722,6 +765,28 @@ private fun WorkerComplaintCard(
                     text = proj,
                     containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+
+        item.assignedHandlerName?.takeIf { it.isNotBlank() }?.let { handlerName ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Đang xử lý: $handlerName",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SemanticColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -1441,6 +1506,7 @@ private fun ComplaintDetailDialog(
     onUpdated: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var detail by remember(complaintId) { mutableStateOf<WorkerComplaintDetail?>(null) }
     var loading by remember(complaintId) { mutableStateOf(true) }
@@ -1452,6 +1518,14 @@ private fun ComplaintDetailDialog(
     var replyError by remember(complaintId) { mutableStateOf<String?>(null) }
     var replyIdempotencyKey by rememberSaveable(complaintId) { mutableStateOf(UUID.randomUUID().toString()) }
     var lastReplyFingerprint by rememberSaveable(complaintId) { mutableStateOf<String?>(null) }
+
+    var appealComposerOpen by rememberSaveable(complaintId) { mutableStateOf(false) }
+    var appealReasonInput by rememberSaveable(complaintId) { mutableStateOf("") }
+    var appealSubmitting by remember(complaintId) { mutableStateOf(false) }
+    var appealError by remember(complaintId) { mutableStateOf<String?>(null) }
+    var appealSuccessBanner by remember(complaintId) { mutableStateOf<String?>(null) }
+    var appealIdempotencyKey by rememberSaveable(complaintId) { mutableStateOf(UUID.randomUUID().toString()) }
+    var lastAppealFingerprint by rememberSaveable(complaintId) { mutableStateOf<String?>(null) }
 
     var photoBytesMap by remember(complaintId) { mutableStateOf<Map<String, ByteArray>>(emptyMap()) }
     var viewerPhoto by remember(complaintId) { mutableStateOf<WorkerComplaintPhoto?>(null) }
@@ -1535,16 +1609,71 @@ private fun ComplaintDetailDialog(
         }
     }
 
+    val submitAppeal: () -> Unit = appeal@{
+        if (appealSubmitting) return@appeal
+        val active = detail ?: return@appeal
+        if (!active.canAppeal) return@appeal
+        val trimmed = appealReasonInput.trim()
+        if (trimmed.length !in WorkerPortalService.COMPLAINT_APPEAL_REASON_MIN_LEN..WorkerPortalService.COMPLAINT_APPEAL_REASON_MAX_LEN) {
+            appealError = "Vui lòng nhập lý do rõ hơn (từ ${WorkerPortalService.COMPLAINT_APPEAL_REASON_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_APPEAL_REASON_MAX_LEN} ký tự)."
+            return@appeal
+        }
+        if (lastAppealFingerprint != null && lastAppealFingerprint != trimmed) {
+            appealIdempotencyKey = UUID.randomUUID().toString()
+        }
+        lastAppealFingerprint = trimmed
+        val requestKey = appealIdempotencyKey
+
+        appealSubmitting = true
+        appealError = null
+        scope.launch {
+            try {
+                val res = workerService.appealComplaint(
+                    complaintId = complaintId,
+                    reason = trimmed,
+                    idempotencyKey = requestKey
+                )
+                detail = res.complaint
+                appealComposerOpen = false
+                appealReasonInput = ""
+                appealIdempotencyKey = UUID.randomUUID().toString()
+                lastAppealFingerprint = null
+                appealSuccessBanner = "Đã chuyển khiếu nại lên Ban Giám đốc xem xét (ẩn với QLDA)."
+                onUpdated()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PortalApiException) {
+                if (e.isSessionExpired) {
+                    onSessionExpired()
+                    return@launch
+                }
+                if (e.backendCode == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT") {
+                    appealIdempotencyKey = UUID.randomUUID().toString()
+                    lastAppealFingerprint = null
+                }
+                appealError = e.message
+                if (e.backendCode == "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED") {
+                    retryNonce++
+                    onUpdated()
+                }
+            } catch (_: Exception) {
+                appealError = "Không thể gửi lên Ban Giám đốc lúc này. Vui lòng thử lại."
+            } finally {
+                appealSubmitting = false
+            }
+        }
+    }
+
     VlmbSafeDialogShell(
         title = detail?.complaintCode?.ifBlank { "Chi tiết khiếu nại" } ?: "Chi tiết khiếu nại",
         subtitle = detail?.let { WorkerComplaintCategory.labelForWire(it.category) },
         onDismiss = onDismiss,
         dialogTestTag = "complaint_detail_dialog",
-        dismissible = !replySending,
+        dismissible = !replySending && !appealSubmitting,
         footer = {
             OutlinedButton(
                 onClick = onDismiss,
-                enabled = !replySending,
+                enabled = !replySending && !appealSubmitting,
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                 modifier = Modifier
                     .weight(1f)
@@ -1583,9 +1712,42 @@ private fun ComplaintDetailDialog(
             detail != null -> {
                 val item = detail!!
                 val (statusBg, statusFg, statusBorder) = complaintStatusColors(item.status)
-                val isConfidential = item.isConfidentialToPm ||
-                    item.routingTier == WorkerComplaintStatusContract.ROUTING_HR_BOD_ONLY
+                val isPrivateHrBod = item.isConfidentialToPm ||
+                    item.routingTier == WorkerComplaintStatusContract.ROUTING_HR_BOD_ONLY ||
+                    !item.appealedAt.isNullOrBlank()
                 val isClosed = WorkerComplaintStatusContract.isClosed(item.status)
+                val hotlineDisplay = item.hotlinePhone.ifBlank { HrpCompanyProfileData.BOD_HOTLINE_DISPLAY }
+                val hotlineDial = item.hotlineTel.ifBlank { HrpCompanyProfileData.BOD_HOTLINE_DIGITS }
+
+                if (!appealSuccessBanner.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                        color = SemanticColors.SuccessBg,
+                        border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("complaint_appeal_success_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = SemanticColors.SuccessText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = appealSuccessBanner.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SemanticColors.SuccessText
+                            )
+                        }
+                    }
+                }
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1597,7 +1759,16 @@ private fun ComplaintDetailDialog(
                         contentColor = statusFg,
                         borderColor = statusBorder
                     )
-                    if (isConfidential) {
+                    if (!item.appealedAt.isNullOrBlank()) {
+                        VlmbStatusBadge(
+                            text = "Đã chuyển lên Ban Giám đốc (ẩn với QLDA)",
+                            icon = Icons.Default.Lock,
+                            containerColor = SemanticColors.WarningBg,
+                            contentColor = SemanticColors.WarningText,
+                            borderColor = SemanticColors.WarningBorder,
+                            modifier = Modifier.testTag("complaint_detail_appealed_badge")
+                        )
+                    } else if (isPrivateHrBod) {
                         VlmbStatusBadge(
                             text = "Gửi riêng cấp trên",
                             icon = Icons.Default.Lock,
@@ -1627,6 +1798,15 @@ private fun ComplaintDetailDialog(
                     text = "Gửi lúc: ${VlmbAttendanceDateUtils.formatTimestampVi(item.createdAt)}",
                     style = MaterialTheme.typography.labelSmall.tabularNums(),
                     color = SemanticColors.TextMuted
+                )
+
+                ComplaintRecipientsAndHandlerCard(
+                    isPrivateHrBod = isPrivateHrBod,
+                    projectManagers = item.projectManagers,
+                    assignedHandler = item.assignedHandler,
+                    hotlineDisplay = hotlineDisplay,
+                    hotlineDial = hotlineDial,
+                    onCallPhone = { phone -> launchComplaintDialIntent(context, phone) }
                 )
 
                 Column(
@@ -1688,6 +1868,29 @@ private fun ComplaintDetailDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = resFg
                             )
+                            item.resolvedByHandler?.let { resolver ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Người chốt: ${resolver.displayName} (${resolver.roleLabel})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = resFg,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    resolver.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        ComplaintPhoneCallChip(
+                                            phoneDisplay = phone,
+                                            onClick = { launchComplaintDialIntent(context, phone) },
+                                            testTag = "complaint_resolved_by_call"
+                                        )
+                                    }
+                                }
+                            }
                             item.resolvedAt?.takeIf { it.isNotBlank() }?.let { resolvedAt ->
                                 Text(
                                     text = "Cập nhật: ${VlmbAttendanceDateUtils.formatTimestampVi(resolvedAt)}",
@@ -1751,7 +1954,10 @@ private fun ComplaintDetailDialog(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item.messages.forEach { msg ->
-                            ComplaintMessageBubble(message = msg)
+                            ComplaintMessageBubble(
+                                message = msg,
+                                onCallPhone = { phone -> launchComplaintDialIntent(context, phone) }
+                            )
                         }
                     }
                 }
@@ -1771,6 +1977,149 @@ private fun ComplaintDetailDialog(
                             color = SemanticColors.TextSecondary,
                             modifier = Modifier.padding(12.dp)
                         )
+                    }
+
+                    if (item.canAppeal) {
+                        Surface(
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            color = SemanticColors.WarningBg,
+                            border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("complaint_appeal_safeguard_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Chưa hài lòng với kết quả? Bạn có thể gửi trực tiếp lên Ban Giám đốc kiểm tra lại (QLDA không xem được).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SemanticColors.WarningText
+                                )
+                                if (!appealComposerOpen) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            appealComposerOpen = true
+                                            appealError = null
+                                        },
+                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("complaint_appeal_open_button")
+                                    ) {
+                                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Chưa thỏa đáng — Gửi lên Ban Giám đốc",
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    OutlinedTextField(
+                                        value = appealReasonInput,
+                                        onValueChange = { updated ->
+                                            appealReasonInput = updated.take(WorkerPortalService.COMPLAINT_APPEAL_REASON_MAX_LEN)
+                                            appealError = null
+                                        },
+                                        label = { Text("Lý do chưa thỏa đáng *") },
+                                        placeholder = { Text("Ví dụ: Bảng công vẫn còn thiếu 2 ngày, mong Ban Giám đốc kiểm tra giúp…") },
+                                        isError = appealError != null,
+                                        supportingText = {
+                                            Text(
+                                                text = appealError ?: "${appealReasonInput.trim().length}/${WorkerPortalService.COMPLAINT_APPEAL_REASON_MAX_LEN}",
+                                                style = MaterialTheme.typography.labelSmall.tabularNums()
+                                            )
+                                        },
+                                        minLines = 3,
+                                        maxLines = 6,
+                                        enabled = !appealSubmitting,
+                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("complaint_appeal_reason_input")
+                                    )
+                                    if (!appealError.isNullOrBlank()) {
+                                        Text(
+                                            text = appealError.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SemanticColors.ErrorText,
+                                            modifier = Modifier.testTag("complaint_appeal_error")
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                appealComposerOpen = false
+                                                appealError = null
+                                            },
+                                            enabled = !appealSubmitting,
+                                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                            modifier = Modifier
+                                                .weight(0.7f)
+                                                .height(44.dp)
+                                                .testTag("complaint_appeal_cancel_button")
+                                        ) {
+                                            Text("Hủy")
+                                        }
+                                        Button(
+                                            onClick = submitAppeal,
+                                            enabled = !appealSubmitting && appealReasonInput.isNotBlank(),
+                                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                            modifier = Modifier
+                                                .weight(1.6f)
+                                                .height(44.dp)
+                                                .testTag("complaint_appeal_submit_button")
+                                        ) {
+                                            if (appealSubmitting) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Đang gửi…", fontWeight = FontWeight.Bold)
+                                            } else {
+                                                Text("Gửi lên Ban Giám đốc", fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if (item.appealCount >= 1) {
+                        Surface(
+                            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                            color = SemanticColors.InfoBg,
+                            border = BorderStroke(1.dp, SemanticColors.InfoBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("complaint_appeal_final_notice")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Đã được Ban Điều hành xem xét và chốt kết quả · Hotline $hotlineDisplay",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SemanticColors.InfoText
+                                )
+                                ComplaintPhoneCallChip(
+                                    phoneDisplay = hotlineDisplay,
+                                    onClick = { launchComplaintDialIntent(context, hotlineDial) },
+                                    testTag = "complaint_appeal_final_call_button"
+                                )
+                            }
+                        }
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2032,7 +2381,221 @@ private fun ComplaintPhotoViewerDialog(
 }
 
 @Composable
-private fun ComplaintMessageBubble(message: WorkerComplaintMessage) {
+private fun ComplaintRecipientsAndHandlerCard(
+    isPrivateHrBod: Boolean,
+    projectManagers: List<ComplaintContactPerson>,
+    assignedHandler: ComplaintContactPerson?,
+    hotlineDisplay: String,
+    hotlineDial: String,
+    onCallPhone: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+        color = SemanticColors.SurfaceLight,
+        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("complaint_detail_recipients_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Nơi tiếp nhận & Người xử lý",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = SemanticColors.TextPrimary
+            )
+
+            if (isPrivateHrBod) {
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    color = SemanticColors.WarningBg,
+                    border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("complaint_recipients_private_notice")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = SemanticColors.WarningText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Gửi riêng Phòng Nhân sự & Ban Điều hành (QLDA không xem được)",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SemanticColors.WarningText
+                            )
+                        }
+                        ComplaintPhoneCallChip(
+                            phoneDisplay = hotlineDisplay,
+                            onClick = { onCallPhone(hotlineDial) },
+                            testTag = "complaint_detail_hotline_call_button"
+                        )
+                    }
+                }
+            } else {
+                projectManagers.forEachIndexed { idx, pm ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("complaint_recipient_pm_$idx"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = pm.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SemanticColors.TextPrimary
+                            )
+                            Text(
+                                text = pm.roleLabel.ifBlank { "Quản lý dự án" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SemanticColors.TextSecondary
+                            )
+                        }
+                        pm.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ComplaintPhoneCallChip(
+                                phoneDisplay = phone,
+                                onClick = { onCallPhone(phone) },
+                                testTag = "complaint_pm_call_$idx"
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("complaint_recipient_hr_bod"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Phòng Nhân sự & Ban Điều hành",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticColors.TextPrimary
+                        )
+                        Text(
+                            text = "Đường dây nóng hỗ trợ",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SemanticColors.TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ComplaintPhoneCallChip(
+                        phoneDisplay = hotlineDisplay,
+                        onClick = { onCallPhone(hotlineDial) },
+                        testTag = "complaint_detail_hotline_call_button"
+                    )
+                }
+            }
+
+            if (assignedHandler != null) {
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("complaint_assigned_handler_row")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Đang xử lý: ${assignedHandler.displayName} (${assignedHandler.roleLabel})",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        assignedHandler.phone?.takeIf { it.isNotBlank() }?.let { phone ->
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ComplaintPhoneCallChip(
+                                phoneDisplay = phone,
+                                onClick = { onCallPhone(phone) },
+                                testTag = "complaint_assigned_handler_call"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComplaintPhoneCallChip(
+    phoneDisplay: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+        color = SemanticColors.SuccessBg,
+        border = BorderStroke(1.dp, SemanticColors.SuccessBorder),
+        modifier = Modifier
+            .clip(RoundedCornerShape(VlmbDesignTokens.RadiusXS))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Phone,
+                contentDescription = "Gọi $phoneDisplay",
+                tint = SemanticColors.SuccessText,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "Gọi $phoneDisplay",
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontWeight = FontWeight.Bold,
+                color = SemanticColors.SuccessText,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun ComplaintMessageBubble(
+    message: WorkerComplaintMessage,
+    onCallPhone: (String) -> Unit = {}
+) {
     val isWorker = message.senderKind.equals("WORKER", ignoreCase = true)
     val bgColor = if (isWorker) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
@@ -2055,7 +2618,7 @@ private fun ComplaintMessageBubble(message: WorkerComplaintMessage) {
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2066,8 +2629,10 @@ private fun ComplaintMessageBubble(message: WorkerComplaintMessage) {
                     text = message.senderDisplayLabel,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = if (isWorker) MaterialTheme.colorScheme.onPrimaryContainer else SemanticColors.TextPrimary
+                    color = if (isWorker) MaterialTheme.colorScheme.onPrimaryContainer else SemanticColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = VlmbAttendanceDateUtils.formatTimestampVi(message.createdAt),
                     style = MaterialTheme.typography.labelSmall.tabularNums(),
@@ -2079,6 +2644,13 @@ private fun ComplaintMessageBubble(message: WorkerComplaintMessage) {
                 style = MaterialTheme.typography.bodySmall,
                 color = SemanticColors.TextPrimary
             )
+            if (!isWorker && !message.senderPhone.isNullOrBlank()) {
+                ComplaintPhoneCallChip(
+                    phoneDisplay = message.senderPhone,
+                    onClick = { onCallPhone(message.senderPhone) },
+                    testTag = "complaint_message_call_${message.messageId}"
+                )
+            }
         }
     }
 }

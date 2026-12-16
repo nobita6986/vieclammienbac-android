@@ -240,6 +240,10 @@ data class HrpCompanyProfile(
 )
 
 object HrpCompanyProfileData {
+    const val BOD_HOTLINE_DISPLAY = "0366 060 116"
+    const val BOD_HOTLINE_DIGITS = "0366060116"
+    const val BOD_HOTLINE_TEL = "tel:0366060116"
+
     val profile = HrpCompanyProfile(
         legalName = "CÔNG TY TNHH HRP VIỆT NAM",
         englishName = "HRP VIET NAM COMPANY LIMITED",
@@ -254,9 +258,9 @@ object HrpCompanyProfileData {
                 telUri = "tel:02112216999"
             ),
             HrpCompanyHotline(
-                display = "0366 060 116",
-                digits = "0366060116",
-                telUri = "tel:0366060116"
+                display = BOD_HOTLINE_DISPLAY,
+                digits = BOD_HOTLINE_DIGITS,
+                telUri = BOD_HOTLINE_TEL
             )
         ),
         email = "nhanluchrp@gmail.com",

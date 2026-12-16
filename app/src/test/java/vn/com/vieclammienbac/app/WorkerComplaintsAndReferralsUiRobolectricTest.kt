@@ -1028,4 +1028,303 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
             .performScrollToNode(hasTestTag("referral_item_ref-page-1"))
         composeTestRule.onNodeWithTag("referral_item_ref-page-1").assertIsDisplayed()
     }
+
+    @Test
+    fun workerComplaintsV2Ui_transparencyPhonesAndAppealToBodFlow() {
+        val appealRequests = CopyOnWriteArrayList<Pair<String, JSONObject>>()
+        val appealedState = AtomicBoolean(false)
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/complaints?") && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "worker_account_id": "wa-100",
+                              "total": 2,
+                              "limit": 20,
+                              "offset": 0,
+                              "counts": {"total": 2, "open": 0, "in_progress": 0, "resolved": 2, "rejected": 0},
+                              "items": [
+                                {
+                                  "complaint_id": "cmp-v2",
+                                  "complaint_code": "KN-202612-0077",
+                                  "category": "ATTENDANCE",
+                                  "is_confidential_to_pm": ${appealedState.get()},
+                                  "routing_tier": "${if (appealedState.get()) "HR_BOD_ONLY" else "PROJECT_AND_HR"}",
+                                  "title": "Nguyễn Văn An - Khiếu nại Chấm công",
+                                  "status": "${if (appealedState.get()) "IN_PROGRESS" else "RESOLVED"}",
+                                  "entry_id": "ep-1",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX",
+                                  "photo_count": 0,
+                                  "message_count": 1,
+                                  "resolution_summary": "Đã kiểm tra công.",
+                                  "version": 2,
+                                  "created_at": "2026-12-16T05:00:00Z",
+                                  "updated_at": "2026-12-16T06:00:00Z",
+                                  "resolved_at": "2026-12-16T06:00:00Z",
+                                  "assigned_handler_name": "Nguyễn Văn B",
+                                  "appealed_at": ${if (appealedState.get()) "\"2026-12-16T07:00:00Z\"" else "null"},
+                                  "appeal_count": ${if (appealedState.get()) 1 else 0},
+                                  "can_appeal": ${!appealedState.get()}
+                                },
+                                {
+                                  "complaint_id": "cmp-final",
+                                  "complaint_code": "KN-202612-0088",
+                                  "category": "PAYROLL_ADVANCE",
+                                  "is_confidential_to_pm": true,
+                                  "routing_tier": "HR_BOD_ONLY",
+                                  "title": "Nguyễn Văn An - Khiếu nại Lương & Ứng lương",
+                                  "status": "RESOLVED",
+                                  "entry_id": "ep-1",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX",
+                                  "photo_count": 0,
+                                  "message_count": 0,
+                                  "resolution_summary": "Ban Điều hành đã duyệt bổ sung kỳ lương.",
+                                  "version": 4,
+                                  "created_at": "2026-12-15T05:00:00Z",
+                                  "updated_at": "2026-12-16T08:00:00Z",
+                                  "resolved_at": "2026-12-16T08:00:00Z",
+                                  "assigned_handler_name": "Phạm Thành Luân",
+                                  "appealed_at": "2026-12-16T06:00:00Z",
+                                  "appeal_count": 1,
+                                  "can_appeal": false
+                                }
+                              ],
+                              "episodes": []
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints/cmp-v2" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "complaint": {
+                                "complaint_id": "cmp-v2",
+                                "complaint_code": "KN-202612-0077",
+                                "category": "ATTENDANCE",
+                                "is_confidential_to_pm": false,
+                                "routing_tier": "PROJECT_AND_HR",
+                                "title": "Nguyễn Văn An - Khiếu nại Chấm công",
+                                "description": "Thiếu 2 công ca đêm tháng 12.",
+                                "status": "RESOLVED",
+                                "entry_id": "ep-1",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "resolution_summary": "Đã kiểm tra công.",
+                                "version": 2,
+                                "created_at": "2026-12-16T05:00:00Z",
+                                "updated_at": "2026-12-16T06:00:00Z",
+                                "resolved_at": "2026-12-16T06:00:00Z",
+                                "hotline_phone": "0366 060 116",
+                                "hotline_tel": "0366060116",
+                                "recipients_summary": "Quản lý dự án & Phòng Nhân sự / Ban Điều hành",
+                                "project_managers": [
+                                  {"display_name": "Nguyễn Văn B", "role_label": "Quản lý dự án", "phone": "0912 345 678"}
+                                ],
+                                "assigned_handler": {"display_name": "Nguyễn Văn B", "role_label": "Quản lý dự án", "phone": "0912 345 678"},
+                                "resolved_by_handler": {"display_name": "Phạm Thành Luân", "role_label": "Nhân sự / Ban Điều hành", "phone": "0366 060 116"},
+                                "can_appeal": true,
+                                "appeal_count": 0,
+                                "appealed_at": null,
+                                "appeal_reason": null,
+                                "photos": [],
+                                "messages": [
+                                  {
+                                    "message_id": "m-pm-1",
+                                    "sender_kind": "STAFF",
+                                    "sender_display_label": "Nguyễn Văn B · Quản lý dự án",
+                                    "sender_role_label": "Quản lý dự án",
+                                    "sender_phone": "0912 345 678",
+                                    "visibility": "PUBLIC",
+                                    "body": "Đã đối chiếu bảng công ca đêm.",
+                                    "created_at": "2026-12-16T05:30:00Z"
+                                  }
+                                ]
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints/cmp-v2/appeal" && request.method == "POST" -> {
+                        appealedState.set(true)
+                        appealRequests.add(
+                            request.getHeader("Idempotency-Key").orEmpty() to JSONObject(request.body.readUtf8())
+                        )
+                        MockResponse().setResponseCode(201).setBody(
+                            """
+                            {
+                              "ok": true,
+                              "data": {
+                                "idempotent_replay": false,
+                                "complaint": {
+                                  "complaint_id": "cmp-v2",
+                                  "complaint_code": "KN-202612-0077",
+                                  "category": "ATTENDANCE",
+                                  "is_confidential_to_pm": true,
+                                  "routing_tier": "HR_BOD_ONLY",
+                                  "title": "Nguyễn Văn An - Khiếu nại Chấm công",
+                                  "description": "Thiếu 2 công ca đêm tháng 12.",
+                                  "status": "IN_PROGRESS",
+                                  "entry_id": "ep-1",
+                                  "project_id": "chflex",
+                                  "project_name": "CH FLEX",
+                                  "resolution_summary": null,
+                                  "version": 3,
+                                  "created_at": "2026-12-16T05:00:00Z",
+                                  "updated_at": "2026-12-16T07:00:00Z",
+                                  "resolved_at": null,
+                                  "hotline_phone": "0366 060 116",
+                                  "hotline_tel": "0366060116",
+                                  "recipients_summary": "Phòng Nhân sự & Ban Điều hành (Gửi riêng, QLDA không xem được)",
+                                  "project_managers": [],
+                                  "assigned_handler": null,
+                                  "resolved_by_handler": null,
+                                  "can_appeal": false,
+                                  "appeal_count": 1,
+                                  "appealed_at": "2026-12-16T07:00:00Z",
+                                  "appeal_reason": "Bảng công vẫn còn thiếu 2 ngày, mong Ban Giám đốc kiểm tra lại.",
+                                  "photos": [],
+                                  "messages": [
+                                    {
+                                      "message_id": "m-appeal-1",
+                                      "sender_kind": "WORKER",
+                                      "sender_display_label": "Bạn",
+                                      "sender_role_label": "Người lao động",
+                                      "sender_phone": null,
+                                      "visibility": "PUBLIC",
+                                      "body": "[Kháng cáo lên Ban Giám đốc] Bảng công vẫn còn thiếu 2 ngày, mong Ban Giám đốc kiểm tra lại.",
+                                      "created_at": "2026-12-16T07:00:00Z"
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    }
+                    path == "/api/worker/complaints/cmp-final" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "complaint": {
+                                "complaint_id": "cmp-final",
+                                "complaint_code": "KN-202612-0088",
+                                "category": "PAYROLL_ADVANCE",
+                                "is_confidential_to_pm": true,
+                                "routing_tier": "HR_BOD_ONLY",
+                                "title": "Nguyễn Văn An - Khiếu nại Lương & Ứng lương",
+                                "description": "Thiếu phụ cấp ca đêm.",
+                                "status": "RESOLVED",
+                                "entry_id": "ep-1",
+                                "project_id": "chflex",
+                                "project_name": "CH FLEX",
+                                "resolution_summary": "Ban Điều hành đã duyệt bổ sung kỳ lương.",
+                                "version": 4,
+                                "created_at": "2026-12-15T05:00:00Z",
+                                "updated_at": "2026-12-16T08:00:00Z",
+                                "resolved_at": "2026-12-16T08:00:00Z",
+                                "hotline_phone": "0366 060 116",
+                                "hotline_tel": "0366060116",
+                                "project_managers": [],
+                                "assigned_handler": {"display_name": "Phạm Thành Luân", "role_label": "Nhân sự / Ban Điều hành", "phone": "0366 060 116"},
+                                "resolved_by_handler": {"display_name": "Phạm Thành Luân", "role_label": "Nhân sự / Ban Điều hành", "phone": "0366 060 116"},
+                                "can_appeal": false,
+                                "appeal_count": 1,
+                                "appealed_at": "2026-12-16T06:00:00Z",
+                                "appeal_reason": "Đề nghị Ban Giám đốc kiểm tra lại phụ cấp.",
+                                "photos": [],
+                                "messages": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.WORKER_COMPLAINTS
+                )
+            }
+        }
+
+        waitUntilOrFail("complaint_card_cmp-v2") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_card_cmp-v2")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("Đang xử lý: Nguyễn Văn B", useUnmergedTree = true).assertIsDisplayed()
+
+        // Open cmp-v2 -> check recipients, PM call, hotline call, staff message phone, and appeal flow
+        composeTestRule.onNodeWithTag("complaint_card_cmp-v2").performClick()
+        waitUntilOrFail("complaint_detail_recipients_card") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_detail_recipients_card")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_recipient_pm_0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_assigned_handler_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_message_call_m-pm-1").performScrollTo().assertIsDisplayed()
+
+        // Tap official BoD Hotline -> ACTION_DIAL tel:0366060116
+        composeTestRule.onNodeWithTag("complaint_detail_hotline_call_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        val hotlineIntent = Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertNotNull(hotlineIntent)
+        assertEquals(Intent.ACTION_DIAL, hotlineIntent.action)
+        assertEquals("tel:0366060116", hotlineIntent.dataString)
+
+        // Tap PM call chip -> ACTION_DIAL tel:0912345678
+        composeTestRule.onNodeWithTag("complaint_pm_call_0").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        val pmIntent = Shadows.shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertNotNull(pmIntent)
+        assertEquals(Intent.ACTION_DIAL, pmIntent.action)
+        assertEquals("tel:0912345678", pmIntent.dataString)
+
+        // Appeal to BoD -> submit -> hides PM, shows appealed badge & HR/BoD private notice
+        composeTestRule.onNodeWithTag("complaint_appeal_open_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_appeal_reason_input")
+            .performScrollTo()
+            .performTextReplacement("Bảng công vẫn còn thiếu 2 ngày, mong Ban Giám đốc kiểm tra lại.")
+        composeTestRule.onNodeWithTag("complaint_appeal_submit_button").performScrollTo().performClick()
+
+        waitUntilOrFail("complaint_detail_appealed_badge") {
+            appealRequests.size == 1 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_detail_appealed_badge")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(appealRequests[0].first.length >= 16)
+        assertEquals(
+            "Bảng công vẫn còn thiếu 2 ngày, mong Ban Giám đốc kiểm tra lại.",
+            appealRequests[0].second.getString("reason")
+        )
+        composeTestRule.onNodeWithTag("complaint_recipients_private_notice").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_recipient_pm_0").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_appeal_safeguard_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_detail_close_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Open cmp-final (closed after appeal) -> shows final BoD notice with hotline 0366 060 116 and no appeal button
+        composeTestRule.onNodeWithTag("complaint_card_cmp-final").performClick()
+        waitUntilOrFail("complaint_appeal_final_notice") {
+            composeTestRule.onAllNodes(hasTestTag("complaint_appeal_final_notice")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_appeal_open_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_recipients_private_notice").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_recipient_pm_0").assertDoesNotExist()
+    }
 }

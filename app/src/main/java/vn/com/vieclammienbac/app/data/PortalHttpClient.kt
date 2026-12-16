@@ -907,6 +907,8 @@ class PortalHttpClient(
                     "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
                 code == "WORKER_COMPLAINT_CLOSED" ->
                     "Khiếu nại này đã được đóng, không thể gửi thêm phản hồi."
+                code == "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED" ->
+                    "Khiếu nại này không thể gửi lên Ban Giám đốc (chỉ áp dụng 1 lần sau khi đã có kết quả)."
                 code == "WORKER_COMPLAINT_NOT_FOUND" ->
                     "Không tìm thấy khiếu nại hoặc bạn không có quyền truy cập."
                 code == "WORKER_COMPLAINT_FORBIDDEN" ->
