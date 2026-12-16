@@ -194,9 +194,21 @@ enum class WorkerComplaintCategory(val wireValue: String, val labelVi: String) {
     OTHER("OTHER", "Khác");
 
     companion object {
+        val creatableCategories: List<WorkerComplaintCategory> = listOf(
+            ATTENDANCE,
+            PAYROLL_ADVANCE,
+            PROJECT_MANAGER,
+            WORKPLACE_ENVIRONMENT
+        )
+
         fun fromWireOrNull(raw: String?): WorkerComplaintCategory? {
             val norm = raw?.trim()?.uppercase(Locale.ROOT) ?: return null
             return entries.firstOrNull { it.wireValue == norm }
+        }
+
+        fun isCreatableWire(raw: String?): Boolean {
+            val parsed = fromWireOrNull(raw) ?: return false
+            return parsed in creatableCategories
         }
 
         fun labelForWire(raw: String?): String =
@@ -204,9 +216,6 @@ enum class WorkerComplaintCategory(val wireValue: String, val labelVi: String) {
 
         fun forcesConfidentialToPm(categoryWire: String?): Boolean =
             categoryWire?.trim()?.uppercase(Locale.ROOT) == PROJECT_MANAGER.wireValue
-
-        fun effectiveConfidentialToPm(categoryWire: String?, requestedConfidential: Boolean): Boolean =
-            forcesConfidentialToPm(categoryWire) || requestedConfidential
     }
 }
 
@@ -701,20 +710,16 @@ class WorkerPortalService(
 
     suspend fun createComplaint(
         category: String,
-        title: String,
         description: String,
         entryId: String? = null,
-        isConfidentialToPm: Boolean = false,
         photos: List<ComplaintPhotoUpload> = emptyList(),
         idempotencyKey: String = UUID.randomUUID().toString()
     ): WorkerComplaintCreateResult {
         val cleanKey = requireValidIdempotencyKey(idempotencyKey)
         val multipart = buildCreateComplaintMultipartBody(
             category = category,
-            title = title,
             description = description,
             entryId = entryId,
-            isConfidentialToPm = isConfidentialToPm,
             photos = photos,
             idempotencyKey = cleanKey
         )
@@ -807,10 +812,8 @@ class WorkerPortalService(
         private val ALLOWED_COMPLAINT_PHOTO_MIMES = setOf("image/jpeg", "image/png", "image/webp")
         private val SAFE_PATH_SEGMENT_PATTERN = Regex("^[A-Za-z0-9_-]{1,128}$")
         const val EXPIRED_PHOTO_NOTICE = "Ảnh chấm công chỉ hiển thị trong 60 ngày."
-        const val MAX_COMPLAINT_PHOTOS = 3
+        const val MAX_COMPLAINT_PHOTOS = 10
         const val MAX_COMPLAINT_PHOTO_BYTES = 10 * 1024 * 1024
-        const val COMPLAINT_TITLE_MIN_LEN = 3
-        const val COMPLAINT_TITLE_MAX_LEN = 200
         const val COMPLAINT_DESCRIPTION_MIN_LEN = 10
         const val COMPLAINT_DESCRIPTION_MAX_LEN = 4000
         const val COMPLAINT_BODY_MAX_LEN = 4000
@@ -843,29 +846,18 @@ class WorkerPortalService(
 
         fun buildCreateComplaintMultipartBody(
             category: String,
-            title: String,
             description: String,
             entryId: String? = null,
-            isConfidentialToPm: Boolean = false,
             photos: List<ComplaintPhotoUpload> = emptyList(),
             idempotencyKey: String = UUID.randomUUID().toString()
         ): MultipartBody {
             val normalizedCategory = category.trim().uppercase(Locale.ROOT)
-            if (normalizedCategory.isEmpty()) {
+            if (!WorkerComplaintCategory.isCreatableWire(normalizedCategory)) {
                 throw PortalApiException(
                     422,
                     "WORKER_COMPLAINT_INVALID_INPUT",
                     field = "category",
-                    message = "Vui lòng chọn loại khiếu nại."
-                )
-            }
-            val trimmedTitle = title.trim()
-            if (trimmedTitle.length !in COMPLAINT_TITLE_MIN_LEN..COMPLAINT_TITLE_MAX_LEN) {
-                throw PortalApiException(
-                    422,
-                    "WORKER_COMPLAINT_INVALID_INPUT",
-                    field = "title",
-                    message = "Tiêu đề khiếu nại cần từ $COMPLAINT_TITLE_MIN_LEN đến $COMPLAINT_TITLE_MAX_LEN ký tự."
+                    message = "Loại khiếu nại không hợp lệ. Vui lòng chọn một trong 4 nhóm khiếu nại."
                 )
             }
             val trimmedDescription = description.trim()
@@ -874,7 +866,7 @@ class WorkerPortalService(
                     422,
                     "WORKER_COMPLAINT_INVALID_INPUT",
                     field = "description",
-                    message = "Mô tả chi tiết cần từ $COMPLAINT_DESCRIPTION_MIN_LEN đến $COMPLAINT_DESCRIPTION_MAX_LEN ký tự."
+                    message = "Nội dung khiếu nại cần từ $COMPLAINT_DESCRIPTION_MIN_LEN đến $COMPLAINT_DESCRIPTION_MAX_LEN ký tự."
                 )
             }
             if (photos.size > MAX_COMPLAINT_PHOTOS) {
@@ -886,17 +878,11 @@ class WorkerPortalService(
                 )
             }
             val cleanKey = requireValidIdempotencyKey(idempotencyKey)
-            val effectiveConfidential = WorkerComplaintCategory.effectiveConfidentialToPm(
-                normalizedCategory,
-                isConfidentialToPm
-            )
 
             val builder = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("category", normalizedCategory)
-                .addFormDataPart("title", trimmedTitle)
                 .addFormDataPart("description", trimmedDescription)
-                .addFormDataPart("is_confidential_to_pm", effectiveConfidential.toString())
                 .addFormDataPart("idempotency_key", cleanKey)
 
             entryId?.trim()?.takeIf { it.isNotEmpty() }?.let { cleanEntryId ->

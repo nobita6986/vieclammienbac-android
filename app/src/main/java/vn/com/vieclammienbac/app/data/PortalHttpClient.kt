@@ -912,13 +912,13 @@ class PortalHttpClient(
                 code == "WORKER_COMPLAINT_FORBIDDEN" ->
                     "Bạn không có quyền truy cập khiếu nại này."
                 code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS" ->
-                    "Chỉ được đính kèm tối đa 3 ảnh bằng chứng cho mỗi khiếu nại."
+                    "Chỉ được đính kèm tối đa 10 ảnh bằng chứng cho mỗi khiếu nại."
                 code == "WORKER_COMPLAINT_PHOTO_INVALID" || code == "WORKER_COMPLAINT_PHOTO_UNSUPPORTED" ->
                     "Định dạng ảnh bằng chứng không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP."
                 code == "WORKER_COMPLAINT_ENTRY_INVALID" ->
                     "Đợt làm việc đã chọn không hợp lệ hoặc chưa được xác minh."
                 code == "WORKER_COMPLAINT_INVALID_INPUT" ->
-                    "Nội dung khiếu nại chưa hợp lệ. Vui lòng kiểm tra tiêu đề và mô tả."
+                    "Nội dung khiếu nại chưa hợp lệ. Vui lòng kiểm tra loại khiếu nại và nội dung (10–4000 ký tự)."
                 code == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT" ->
                     "Yêu cầu khiếu nại bị trùng khóa phiên với dữ liệu khác. Vui lòng thử lại."
                 code == "WORKER_COMPLAINT_STORAGE_UNAVAILABLE" ->

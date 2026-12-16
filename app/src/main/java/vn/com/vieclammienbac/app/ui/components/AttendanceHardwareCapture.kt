@@ -465,7 +465,7 @@ object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
 
 object ComplaintPhotoPreparer {
     private const val MAX_COPY_BYTES = 40L * 1024L * 1024L
-    private const val TARGET_COMPLAINT_PHOTO_BYTES = 1_500 * 1024
+    private const val TARGET_COMPLAINT_PHOTO_BYTES = 1_200 * 1024
     private const val STALE_TEMP_FILE_AGE_MS = 3_600_000L
 
     fun createTempCameraFile(context: Context): Pair<File, Uri> {

@@ -162,6 +162,7 @@ class WorkerComplaintsAndReferralsContractTest {
         assertEquals("HR_BOD_ONLY", page.items[0].routingTier)
         assertEquals("NEW_FUTURE_CATEGORY", page.items[1].category)
         assertEquals("NEW_FUTURE_CATEGORY", WorkerComplaintCategory.labelForWire(page.items[1].category))
+        assertEquals("Khác", WorkerComplaintCategory.labelForWire("OTHER"))
         assertEquals("WAITING_WORKER_INFO", WorkerComplaintStatusContract.labelVi(page.items[1].status))
         assertEquals(1, page.episodes.size)
         assertEquals("ep-001", page.episodes[0].entryId)
@@ -299,23 +300,52 @@ class WorkerComplaintsAndReferralsContractTest {
     }
 
     @Test
-    fun createComplaintMultipart_enforcesProjectManagerConfidentialLockAndMaxThreePhotos() = runBlocking {
-        // Pure logic check for PROJECT_MANAGER auto-lock
+    fun createComplaintMultipart_enforcesFourCategoriesMaxTenPhotosAndOmitsTitleAndConfidential() = runBlocking {
+        // Only 4 active categories are creatable; OTHER stays read-only for historical records
+        assertEquals(
+            listOf(
+                WorkerComplaintCategory.ATTENDANCE,
+                WorkerComplaintCategory.PAYROLL_ADVANCE,
+                WorkerComplaintCategory.PROJECT_MANAGER,
+                WorkerComplaintCategory.WORKPLACE_ENVIRONMENT
+            ),
+            WorkerComplaintCategory.creatableCategories
+        )
+        assertFalse(WorkerComplaintCategory.isCreatableWire("OTHER"))
+        assertEquals("Khác", WorkerComplaintCategory.labelForWire("OTHER"))
         assertTrue(WorkerComplaintCategory.forcesConfidentialToPm("PROJECT_MANAGER"))
-        assertTrue(WorkerComplaintCategory.effectiveConfidentialToPm("PROJECT_MANAGER", false))
         assertFalse(WorkerComplaintCategory.forcesConfidentialToPm("ATTENDANCE"))
-        assertFalse(WorkerComplaintCategory.effectiveConfidentialToPm("ATTENDANCE", false))
-        assertTrue(WorkerComplaintCategory.effectiveConfidentialToPm("ATTENDANCE", true))
 
         val tinyJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte())
 
-        // 4 photos rejected locally
+        // Category OTHER rejected locally for new complaint creation
+        try {
+            WorkerPortalService.buildCreateComplaintMultipartBody(
+                category = "OTHER",
+                description = "Nội dung chi tiết tối thiểu mười ký tự.",
+                idempotencyKey = "idemp_complaint_other_cat_01"
+            )
+            fail("Expected WORKER_COMPLAINT_INVALID_INPUT for OTHER category")
+        } catch (e: PortalApiException) {
+            assertEquals("WORKER_COMPLAINT_INVALID_INPUT", e.backendCode)
+            assertEquals("category", e.field)
+        }
+
+        // 10 photos accepted locally
+        val tenPhotosBody = WorkerPortalService.buildCreateComplaintMultipartBody(
+            category = "ATTENDANCE",
+            description = "Nội dung chi tiết tối thiểu mười ký tự với 10 ảnh.",
+            photos = List(10) { ComplaintPhotoUpload("p${it + 1}.jpg", "image/jpeg", tinyJpeg) },
+            idempotencyKey = "idemp_complaint_ten_ok_0001"
+        )
+        assertEquals(13, tenPhotosBody.parts.size) // category, description, idempotency_key + 10 photos
+
+        // 11 photos rejected locally
         try {
             WorkerPortalService.buildCreateComplaintMultipartBody(
                 category = "ATTENDANCE",
-                title = "Khiếu nại quá 3 ảnh",
                 description = "Nội dung chi tiết tối thiểu mười ký tự.",
-                photos = List(4) { ComplaintPhotoUpload("p$it.jpg", "image/jpeg", tinyJpeg) },
+                photos = List(11) { ComplaintPhotoUpload("p$it.jpg", "image/jpeg", tinyJpeg) },
                 idempotencyKey = "idemp_complaint_too_many_01"
             )
             fail("Expected WORKER_COMPLAINT_TOO_MANY_PHOTOS")
@@ -326,8 +356,7 @@ class WorkerComplaintsAndReferralsContractTest {
         // Unsupported mime rejected locally
         try {
             WorkerPortalService.buildCreateComplaintMultipartBody(
-                category = "OTHER",
-                title = "Khiếu nại file sai",
+                category = "ATTENDANCE",
                 description = "Nội dung chi tiết tối thiểu mười ký tự.",
                 photos = listOf(ComplaintPhotoUpload("doc.pdf", "application/pdf", tinyJpeg)),
                 idempotencyKey = "idemp_complaint_bad_mime_01"
@@ -340,8 +369,7 @@ class WorkerComplaintsAndReferralsContractTest {
         // Photo > 10 MB rejected locally
         try {
             WorkerPortalService.buildCreateComplaintMultipartBody(
-                category = "OTHER",
-                title = "Khiếu nại file lớn",
+                category = "PAYROLL_ADVANCE",
                 description = "Nội dung chi tiết tối thiểu mười ký tự.",
                 photos = listOf(ComplaintPhotoUpload("huge.jpg", "image/jpeg", ByteArray(10 * 1024 * 1024 + 1))),
                 idempotencyKey = "idemp_complaint_too_big_01"
@@ -351,7 +379,7 @@ class WorkerComplaintsAndReferralsContractTest {
             assertEquals("WORKER_COMPLAINT_PHOTO_TOO_LARGE", e.backendCode)
         }
 
-        // MockWebServer check: PROJECT_MANAGER with isConfidentialToPm=false MUST send is_confidential_to_pm=true + 2 photos + Idempotency-Key header
+        // MockWebServer check: wire multipart omits title & is_confidential_to_pm; server auto-generates title & routing
         val server = startServer()
         server.enqueue(
             MockResponse()
@@ -366,7 +394,7 @@ class WorkerComplaintsAndReferralsContractTest {
                         "category": "PROJECT_MANAGER",
                         "is_confidential_to_pm": true,
                         "routing_tier": "HR_BOD_ONLY",
-                        "title": "Phản ánh QLDA",
+                        "title": "Nguyễn Văn A - Khiếu nại Quản lý dự án",
                         "description": "Chi tiết phản ánh về quản lý dự án cần HR xử lý.",
                         "status": "OPEN",
                         "entry_id": "ep-99",
@@ -391,10 +419,8 @@ class WorkerComplaintsAndReferralsContractTest {
 
         val result = service.createComplaint(
             category = "PROJECT_MANAGER",
-            title = "Phản ánh QLDA",
             description = "Chi tiết phản ánh về quản lý dự án cần HR xử lý.",
             entryId = "ep-99",
-            isConfidentialToPm = false, // MUST be coerced to true
             photos = listOf(
                 ComplaintPhotoUpload("img1.jpg", "image/jpeg", tinyJpeg),
                 ComplaintPhotoUpload("img2.png", "image/png", tinyJpeg)
@@ -402,6 +428,7 @@ class WorkerComplaintsAndReferralsContractTest {
             idempotencyKey = key
         )
         assertEquals("KN-202612-0009", result.complaint.complaintCode)
+        assertEquals("Nguyễn Văn A - Khiếu nại Quản lý dự án", result.complaint.title)
         assertTrue(result.complaint.isConfidentialToPm)
 
         val req = server.takeRequest()
@@ -411,9 +438,11 @@ class WorkerComplaintsAndReferralsContractTest {
         val rawBody = req.body.readUtf8()
         assertTrue(rawBody.contains("name=\"category\""))
         assertTrue(rawBody.contains("PROJECT_MANAGER"))
-        assertTrue(
-            "Expected is_confidential_to_pm=true in multipart body: $rawBody",
-            Regex("""name="is_confidential_to_pm"(?:\r?\n[^\r\n]+)*\r?\n\r?\ntrue\r?\n""").containsMatchIn(rawBody)
+        assertTrue(rawBody.contains("name=\"description\""))
+        assertFalse("Wire body must NOT send title: $rawBody", rawBody.contains("name=\"title\""))
+        assertFalse(
+            "Wire body must NOT send is_confidential_to_pm: $rawBody",
+            rawBody.contains("name=\"is_confidential_to_pm\"")
         )
         assertTrue(rawBody.contains("name=\"entry_id\""))
         assertTrue(rawBody.contains("ep-99"))
@@ -574,7 +603,7 @@ class WorkerComplaintsAndReferralsContractTest {
     fun errorMapping_mapsAllComplaintAndReferralCodesToVietnamese() {
         val cases = listOf(
             409 to "WORKER_COMPLAINT_CLOSED" to "đã được đóng",
-            400 to "WORKER_COMPLAINT_TOO_MANY_PHOTOS" to "tối đa 3 ảnh",
+            400 to "WORKER_COMPLAINT_TOO_MANY_PHOTOS" to "tối đa 10 ảnh",
             413 to "WORKER_COMPLAINT_PHOTO_TOO_LARGE" to "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB",
             413 to "REQUEST_BODY_TOO_LARGE" to "Dữ liệu tải lên vượt quá dung lượng cho phép",
             422 to "WORKER_COMPLAINT_ENTRY_INVALID" to "Đợt làm việc",
@@ -811,12 +840,14 @@ class WorkerComplaintsAndReferralsContractTest {
 
         val photoA = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
         val photoB = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 4))
-        val fp1 = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoA))
-        val fpSame = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoA))
-        val fpEditedTitle = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title 2", "Description 12345", listOf(photoA))
-        val fpEditedPhoto = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoB))
+        val fp1 = computeComplaintDraftFingerprint("ATTENDANCE", "Description 12345", "ep-1", listOf(photoA))
+        val fpSame = computeComplaintDraftFingerprint("ATTENDANCE", "Description 12345", "ep-1", listOf(photoA))
+        val fpEditedDesc = computeComplaintDraftFingerprint("ATTENDANCE", "Description 67890", "ep-1", listOf(photoA))
+        val fpEditedCat = computeComplaintDraftFingerprint("PROJECT_MANAGER", "Description 12345", "ep-1", listOf(photoA))
+        val fpEditedPhoto = computeComplaintDraftFingerprint("ATTENDANCE", "Description 12345", "ep-1", listOf(photoB))
         assertEquals(fp1, fpSame)
-        assertFalse(fp1 == fpEditedTitle)
+        assertFalse(fp1 == fpEditedDesc)
+        assertFalse(fp1 == fpEditedCat)
         assertFalse(fp1 == fpEditedPhoto)
     }
 }

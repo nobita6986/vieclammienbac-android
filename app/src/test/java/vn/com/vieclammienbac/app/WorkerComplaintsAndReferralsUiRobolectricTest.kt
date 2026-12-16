@@ -4,8 +4,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -28,6 +26,7 @@ import okio.Buffer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -267,7 +266,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                                 "category": "PROJECT_MANAGER",
                                 "is_confidential_to_pm": true,
                                 "routing_tier": "HR_BOD_ONLY",
-                                "title": "Phản ánh điều phối ca",
+                                "title": "Nguyễn Văn An - Khiếu nại Quản lý dự án",
                                 "description": "Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.",
                                 "status": "OPEN",
                                 "entry_id": "ep-1",
@@ -305,7 +304,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                                 "category": "PROJECT_MANAGER",
                                 "is_confidential_to_pm": true,
                                 "routing_tier": "HR_BOD_ONLY",
-                                "title": "Phản ánh điều phối ca",
+                                "title": "Nguyễn Văn An - Khiếu nại Quản lý dự án",
                                 "description": "Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.",
                                 "status": "OPEN",
                                 "entry_id": "ep-1",
@@ -422,28 +421,38 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithTag("complaint_detail_close_button").performClick()
         composeTestRule.waitForIdle()
 
-        // Create new complaint with PROJECT_MANAGER -> confidential switch locked ON!
+        // Create new complaint: exact 4 categories (no OTHER), no confidential switch, no title input, up to 10 photos
         composeTestRule.onNodeWithTag("worker_complaints_create_button").performClick()
         waitUntilOrFail("create_complaint_dialog") {
             composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_PAYROLL_ADVANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_WORKPLACE_ENVIRONMENT").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_OTHER").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_title_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertDoesNotExist()
+
+        // Selecting PROJECT_MANAGER reveals read-only HR/BoD notice (still no switch)
         composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertIsOn()
-        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
         composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertIsDisplayed()
 
-        // Add 3 photos -> hits max 3 and hides picker -> remove 1 -> 2 photos
-        repeat(3) {
+        // Add 10 photos -> hits max 10 and hides picker -> remove 1 -> 9 photos and picker reappears
+        repeat(10) {
             composeTestRule.onNodeWithTag("complaint_pick_photo_button").performScrollTo().performClick()
             composeTestRule.waitForIdle()
         }
+        composeTestRule.onNodeWithText("Ảnh bằng chứng (10/10)", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithTag("complaint_pick_photo_button").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("complaint_photo_remove_2").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("complaint_photo_remove_9").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("complaint_pick_photo_button").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ảnh bằng chứng (9/10)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_pick_photo_button").performScrollTo().assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("complaint_title_input").performScrollTo().performTextReplacement("Phản ánh điều phối ca")
         composeTestRule.onNodeWithTag("complaint_description_input")
             .performScrollTo()
             .performTextReplacement("Nội dung phản ánh QLDA cần chuyển thẳng HR xử lý.")
@@ -454,9 +463,17 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                 photoFetched.get()
         }
         assertEquals(1, createdBodies.size)
-        assertTrue(createdBodies[0].contains("PROJECT_MANAGER"))
-        assertTrue(createdBodies[0].contains("test_photo_1.jpg"))
-        assertTrue(createdBodies[0].contains("test_photo_2.jpg"))
+        val wireBody = createdBodies[0]
+        assertTrue(wireBody.contains("PROJECT_MANAGER"))
+        assertFalse("Wire body must not contain title", wireBody.contains("name=\"title\""))
+        assertFalse(
+            "Wire body must not contain is_confidential_to_pm",
+            wireBody.contains("name=\"is_confidential_to_pm\"")
+        )
+        for (i in 1..9) {
+            assertTrue("Expected test_photo_$i.jpg in multipart body", wireBody.contains("test_photo_$i.jpg"))
+        }
+        composeTestRule.onNodeWithText("Nguyễn Văn An - Khiếu nại Quản lý dự án", useUnmergedTree = true).assertIsDisplayed()
 
         // Reply on open complaint
         composeTestRule.onNodeWithTag("complaint_reply_input")
@@ -873,7 +890,6 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
             composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
         }
 
-        composeTestRule.onNodeWithTag("complaint_title_input").performScrollTo().performTextReplacement("Thiếu công ca đêm")
         composeTestRule.onNodeWithTag("complaint_description_input")
             .performScrollTo()
             .performTextReplacement("Chi tiết thiếu công ca đêm cần kiểm tra lại.")

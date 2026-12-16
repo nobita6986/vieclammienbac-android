@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -55,7 +56,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -142,16 +142,14 @@ internal fun decodeSampledImageBitmap(bytes: ByteArray, maxDimPx: Int): ImageBit
 
 internal fun computeComplaintDraftFingerprint(
     categoryWire: String,
-    entryId: String?,
-    effectiveConfidential: Boolean,
-    title: String,
     description: String,
+    entryId: String?,
     photos: List<ComplaintPhotoUpload>
 ): String {
     val photosSig = photos.joinToString(",") {
         "${it.fileName}:${it.mimeType}:${it.bytes.size}:${it.bytes.contentHashCode()}"
     }
-    return "$categoryWire|${entryId.orEmpty()}|$effectiveConfidential|$title|$description|$photosSig"
+    return "$categoryWire|${entryId.orEmpty()}|$description|$photosSig"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -736,15 +734,13 @@ private fun CreateComplaintDialog(
 
     var selectedCategoryWire by rememberSaveable { mutableStateOf(WorkerComplaintCategory.ATTENDANCE.wireValue) }
     val selectedCategory = WorkerComplaintCategory.fromWireOrNull(selectedCategoryWire)
+        ?.takeIf { it in WorkerComplaintCategory.creatableCategories }
         ?: WorkerComplaintCategory.ATTENDANCE
     var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var userConfidential by rememberSaveable { mutableStateOf(false) }
-    var titleInput by rememberSaveable { mutableStateOf("") }
     var descriptionInput by rememberSaveable { mutableStateOf("") }
     var photos by remember { mutableStateOf<List<ComplaintPhotoUpload>>(emptyList()) }
     var photoBusy by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
-    var titleError by remember { mutableStateOf<String?>(null) }
     var descriptionError by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
@@ -752,14 +748,10 @@ private fun CreateComplaintDialog(
     var lastFormFingerprint by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val lockedByPm = WorkerComplaintCategory.forcesConfidentialToPm(selectedCategory.wireValue)
-    val effectiveConfidential = WorkerComplaintCategory.effectiveConfidentialToPm(
-        selectedCategory.wireValue,
-        userConfidential
-    )
+    val isProjectManager = WorkerComplaintCategory.forcesConfidentialToPm(selectedCategory.wireValue)
 
     val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetMultipleContents()
+        contract = ActivityResultContracts.PickMultipleVisualMedia(WorkerPortalService.MAX_COMPLAINT_PHOTOS)
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val remaining = (WorkerPortalService.MAX_COMPLAINT_PHOTOS - photos.size).coerceAtLeast(0)
@@ -860,26 +852,19 @@ private fun CreateComplaintDialog(
 
     val submitComplaint: () -> Unit = submit@{
         if (submitting || photoBusy) return@submit
-        titleError = null
         descriptionError = null
         serverError = null
 
-        val trimmedTitle = titleInput.trim()
         val trimmedDesc = descriptionInput.trim()
-        if (trimmedTitle.length !in WorkerPortalService.COMPLAINT_TITLE_MIN_LEN..WorkerPortalService.COMPLAINT_TITLE_MAX_LEN) {
-            titleError = "Tiêu đề cần từ ${WorkerPortalService.COMPLAINT_TITLE_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_TITLE_MAX_LEN} ký tự."
-        }
         if (trimmedDesc.length !in WorkerPortalService.COMPLAINT_DESCRIPTION_MIN_LEN..WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN) {
-            descriptionError = "Mô tả chi tiết cần từ ${WorkerPortalService.COMPLAINT_DESCRIPTION_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN} ký tự."
+            descriptionError = "Nội dung khiếu nại cần từ ${WorkerPortalService.COMPLAINT_DESCRIPTION_MIN_LEN} đến ${WorkerPortalService.COMPLAINT_DESCRIPTION_MAX_LEN} ký tự."
+            return@submit
         }
-        if (titleError != null || descriptionError != null) return@submit
 
         val fingerprint = computeComplaintDraftFingerprint(
             categoryWire = selectedCategory.wireValue,
-            entryId = selectedEntryId,
-            effectiveConfidential = effectiveConfidential,
-            title = trimmedTitle,
             description = trimmedDesc,
+            entryId = selectedEntryId,
             photos = photos
         )
         if (lastFormFingerprint != null && lastFormFingerprint != fingerprint) {
@@ -893,10 +878,8 @@ private fun CreateComplaintDialog(
             try {
                 val created = workerService.createComplaint(
                     category = selectedCategory.wireValue,
-                    title = trimmedTitle,
                     description = trimmedDesc,
                     entryId = selectedEntryId,
-                    isConfidentialToPm = effectiveConfidential,
                     photos = photos,
                     idempotencyKey = requestKey
                 )
@@ -974,7 +957,7 @@ private fun CreateComplaintDialog(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            WorkerComplaintCategory.entries.forEach { cat ->
+            WorkerComplaintCategory.creatableCategories.forEach { cat ->
                 VlmbCompactFilterChip(
                     label = cat.labelVi,
                     selected = selectedCategory == cat,
@@ -1022,99 +1005,35 @@ private fun CreateComplaintDialog(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-            color = if (effectiveConfidential) SemanticColors.WarningBg else SemanticColors.SurfaceSubtle,
-            border = BorderStroke(
-                1.dp,
-                if (effectiveConfidential) SemanticColors.WarningBorder else SemanticColors.SurfaceBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+        if (isProjectManager) {
+            Surface(
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                color = SemanticColors.WarningBg,
+                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("complaint_pm_confidential_lock_notice")
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (effectiveConfidential) Icons.Default.Shield else Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Bảo mật với QLDA (chỉ HR/BoD xem)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextPrimary
-                            )
-                            Text(
-                                text = if (lockedByPm) {
-                                    "Tự động bật & khóa với khiếu nại Quản lý dự án"
-                                } else {
-                                    "Bật nếu bạn không muốn QLDA dự án nhìn thấy"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (effectiveConfidential) SemanticColors.WarningText else SemanticColors.TextSecondary
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = effectiveConfidential,
-                        onCheckedChange = { checked ->
-                            if (!lockedByPm && !submitting) {
-                                userConfidential = checked
-                            }
-                        },
-                        enabled = !lockedByPm && !submitting,
-                        modifier = Modifier.testTag("complaint_confidential_switch")
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        tint = SemanticColors.WarningText,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-                if (lockedByPm) {
                     Text(
-                        text = "Khiếu nại về Quản lý dự án luôn được chuyển thẳng HR/Ban Giám đốc và ẩn tuyệt đối với QLDA dự án đó.",
+                        text = "Khiếu nại Quản lý dự án sẽ được gửi bảo mật trực tiếp tới HR & Ban Điều hành.",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = SemanticColors.WarningText,
-                        modifier = Modifier.testTag("complaint_pm_confidential_lock_notice")
+                        color = SemanticColors.WarningText
                     )
                 }
             }
         }
-
-        OutlinedTextField(
-            value = titleInput,
-            onValueChange = { updated ->
-                titleInput = updated.take(WorkerPortalService.COMPLAINT_TITLE_MAX_LEN)
-                titleError = null
-                serverError = null
-            },
-            label = { Text("Tiêu đề (3–200 ký tự)") },
-            placeholder = { Text("VD: Thiếu công ca đêm ngày 12/12") },
-            isError = titleError != null,
-            supportingText = {
-                Text(
-                    text = titleError ?: "${titleInput.trim().length}/${WorkerPortalService.COMPLAINT_TITLE_MAX_LEN}",
-                    style = MaterialTheme.typography.labelSmall.tabularNums()
-                )
-            },
-            singleLine = true,
-            enabled = !submitting,
-            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("complaint_title_input")
-        )
 
         OutlinedTextField(
             value = descriptionInput,
@@ -1123,8 +1042,8 @@ private fun CreateComplaintDialog(
                 descriptionError = null
                 serverError = null
             },
-            label = { Text("Mô tả chi tiết (10–4000 ký tự)") },
-            placeholder = { Text("Nêu rõ thời gian, sự việc, bộ phận liên quan để HR hỗ trợ nhanh nhất…") },
+            label = { Text("Nội dung khiếu nại *") },
+            placeholder = { Text("Nêu rõ thời gian, sự việc, bộ phận liên quan để HR hỗ trợ nhanh nhất (10–4000 ký tự)…") },
             isError = descriptionError != null,
             supportingText = {
                 Text(
@@ -1132,8 +1051,8 @@ private fun CreateComplaintDialog(
                     style = MaterialTheme.typography.labelSmall.tabularNums()
                 )
             },
-            minLines = 3,
-            maxLines = 6,
+            minLines = 4,
+            maxLines = 8,
             enabled = !submitting,
             shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
             modifier = Modifier
@@ -1159,7 +1078,7 @@ private fun CreateComplaintDialog(
                 }
             }
             Text(
-                text = "Tùy chọn, tối đa 3 ảnh (tự động nén gọn <= 10 MB/ảnh).",
+                text = "Tùy chọn, tối đa ${WorkerPortalService.MAX_COMPLAINT_PHOTOS} ảnh (tự động nén gọn <= 10 MB/ảnh).",
                 style = MaterialTheme.typography.bodySmall,
                 color = SemanticColors.TextMuted
             )
@@ -1175,7 +1094,11 @@ private fun CreateComplaintDialog(
                                     )
                                 }
                             } else {
-                                galleryLauncher.launch("image/*")
+                                galleryLauncher.launch(
+                                    PickVisualMediaRequest.Builder()
+                                        .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        .build()
+                                )
                             }
                         },
                         enabled = !submitting && !photoBusy,
@@ -1214,11 +1137,10 @@ private fun CreateComplaintDialog(
             }
 
             if (photos.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     photos.forEachIndexed { idx, photo ->
                         key("${photo.fileName}_${photo.bytes.contentHashCode()}_$idx") {
@@ -1281,7 +1203,7 @@ private fun ComplaintDraftPhotoThumb(
 
     Box(
         modifier = Modifier
-            .size(84.dp)
+            .size(76.dp)
             .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
             .background(SemanticColors.SurfaceSubtle)
             .border(1.dp, SemanticColors.SurfaceBorder, RoundedCornerShape(VlmbDesignTokens.RadiusMD))
@@ -1304,6 +1226,21 @@ private fun ComplaintDraftPhotoThumb(
                 Icon(Icons.Default.Image, contentDescription = null, tint = SemanticColors.TextMuted)
                 Text("${sizeKb} KB", style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextMuted)
             }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.6f),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(4.dp)
+        ) {
+            Text(
+                text = "${index + 1}",
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+            )
         }
 
         Surface(
@@ -1603,24 +1540,25 @@ private fun ComplaintDetailDialog(
                         fontWeight = FontWeight.Bold,
                         color = SemanticColors.TextPrimary
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item.photos.forEach { photo ->
-                            AuthenticatedComplaintPhotoThumb(
-                                complaintId = item.complaintId,
-                                photo = photo,
-                                cachedBytes = photoBytesMap[photo.photoId],
-                                workerService = workerService,
-                                onBytesLoaded = { bytes ->
-                                    photoBytesMap = photoBytesMap + (photo.photoId to bytes)
-                                },
-                                onSessionExpired = onSessionExpired,
-                                onClick = { viewerPhoto = photo }
-                            )
+                            key(photo.photoId) {
+                                AuthenticatedComplaintPhotoThumb(
+                                    complaintId = item.complaintId,
+                                    photo = photo,
+                                    cachedBytes = photoBytesMap[photo.photoId],
+                                    workerService = workerService,
+                                    onBytesLoaded = { bytes ->
+                                        photoBytesMap = photoBytesMap + (photo.photoId to bytes)
+                                    },
+                                    onSessionExpired = onSessionExpired,
+                                    onClick = { viewerPhoto = photo }
+                                )
+                            }
                         }
                     }
                 }
@@ -1790,7 +1728,7 @@ private fun AuthenticatedComplaintPhotoThumb(
 
     Box(
         modifier = Modifier
-            .size(88.dp)
+            .size(78.dp)
             .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
             .background(SemanticColors.SurfaceSubtle)
             .border(1.dp, SemanticColors.SurfaceBorder, RoundedCornerShape(VlmbDesignTokens.RadiusMD))

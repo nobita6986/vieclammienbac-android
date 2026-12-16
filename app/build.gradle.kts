@@ -30,8 +30,8 @@ android {
     applicationId = "vn.com.vieclammienbac.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 19
-    versionName = "1.0.1.16122026"
+    versionCode = 20
+    versionName = "1.0.2.16122026"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
