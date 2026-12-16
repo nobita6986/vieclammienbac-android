@@ -462,3 +462,74 @@ object DefaultAttendancePhotoPreparer : AttendancePhotoPreparer {
         return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     }
 }
+
+object ComplaintPhotoPreparer {
+    private const val MAX_COPY_BYTES = 40L * 1024L * 1024L
+    private const val TARGET_COMPLAINT_PHOTO_BYTES = 1_200 * 1024
+    private const val STALE_TEMP_FILE_AGE_MS = 3_600_000L
+
+    fun createTempCameraFile(context: Context): Pair<File, Uri> {
+        val dir = File(context.cacheDir, "complaint_photos").apply { mkdirs() }
+        pruneStaleTempFiles(dir)
+        val file = File(dir, "complaint_cam_${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        return file to uri
+    }
+
+    suspend fun prepareFromCameraFile(file: File): Result<ByteArray> = withContext(Dispatchers.IO) {
+        DefaultAttendancePhotoPreparer.compressJpegInternal(file, TARGET_COMPLAINT_PHOTO_BYTES)
+    }
+
+    suspend fun prepareFromContentUri(context: Context, uri: Uri): Result<ByteArray> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.cacheDir, "complaint_photos").apply { mkdirs() }
+                pruneStaleTempFiles(dir)
+                val tempFile = File(dir, "complaint_pick_${System.nanoTime()}.img")
+                try {
+                    val copied = copyUriBounded(context, uri, tempFile)
+                    require(copied > 0L) { "Không đọc được dữ liệu ảnh đã chọn." }
+                    DefaultAttendancePhotoPreparer.compressJpegInternal(
+                        tempFile,
+                        TARGET_COMPLAINT_PHOTO_BYTES
+                    ).getOrThrow()
+                } finally {
+                    runCatching { tempFile.delete() }
+                }
+            }
+        }
+
+    private fun copyUriBounded(context: Context, uri: Uri, dest: File): Long {
+        val input = context.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("Không thể mở ảnh đã chọn.")
+        var total = 0L
+        input.use { stream ->
+            dest.outputStream().use { out ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_COPY_BYTES) {
+                        throw IllegalArgumentException("Ảnh quá lớn (vượt quá 40 MB). Vui lòng chọn ảnh nhỏ hơn.")
+                    }
+                    out.write(buf, 0, read)
+                }
+            }
+        }
+        return total
+    }
+
+    private fun pruneStaleTempFiles(dir: File) {
+        val now = System.currentTimeMillis()
+        dir.listFiles()?.forEach { stale ->
+            if (stale.isFile && now - stale.lastModified() > STALE_TEMP_FILE_AGE_MS) {
+                runCatching { stale.delete() }
+            }
+        }
+    }
+}

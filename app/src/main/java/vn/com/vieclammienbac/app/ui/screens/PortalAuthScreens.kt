@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Feedback
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -579,7 +581,9 @@ fun PortalAccountMenuDialog(
                 AccountMenuShortcut(PortalAppTab.WORKER_PROFILE, "Hồ sơ của tôi", Icons.Default.Badge, "menu_worker_profile"),
                 AccountMenuShortcut(PortalAppTab.WORKER_ATTENDANCE, "Chấm công", Icons.Default.EventAvailable, "menu_worker_attendance"),
                 AccountMenuShortcut(PortalAppTab.WORKER_EPISODES, "Lịch sử làm việc", Icons.Default.History, "menu_worker_history"),
-                AccountMenuShortcut(PortalAppTab.WORKER_PAYROLL, "Bảng lương & Ứng lương", Icons.Default.AccountBalanceWallet, "menu_worker_payroll")
+                AccountMenuShortcut(PortalAppTab.WORKER_PAYROLL, "Bảng lương & Ứng lương", Icons.Default.AccountBalanceWallet, "menu_worker_payroll"),
+                AccountMenuShortcut(PortalAppTab.WORKER_REFERRALS, "Giới thiệu bạn bè", Icons.Default.GroupAdd, "menu_worker_referrals"),
+                AccountMenuShortcut(PortalAppTab.WORKER_COMPLAINTS, "Khiếu nại của tôi", Icons.Default.Feedback, "menu_worker_complaints")
             )
             actor.isVendor -> listOf(
                 AccountMenuShortcut(PortalAppTab.PARTNER_RECRUITMENT, "Tuyển dụng của tôi", Icons.Default.Analytics, "menu_vendor_recruitment"),

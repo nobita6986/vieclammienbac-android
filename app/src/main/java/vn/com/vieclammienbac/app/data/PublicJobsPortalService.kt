@@ -240,6 +240,10 @@ data class HrpCompanyProfile(
 )
 
 object HrpCompanyProfileData {
+    const val BOD_HOTLINE_DISPLAY = "0366 060 116"
+    const val BOD_HOTLINE_DIGITS = "0366060116"
+    const val BOD_HOTLINE_TEL = "tel:0366060116"
+
     val profile = HrpCompanyProfile(
         legalName = "CÔNG TY TNHH HRP VIỆT NAM",
         englishName = "HRP VIET NAM COMPANY LIMITED",
@@ -254,9 +258,9 @@ object HrpCompanyProfileData {
                 telUri = "tel:02112216999"
             ),
             HrpCompanyHotline(
-                display = "0366 060 116",
-                digits = "0366060116",
-                telUri = "tel:0366060116"
+                display = BOD_HOTLINE_DISPLAY,
+                digits = BOD_HOTLINE_DIGITS,
+                telUri = BOD_HOTLINE_TEL
             )
         ),
         email = "nhanluchrp@gmail.com",
@@ -342,6 +346,7 @@ object PublicJobsContract {
 
     private val SLUG_PATTERN = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
     private val IDEMPOTENCY_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{16,128}$")
+    private val REFERRAL_CODE_CAPTURE_PATTERN = Regex("^GT-[A-Z0-9]{4,24}$")
     private val CONTROL_CHAR_PATTERN = Regex("[\\x00-\\x1F\\x7F]")
     private val MULTI_SPACE_PATTERN = Regex(" {2,}")
     private val PHONE_SEPARATORS_PATTERN = Regex("[\\s.-]+")
@@ -542,10 +547,27 @@ object PublicJobsContract {
 
     fun newIdempotencyKey(): String = UUID.randomUUID().toString()
 
+    fun normalizeReferralCode(raw: String?): String? {
+        val clean = raw?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+        return clean.takeIf { REFERRAL_CODE_CAPTURE_PATTERN.matches(it) }
+    }
+
+    fun buildReferralJobShareUrl(
+        shareBaseUrl: String,
+        publicSlug: String,
+        referralCode: String
+    ): String {
+        val cleanBase = shareBaseUrl.trim().trimEnd('/').ifEmpty { HrpCompanyProfileData.profile.website }
+        val cleanSlug = publicSlug.trim().trimStart('/')
+        val cleanCode = referralCode.trim().uppercase(Locale.ROOT)
+        return "$cleanBase/viec-lam/$cleanSlug?ref=$cleanCode"
+    }
+
     fun buildQuickApplyPayload(
         applicantName: String,
         applicantPhone: String,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = null
     ): JSONObject {
         val normalizedName = normalizeApplicantName(applicantName)
             ?: throw PublicJobsApiException(
@@ -568,16 +590,24 @@ object PublicJobsContract {
                 message = "Mã phiên gửi đơn ứng tuyển không hợp lệ. Vui lòng thử lại."
             )
         }
+        val cleanRefCode = refCode
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !CONTROL_CHAR_PATTERN.containsMatchIn(it) }
+            ?.uppercase(Locale.ROOT)
         return JSONObject().apply {
             put("applicant_name", normalizedName)
             put("applicant_phone", normalizedPhone)
             put("idempotency_key", idempotencyKey)
+            if (cleanRefCode != null) {
+                put("ref_code", cleanRefCode)
+            }
         }
     }
 
     fun buildWorkerProfileApplyPayload(
         supplementalPhone: String? = null,
-        idempotencyKey: String
+        idempotencyKey: String,
+        refCode: String? = null
     ): JSONObject {
         if (!isValidIdempotencyKey(idempotencyKey)) {
             throw PublicJobsApiException(
@@ -597,12 +627,19 @@ object PublicJobsContract {
         } else {
             null
         }
+        val cleanRefCode = refCode
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && !CONTROL_CHAR_PATTERN.containsMatchIn(it) }
+            ?.uppercase(Locale.ROOT)
         return JSONObject().apply {
             put("use_worker_profile", true)
             if (normalizedPhone != null) {
                 put("applicant_phone", normalizedPhone)
             }
             put("idempotency_key", idempotencyKey)
+            if (cleanRefCode != null) {
+                put("ref_code", cleanRefCode)
+            }
         }
     }
 
@@ -1244,13 +1281,15 @@ class PublicJobsPortalService(
         slug: String,
         applicantName: String,
         applicantPhone: String,
-        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
+        refCode: String? = null
     ): QuickApplySubmitResult {
         val path = PublicJobsContract.buildApplyPath(slug)
         val payload = PublicJobsContract.buildQuickApplyPayload(
             applicantName = applicantName,
             applicantPhone = applicantPhone,
-            idempotencyKey = idempotencyKey
+            idempotencyKey = idempotencyKey,
+            refCode = refCode
         )
         return executeApply(path, payload, idempotencyKey)
     }
@@ -1258,12 +1297,14 @@ class PublicJobsPortalService(
     suspend fun submitWorkerProfileQuickApply(
         slug: String,
         supplementalPhone: String? = null,
-        idempotencyKey: String = PublicJobsContract.newIdempotencyKey()
+        idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
+        refCode: String? = null
     ): QuickApplySubmitResult {
         val path = PublicJobsContract.buildApplyPath(slug)
         val payload = PublicJobsContract.buildWorkerProfileApplyPayload(
             supplementalPhone = supplementalPhone,
-            idempotencyKey = idempotencyKey
+            idempotencyKey = idempotencyKey,
+            refCode = refCode
         )
         return executeApply(path, payload, idempotencyKey)
     }

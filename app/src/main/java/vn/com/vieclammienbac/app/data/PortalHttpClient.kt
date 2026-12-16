@@ -521,12 +521,15 @@ class PortalHttpClient(
     suspend fun postMultipart(
         path: String,
         multipartBody: RequestBody,
-        step: String = "punch_upload"
+        step: String = "punch_upload",
+        extraHeaders: Map<String, String> = emptyMap()
     ): JSONObject {
-        val request = Request.Builder()
+        val builder = Request.Builder()
             .url(resolveUrl(path))
             .header("Accept", "application/json")
             .header("Origin", origin)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        val request = builder
             .post(multipartBody)
             .build()
         return executeJson(
@@ -890,6 +893,10 @@ class PortalHttpClient(
                     "Dữ liệu ảnh chấm công bị lỗi khi truyền tải. Vui lòng chụp lại ảnh."
                 code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" ->
                     "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
+                code == "WORKER_COMPLAINT_PHOTO_TOO_LARGE" ->
+                    "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB. Vui lòng chọn ảnh nhỏ hơn."
+                code == "REQUEST_BODY_TOO_LARGE" ->
+                    "Dữ liệu tải lên vượt quá dung lượng cho phép. Vui lòng giảm kích thước ảnh và thử lại."
                 statusCode == 413 ->
                     "Ảnh chụp chấm công vượt quá dung lượng cho phép. Vui lòng chụp lại ảnh."
                 code == "WORKER_ATTENDANCE_INVALID" ->
@@ -898,6 +905,34 @@ class PortalHttpClient(
                     "Máy chủ chưa xác nhận được kết quả ghi nhận. Vui lòng bấm Gửi lại để tránh trùng ca."
                 code == "WORKER_ATTENDANCE_STORAGE_UNAVAILABLE" || code == "WORKER_ATTENDANCE_UNAVAILABLE" ->
                     "Hệ thống chấm công đang tạm thời gián đoạn. Vui lòng bấm Gửi lại."
+                code == "WORKER_COMPLAINT_CLOSED" ->
+                    "Khiếu nại này đã được đóng, không thể gửi thêm phản hồi."
+                code == "WORKER_COMPLAINT_APPEAL_NOT_ALLOWED" ->
+                    "Khiếu nại này không thể gửi lên Ban Giám đốc (chỉ áp dụng 1 lần sau khi đã có kết quả)."
+                code == "WORKER_COMPLAINT_NOT_FOUND" ->
+                    "Không tìm thấy khiếu nại hoặc bạn không có quyền truy cập."
+                code == "WORKER_COMPLAINT_FORBIDDEN" ->
+                    "Bạn không có quyền truy cập khiếu nại này."
+                code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS" ->
+                    "Chỉ được đính kèm tối đa 10 ảnh bằng chứng cho mỗi khiếu nại."
+                code == "WORKER_COMPLAINT_PHOTO_INVALID" || code == "WORKER_COMPLAINT_PHOTO_UNSUPPORTED" ->
+                    "Định dạng ảnh bằng chứng không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP."
+                code == "WORKER_COMPLAINT_ENTRY_INVALID" ->
+                    "Đợt làm việc đã chọn không hợp lệ hoặc chưa được xác minh."
+                code == "WORKER_COMPLAINT_INVALID_INPUT" ->
+                    "Nội dung khiếu nại chưa hợp lệ. Vui lòng kiểm tra loại khiếu nại và nội dung (10–4000 ký tự)."
+                code == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT" ->
+                    "Yêu cầu khiếu nại bị trùng khóa phiên với dữ liệu khác. Vui lòng thử lại."
+                code == "WORKER_COMPLAINT_STORAGE_UNAVAILABLE" ->
+                    "Hệ thống lưu trữ ảnh tạm thời gián đoạn. Vui lòng bấm Gửi lại."
+                code == "WORKER_REFERRAL_SELF_FORBIDDEN" ->
+                    "Bạn không thể tự giới thiệu số điện thoại của chính mình."
+                code == "WORKER_REFERRAL_DUPLICATE_ACTIVE" ->
+                    "Bạn đã giới thiệu số điện thoại này trong 30 ngày gần đây."
+                code == "WORKER_REFERRAL_INVALID_INPUT" ->
+                    "Thông tin giới thiệu chưa hợp lệ. Vui lòng kiểm tra họ tên và số điện thoại."
+                code == "WORKER_REFERRAL_BRIEF_INVALID" ->
+                    "Tin tuyển dụng đã chọn không còn mở hoặc không hợp lệ."
                 statusCode == 503 ->
                     backendMessage ?: "Hệ thống đang bảo trì hoặc tạm thời không khả dụng. Vui lòng thử lại sau."
                 statusCode == 429 ->
