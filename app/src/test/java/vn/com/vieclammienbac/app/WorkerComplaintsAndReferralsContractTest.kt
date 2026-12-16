@@ -408,7 +408,10 @@ class WorkerComplaintsAndReferralsContractTest {
         val rawBody = req.body.readUtf8()
         assertTrue(rawBody.contains("name=\"category\""))
         assertTrue(rawBody.contains("PROJECT_MANAGER"))
-        assertTrue(rawBody.contains("name=\"is_confidential_to_pm\"\r\n\r\ntrue") || rawBody.contains("name=\"is_confidential_to_pm\"\n\ntrue"))
+        assertTrue(
+            "Expected is_confidential_to_pm=true in multipart body: $rawBody",
+            Regex("""name="is_confidential_to_pm"(?:\r?\n[^\r\n]+)*\r?\n\r?\ntrue\r?\n""").containsMatchIn(rawBody)
+        )
         assertTrue(rawBody.contains("name=\"entry_id\""))
         assertTrue(rawBody.contains("ep-99"))
         assertTrue(rawBody.contains("name=\"idempotency_key\""))
