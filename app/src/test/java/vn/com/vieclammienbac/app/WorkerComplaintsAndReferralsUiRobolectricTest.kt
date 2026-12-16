@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -881,13 +882,15 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
         waitUntilOrFail("create_503") {
             createKeys.size == 1 &&
-                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_submit_button") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         // Attempt 2 (pure retry, no edit) -> MUST reuse exact same key, gets 409 conflict
         composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
         waitUntilOrFail("create_409") {
             createKeys.size == 2 &&
-                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_submit_button") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         assertEquals("Pure retry after 503 must reuse same Idempotency-Key", createKeys[0], createKeys[1])
 
@@ -895,7 +898,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
         waitUntilOrFail("complaint_reply_input") {
             createKeys.size == 3 &&
-                composeTestRule.onAllNodes(hasTestTag("complaint_reply_input")).fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_input") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         assertTrue("409 conflict must rotate Idempotency-Key", createKeys[2] != createKeys[1])
 
@@ -904,10 +907,14 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
         waitUntilOrFail("reply_1") {
             replyKeys.size == 1 &&
-                composeTestRule.onAllNodes(hasTestTag("complaint_reply_error")).fetchSemanticsNodes().isNotEmpty()
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_error")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_input") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
-        waitUntilOrFail("reply_2") { replyKeys.size == 2 }
+        waitUntilOrFail("reply_2") {
+            replyKeys.size == 2 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_input") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         assertEquals("Pure reply retry must keep same Idempotency-Key", replyKeys[0], replyKeys[1])
 
         composeTestRule.onNodeWithTag("complaint_reply_input").performScrollTo().performTextReplacement("Nội dung đã chỉnh sửa")

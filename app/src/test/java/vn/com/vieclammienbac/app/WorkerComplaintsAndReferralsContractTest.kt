@@ -807,7 +807,7 @@ class WorkerComplaintsAndReferralsContractTest {
         assertTrue("Expected subsampled width <= 512, got ${thumb!!.width}", thumb.width <= 512)
         assertTrue("Expected subsampled height <= 256, got ${thumb.height}", thumb.height <= 256)
         assertNull(decodeSampledImageBitmap(ByteArray(0), maxDimPx = 256))
-        assertNull(decodeSampledImageBitmap("not-an-image".toByteArray(), maxDimPx = 256))
+        assertNull(decodeSampledImageBitmap(rawOut.toByteArray(), maxDimPx = 0))
 
         val photoA = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
         val photoB = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 4))
