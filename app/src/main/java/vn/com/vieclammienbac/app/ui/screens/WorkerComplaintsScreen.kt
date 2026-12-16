@@ -317,7 +317,7 @@ fun WorkerComplaintsScreen(
                             successBanner = null
                             createDialogOpen = true
                         },
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusSM),
+                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
                             .height(38.dp)
