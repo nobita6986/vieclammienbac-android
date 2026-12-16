@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -60,6 +61,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -158,28 +160,33 @@ fun WorkerReferralsScreen(
     var refreshing by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
+    var loadMoreError by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
     var copiedNotice by remember { mutableStateOf<String?>(null) }
-    var selectedProgressFilter by remember { mutableStateOf<String?>(null) }
+    var selectedProgressFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Quick referral form states
-    var candidateName by remember { mutableStateOf("") }
-    var candidatePhone by remember { mutableStateOf("") }
+    var candidateName by rememberSaveable { mutableStateOf("") }
+    var candidatePhone by rememberSaveable { mutableStateOf("") }
     var selectedJob by remember { mutableStateOf<WorkerReferralActiveJob?>(null) }
     var jobMenuExpanded by remember { mutableStateOf(false) }
-    var noteInput by remember { mutableStateOf("") }
+    var noteInput by rememberSaveable { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var phoneError by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
     var formSuccess by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
-    var idempotencyKey by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    var lastFormFingerprint by remember { mutableStateOf<String?>(null) }
+    var idempotencyKey by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    var lastFormFingerprint by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BackHandler(onBack = onBackToProfile)
 
     LaunchedEffect(workerService, refreshNonce) {
         if (!refreshing) loading = true
+        loadingMore = false
         loadError = null
+        loadMoreError = null
         try {
             val page = workerService.fetchReferrals(limit = REFERRALS_PAGE_SIZE, offset = 0)
             referralCode = page.referralCode
@@ -819,18 +826,42 @@ fun WorkerReferralsScreen(
                         }
                     }
 
+                    if (!loadMoreError.isNullOrBlank()) {
+                        item(key = "referrals_load_more_error") {
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.ErrorBg,
+                                border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("worker_referrals_load_more_error")
+                            ) {
+                                Text(
+                                    text = loadMoreError.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.ErrorText,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (items.size < total) {
                         item(key = "referrals_load_more") {
                             OutlinedButton(
                                 onClick = {
                                     if (loadingMore) return@OutlinedButton
+                                    val requestedNonce = refreshNonce
+                                    val requestedOffset = items.size
                                     loadingMore = true
+                                    loadMoreError = null
                                     scope.launch {
                                         try {
                                             val next = workerService.fetchReferrals(
                                                 limit = REFERRALS_PAGE_SIZE,
-                                                offset = items.size
+                                                offset = requestedOffset
                                             )
+                                            if (refreshNonce != requestedNonce) return@launch
                                             val seen = items.mapTo(HashSet()) { it.referralId }
                                             items = items + next.items.filter { it.referralId !in seen }
                                             total = next.total
@@ -838,11 +869,21 @@ fun WorkerReferralsScreen(
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: PortalApiException) {
-                                            if (e.isSessionExpired) onSessionExpired()
+                                            if (e.isSessionExpired) {
+                                                onSessionExpired()
+                                                return@launch
+                                            }
+                                            if (refreshNonce == requestedNonce) {
+                                                loadMoreError = e.message
+                                            }
                                         } catch (_: Exception) {
-                                            // Keep existing loaded items on transient load-more failure
+                                            if (refreshNonce == requestedNonce) {
+                                                loadMoreError = "Không thể tải thêm danh sách giới thiệu."
+                                            }
                                         } finally {
-                                            loadingMore = false
+                                            if (refreshNonce == requestedNonce) {
+                                                loadingMore = false
+                                            }
                                         }
                                     }
                                 },

@@ -893,6 +893,10 @@ class PortalHttpClient(
                     "Dữ liệu ảnh chấm công bị lỗi khi truyền tải. Vui lòng chụp lại ảnh."
                 code == "WORKER_ATTENDANCE_PHOTO_METADATA_INVALID" || code == "WORKER_ATTENDANCE_PHOTO_CONTENT_INVALID" ->
                     "Ảnh chụp chấm công không hợp lệ. Vui lòng chụp lại ảnh."
+                code == "WORKER_COMPLAINT_PHOTO_TOO_LARGE" ->
+                    "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB. Vui lòng chọn ảnh nhỏ hơn."
+                code == "REQUEST_BODY_TOO_LARGE" ->
+                    "Dữ liệu tải lên vượt quá dung lượng cho phép. Vui lòng giảm kích thước ảnh và thử lại."
                 statusCode == 413 ->
                     "Ảnh chụp chấm công vượt quá dung lượng cho phép. Vui lòng chụp lại ảnh."
                 code == "WORKER_ATTENDANCE_INVALID" ->
@@ -909,8 +913,6 @@ class PortalHttpClient(
                     "Bạn không có quyền truy cập khiếu nại này."
                 code == "WORKER_COMPLAINT_TOO_MANY_PHOTOS" ->
                     "Chỉ được đính kèm tối đa 3 ảnh bằng chứng cho mỗi khiếu nại."
-                code == "WORKER_COMPLAINT_PHOTO_TOO_LARGE" ->
-                    "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB. Vui lòng chọn ảnh nhỏ hơn."
                 code == "WORKER_COMPLAINT_PHOTO_INVALID" || code == "WORKER_COMPLAINT_PHOTO_UNSUPPORTED" ->
                     "Định dạng ảnh bằng chứng không hợp lệ. Chỉ hỗ trợ JPEG, PNG hoặc WebP."
                 code == "WORKER_COMPLAINT_ENTRY_INVALID" ->

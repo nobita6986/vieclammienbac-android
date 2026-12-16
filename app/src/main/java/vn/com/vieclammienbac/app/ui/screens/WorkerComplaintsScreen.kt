@@ -3,6 +3,7 @@ package vn.com.vieclammienbac.app.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -60,15 +61,19 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -80,7 +85,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.WorkerComplaintCategory
@@ -107,6 +114,45 @@ import java.util.Locale
 import java.util.UUID
 
 private const val COMPLAINTS_PAGE_SIZE = 20
+private const val COMPLAINT_THUMB_MAX_DIM_PX = 256
+private const val COMPLAINT_VIEWER_MAX_DIM_PX = 1600
+
+private sealed interface DecodedPhotoState {
+    data object Idle : DecodedPhotoState
+    data object Decoding : DecodedPhotoState
+    data class Ready(val bitmap: ImageBitmap) : DecodedPhotoState
+    data object Failed : DecodedPhotoState
+}
+
+internal fun decodeSampledImageBitmap(bytes: ByteArray, maxDimPx: Int): ImageBitmap? {
+    if (bytes.isEmpty() || maxDimPx <= 0) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        var inSample = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxSide / (inSample * 2) >= maxDimPx) {
+            inSample *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
+    }.getOrNull()
+}
+
+internal fun computeComplaintDraftFingerprint(
+    categoryWire: String,
+    entryId: String?,
+    effectiveConfidential: Boolean,
+    title: String,
+    description: String,
+    photos: List<ComplaintPhotoUpload>
+): String {
+    val photosSig = photos.joinToString(",") {
+        "${it.fileName}:${it.mimeType}:${it.bytes.size}:${it.bytes.contentHashCode()}"
+    }
+    return "$categoryWire|${entryId.orEmpty()}|$effectiveConfidential|$title|$description|$photosSig"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,7 +168,7 @@ fun WorkerComplaintsScreen(
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
-    var selectedStatus by remember { mutableStateOf<String?>(null) }
+    var selectedStatus by rememberSaveable { mutableStateOf<String?>(null) }
     var items by remember { mutableStateOf<List<WorkerComplaintSummary>>(emptyList()) }
     var counts by remember { mutableStateOf(WorkerComplaintCounts(0, 0, 0, 0, 0)) }
     var episodes by remember { mutableStateOf<List<WorkerComplaintEpisodeOption>>(emptyList()) }
@@ -134,8 +180,10 @@ fun WorkerComplaintsScreen(
     var successBanner by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
-    var createDialogOpen by remember { mutableStateOf(false) }
-    var detailComplaintId by remember { mutableStateOf<String?>(null) }
+    var createDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var detailComplaintId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = !createDialogOpen && detailComplaintId == null, onBack = onBackToProfile)
 
     LaunchedEffect(initialComplaintId) {
         val target = initialComplaintId?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
@@ -145,6 +193,7 @@ fun WorkerComplaintsScreen(
 
     LaunchedEffect(workerService, selectedStatus, refreshNonce) {
         if (!refreshing) loading = true
+        loadingMore = false
         errorMsg = null
         try {
             val page = workerService.fetchComplaints(
@@ -458,14 +507,20 @@ fun WorkerComplaintsScreen(
                                 OutlinedButton(
                                     onClick = {
                                         if (loadingMore) return@OutlinedButton
+                                        val requestedStatus = selectedStatus
+                                        val requestedNonce = refreshNonce
+                                        val requestedOffset = items.size
                                         loadingMore = true
                                         scope.launch {
                                             try {
                                                 val nextPage = workerService.fetchComplaints(
-                                                    status = selectedStatus,
+                                                    status = requestedStatus,
                                                     limit = COMPLAINTS_PAGE_SIZE,
-                                                    offset = items.size
+                                                    offset = requestedOffset
                                                 )
+                                                if (selectedStatus != requestedStatus || refreshNonce != requestedNonce) {
+                                                    return@launch
+                                                }
                                                 val seen = items.mapTo(HashSet()) { it.complaintId }
                                                 items = items + nextPage.items.filter { it.complaintId !in seen }
                                                 total = nextPage.total
@@ -473,12 +528,21 @@ fun WorkerComplaintsScreen(
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (e: PortalApiException) {
-                                                if (e.isSessionExpired) onSessionExpired()
-                                                else errorMsg = e.message
+                                                if (e.isSessionExpired) {
+                                                    onSessionExpired()
+                                                    return@launch
+                                                }
+                                                if (selectedStatus == requestedStatus && refreshNonce == requestedNonce) {
+                                                    errorMsg = e.message
+                                                }
                                             } catch (_: Exception) {
-                                                errorMsg = "Không thể tải thêm khiếu nại."
+                                                if (selectedStatus == requestedStatus && refreshNonce == requestedNonce) {
+                                                    errorMsg = "Không thể tải thêm khiếu nại."
+                                                }
                                             } finally {
-                                                loadingMore = false
+                                                if (selectedStatus == requestedStatus && refreshNonce == requestedNonce) {
+                                                    loadingMore = false
+                                                }
                                             }
                                         }
                                     },
@@ -670,11 +734,13 @@ private fun CreateComplaintDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedCategory by remember { mutableStateOf(WorkerComplaintCategory.ATTENDANCE) }
-    var selectedEntryId by remember { mutableStateOf<String?>(null) }
-    var userConfidential by remember { mutableStateOf(false) }
-    var titleInput by remember { mutableStateOf("") }
-    var descriptionInput by remember { mutableStateOf("") }
+    var selectedCategoryWire by rememberSaveable { mutableStateOf(WorkerComplaintCategory.ATTENDANCE.wireValue) }
+    val selectedCategory = WorkerComplaintCategory.fromWireOrNull(selectedCategoryWire)
+        ?: WorkerComplaintCategory.ATTENDANCE
+    var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var userConfidential by rememberSaveable { mutableStateOf(false) }
+    var titleInput by rememberSaveable { mutableStateOf("") }
+    var descriptionInput by rememberSaveable { mutableStateOf("") }
     var photos by remember { mutableStateOf<List<ComplaintPhotoUpload>>(emptyList()) }
     var photoBusy by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
@@ -682,8 +748,9 @@ private fun CreateComplaintDialog(
     var descriptionError by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
-    var idempotencyKey by remember { mutableStateOf(UUID.randomUUID().toString()) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var idempotencyKey by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
+    var lastFormFingerprint by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
 
     val lockedByPm = WorkerComplaintCategory.forcesConfidentialToPm(selectedCategory.wireValue)
     val effectiveConfidential = WorkerComplaintCategory.effectiveConfidentialToPm(
@@ -739,8 +806,9 @@ private fun CreateComplaintDialog(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val file = pendingCameraFile
-        pendingCameraFile = null
+        val path = pendingCameraFilePath
+        pendingCameraFilePath = null
+        val file = path?.let(::File)
         if (!success || file == null) {
             runCatching { file?.delete() }
             return@rememberLauncherForActivityResult
@@ -772,10 +840,10 @@ private fun CreateComplaintDialog(
     val launchCameraCapture: () -> Unit = {
         runCatching {
             val (file, uri) = ComplaintPhotoPreparer.createTempCameraFile(context)
-            pendingCameraFile = file
+            pendingCameraFilePath = file.absolutePath
             cameraLauncher.launch(uri)
         }.onFailure {
-            pendingCameraFile = null
+            pendingCameraFilePath = null
             photoError = "Không thể mở camera trên thiết bị này."
         }
     }
@@ -806,6 +874,20 @@ private fun CreateComplaintDialog(
         }
         if (titleError != null || descriptionError != null) return@submit
 
+        val fingerprint = computeComplaintDraftFingerprint(
+            categoryWire = selectedCategory.wireValue,
+            entryId = selectedEntryId,
+            effectiveConfidential = effectiveConfidential,
+            title = trimmedTitle,
+            description = trimmedDesc,
+            photos = photos
+        )
+        if (lastFormFingerprint != null && lastFormFingerprint != fingerprint) {
+            idempotencyKey = UUID.randomUUID().toString()
+        }
+        lastFormFingerprint = fingerprint
+        val requestKey = idempotencyKey
+
         submitting = true
         scope.launch {
             try {
@@ -816,8 +898,10 @@ private fun CreateComplaintDialog(
                     entryId = selectedEntryId,
                     isConfidentialToPm = effectiveConfidential,
                     photos = photos,
-                    idempotencyKey = idempotencyKey
+                    idempotencyKey = requestKey
                 )
+                idempotencyKey = UUID.randomUUID().toString()
+                lastFormFingerprint = null
                 onCreated(created.complaint)
             } catch (e: CancellationException) {
                 throw e
@@ -825,6 +909,10 @@ private fun CreateComplaintDialog(
                 if (e.isSessionExpired) {
                     onSessionExpired()
                     return@launch
+                }
+                if (e.backendCode == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT" || e.statusCode == 409) {
+                    idempotencyKey = UUID.randomUUID().toString()
+                    lastFormFingerprint = null
                 }
                 serverError = e.message
             } catch (_: Exception) {
@@ -892,7 +980,7 @@ private fun CreateComplaintDialog(
                     selected = selectedCategory == cat,
                     onClick = {
                         if (!submitting) {
-                            selectedCategory = cat
+                            selectedCategoryWire = cat.wireValue
                             serverError = null
                         }
                     },
@@ -1133,15 +1221,17 @@ private fun CreateComplaintDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     photos.forEachIndexed { idx, photo ->
-                        ComplaintDraftPhotoThumb(
-                            photo = photo,
-                            index = idx,
-                            enabled = !submitting,
-                            onRemove = {
-                                photos = photos.filterIndexed { i, _ -> i != idx }
-                                photoError = null
-                            }
-                        )
+                        key("${photo.fileName}_${photo.bytes.contentHashCode()}_$idx") {
+                            ComplaintDraftPhotoThumb(
+                                photo = photo,
+                                index = idx,
+                                enabled = !submitting,
+                                onRemove = {
+                                    photos = photos.filterIndexed { i, _ -> i != idx }
+                                    photoError = null
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1182,10 +1272,10 @@ private fun ComplaintDraftPhotoThumb(
     enabled: Boolean,
     onRemove: () -> Unit
 ) {
-    val previewBitmap = remember(photo.bytes) {
-        runCatching {
-            BitmapFactory.decodeByteArray(photo.bytes, 0, photo.bytes.size)?.asImageBitmap()
-        }.getOrNull()
+    val previewBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photo.bytes) {
+        value = withContext(Dispatchers.Default) {
+            decodeSampledImageBitmap(photo.bytes, COMPLAINT_THUMB_MAX_DIM_PX)
+        }
     }
     val sizeKb = ((photo.bytes.size + 1023) / 1024).coerceAtLeast(1)
 
@@ -1197,9 +1287,10 @@ private fun ComplaintDraftPhotoThumb(
             .border(1.dp, SemanticColors.SurfaceBorder, RoundedCornerShape(VlmbDesignTokens.RadiusMD))
             .testTag("complaint_photo_thumb_$index")
     ) {
-        if (previewBitmap != null) {
+        val loadedBitmap = previewBitmap
+        if (loadedBitmap != null) {
             Image(
-                bitmap = previewBitmap,
+                bitmap = loadedBitmap,
                 contentDescription = "Ảnh bằng chứng ${index + 1}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1253,10 +1344,11 @@ private fun ComplaintDetailDialog(
     var errorMsg by remember(complaintId) { mutableStateOf<String?>(null) }
     var retryNonce by remember(complaintId) { mutableIntStateOf(0) }
 
-    var replyInput by remember(complaintId) { mutableStateOf("") }
+    var replyInput by rememberSaveable(complaintId) { mutableStateOf("") }
     var replySending by remember(complaintId) { mutableStateOf(false) }
     var replyError by remember(complaintId) { mutableStateOf<String?>(null) }
-    var replyIdempotencyKey by remember(complaintId) { mutableStateOf(UUID.randomUUID().toString()) }
+    var replyIdempotencyKey by rememberSaveable(complaintId) { mutableStateOf(UUID.randomUUID().toString()) }
+    var lastReplyFingerprint by rememberSaveable(complaintId) { mutableStateOf<String?>(null) }
 
     var photoBytesMap by remember(complaintId) { mutableStateOf<Map<String, ByteArray>>(emptyMap()) }
     var viewerPhoto by remember(complaintId) { mutableStateOf<WorkerComplaintPhoto?>(null) }
@@ -1290,6 +1382,12 @@ private fun ComplaintDetailDialog(
             replyError = "Vui lòng nhập nội dung phản hồi."
             return@send
         }
+        if (lastReplyFingerprint != null && lastReplyFingerprint != trimmed) {
+            replyIdempotencyKey = UUID.randomUUID().toString()
+        }
+        lastReplyFingerprint = trimmed
+        val requestKey = replyIdempotencyKey
+
         replySending = true
         replyError = null
         scope.launch {
@@ -1297,7 +1395,7 @@ private fun ComplaintDetailDialog(
                 val res = workerService.postComplaintMessage(
                     complaintId = complaintId,
                     body = trimmed,
-                    idempotencyKey = replyIdempotencyKey
+                    idempotencyKey = requestKey
                 )
                 val existingIds = active.messages.mapTo(HashSet()) { it.messageId }
                 val updatedMsgs = if (res.message.messageId in existingIds) {
@@ -1308,6 +1406,7 @@ private fun ComplaintDetailDialog(
                 detail = active.copy(messages = updatedMsgs)
                 replyInput = ""
                 replyIdempotencyKey = UUID.randomUUID().toString()
+                lastReplyFingerprint = null
                 onUpdated()
             } catch (e: CancellationException) {
                 throw e
@@ -1315,6 +1414,10 @@ private fun ComplaintDetailDialog(
                 if (e.isSessionExpired) {
                     onSessionExpired()
                     return@launch
+                }
+                if (e.backendCode == "WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT") {
+                    replyIdempotencyKey = UUID.randomUUID().toString()
+                    lastReplyFingerprint = null
                 }
                 replyError = e.message
                 if (e.backendCode == "WORKER_COMPLAINT_CLOSED" || e.statusCode == 409) {
@@ -1677,9 +1780,11 @@ private fun AuthenticatedComplaintPhotoThumb(
         }
     }
 
-    val bitmap = remember(cachedBytes) {
-        cachedBytes?.let { bytes ->
-            runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = cachedBytes) {
+        value = cachedBytes?.let { raw ->
+            withContext(Dispatchers.Default) {
+                decodeSampledImageBitmap(raw, COMPLAINT_THUMB_MAX_DIM_PX)
+            }
         }
     }
 
@@ -1693,9 +1798,10 @@ private fun AuthenticatedComplaintPhotoThumb(
             .testTag("complaint_detail_photo_${photo.photoId}"),
         contentAlignment = Alignment.Center
     ) {
+        val loadedBitmap = bitmap
         when {
-            bitmap != null -> Image(
-                bitmap = bitmap,
+            loadedBitmap != null -> Image(
+                bitmap = loadedBitmap,
                 contentDescription = "Ảnh bằng chứng ${photo.sortOrder}",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -1754,10 +1860,20 @@ private fun ComplaintPhotoViewerDialog(
         }
     }
 
-    val bitmap = remember(bytes) {
-        bytes?.let { raw ->
-            runCatching { BitmapFactory.decodeByteArray(raw, 0, raw.size)?.asImageBitmap() }.getOrNull()
+    val decodedState by produceState<DecodedPhotoState>(
+        initialValue = if (bytes == null) DecodedPhotoState.Idle else DecodedPhotoState.Decoding,
+        key1 = bytes
+    ) {
+        val raw = bytes
+        if (raw == null) {
+            value = DecodedPhotoState.Idle
+            return@produceState
         }
+        value = DecodedPhotoState.Decoding
+        val decoded = withContext(Dispatchers.Default) {
+            decodeSampledImageBitmap(raw, COMPLAINT_VIEWER_MAX_DIM_PX)
+        }
+        value = if (decoded != null) DecodedPhotoState.Ready(decoded) else DecodedPhotoState.Failed
     }
 
     VlmbSafeDialogShell(
@@ -1777,7 +1893,7 @@ private fun ComplaintPhotoViewerDialog(
         }
     ) {
         when {
-            loading -> Box(
+            loading || decodedState is DecodedPhotoState.Decoding -> Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(24.dp),
@@ -1793,8 +1909,8 @@ private fun ComplaintPhotoViewerDialog(
                 Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { retryNonce++ }) { Text("Thử lại") }
             }
-            bitmap != null -> Image(
-                bitmap = bitmap,
+            decodedState is DecodedPhotoState.Ready -> Image(
+                bitmap = (decodedState as DecodedPhotoState.Ready).bitmap,
                 contentDescription = "Ảnh bằng chứng #${photo.sortOrder}",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier

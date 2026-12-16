@@ -40,6 +40,9 @@ import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.data.WorkerReferralContract
 import vn.com.vieclammienbac.app.ui.components.ComplaintPhotoPreparer
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.screens.computeComplaintDraftFingerprint
+import vn.com.vieclammienbac.app.ui.screens.decodeSampledImageBitmap
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -572,6 +575,8 @@ class WorkerComplaintsAndReferralsContractTest {
         val cases = listOf(
             409 to "WORKER_COMPLAINT_CLOSED" to "đã được đóng",
             400 to "WORKER_COMPLAINT_TOO_MANY_PHOTOS" to "tối đa 3 ảnh",
+            413 to "WORKER_COMPLAINT_PHOTO_TOO_LARGE" to "Ảnh bằng chứng vượt quá dung lượng tối đa 10 MB",
+            413 to "REQUEST_BODY_TOO_LARGE" to "Dữ liệu tải lên vượt quá dung lượng cho phép",
             422 to "WORKER_COMPLAINT_ENTRY_INVALID" to "Đợt làm việc",
             404 to "WORKER_COMPLAINT_NOT_FOUND" to "Không tìm thấy khiếu nại",
             403 to "WORKER_COMPLAINT_FORBIDDEN" to "không có quyền",
@@ -589,6 +594,9 @@ class WorkerComplaintsAndReferralsContractTest {
             )
             assertFalse("Raw error code should not leak to user: ${ex.message}", ex.message.contains(code))
         }
+        // Regression guard: generic 413 attendance still keeps attendance-specific message
+        val attendance413 = PortalHttpClient.mapPortalHttpError(413, """{"code":"WORKER_ATTENDANCE_INVALID"}""")
+        assertTrue(attendance413.message.contains("Ảnh chụp chấm công vượt quá dung lượng"))
     }
 
     @Test
@@ -758,5 +766,57 @@ class WorkerComplaintsAndReferralsContractTest {
         assertTrue(compressed.size <= WorkerPortalService.MAX_COMPLAINT_PHOTO_BYTES)
         assertTrue(DefaultAttendancePhotoPreparer.isStrictBackendSafeJpeg(compressed))
         assertFalse("Temp camera file must be deleted after compression", tempInput.exists())
+    }
+
+    @Test
+    fun pathSegmentGuard_rejectsDotsAndTraversalBeforeNetwork() = runBlocking {
+        val server = startServer()
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = WorkerPortalService(httpClient)
+
+        val badSegments = listOf(".", "..", "../admin", "a.b", "cmp/1", "")
+        for (bad in badSegments) {
+            try {
+                service.fetchComplaintDetail(bad)
+                fail("Expected INVALID_PATH_PARAM for complaintId='$bad'")
+            } catch (e: PortalApiException) {
+                assertEquals("INVALID_PATH_PARAM", e.backendCode)
+            }
+            try {
+                service.fetchComplaintPhotoBytes("cmp-valid-1", bad)
+                fail("Expected INVALID_PATH_PARAM for photoId='$bad'")
+            } catch (e: PortalApiException) {
+                assertEquals("INVALID_PATH_PARAM", e.backendCode)
+            }
+        }
+        assertEquals("Rejected path segments must never hit network", 0, server.requestCount)
+    }
+
+    @Test
+    fun sampledBitmapDecoderAndDraftFingerprint_subsampleAndDetectEdits() {
+        val rawOut = ByteArrayOutputStream()
+        val big = Bitmap.createBitmap(2048, 1024, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(40, 140, 200))
+        }
+        big.compress(Bitmap.CompressFormat.PNG, 100, rawOut)
+        big.recycle()
+
+        val thumb = decodeSampledImageBitmap(rawOut.toByteArray(), maxDimPx = 256)
+        assertNotNull(thumb)
+        assertTrue("Expected subsampled width <= 512, got ${thumb!!.width}", thumb.width <= 512)
+        assertTrue("Expected subsampled height <= 256, got ${thumb.height}", thumb.height <= 256)
+        assertNull(decodeSampledImageBitmap(ByteArray(0), maxDimPx = 256))
+        assertNull(decodeSampledImageBitmap("not-an-image".toByteArray(), maxDimPx = 256))
+
+        val photoA = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
+        val photoB = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 4))
+        val fp1 = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoA))
+        val fpSame = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoA))
+        val fpEditedTitle = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title 2", "Description 12345", listOf(photoA))
+        val fpEditedPhoto = computeComplaintDraftFingerprint("ATTENDANCE", "ep-1", false, "Title", "Description 12345", listOf(photoB))
+        assertEquals(fp1, fpSame)
+        assertFalse(fp1 == fpEditedTitle)
+        assertFalse(fp1 == fpEditedPhoto)
     }
 }

@@ -805,7 +805,7 @@ class WorkerPortalService(
     companion object {
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
         private val ALLOWED_COMPLAINT_PHOTO_MIMES = setOf("image/jpeg", "image/png", "image/webp")
-        private val SAFE_PATH_SEGMENT_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")
+        private val SAFE_PATH_SEGMENT_PATTERN = Regex("^[A-Za-z0-9_-]{1,128}$")
         const val EXPIRED_PHOTO_NOTICE = "Ảnh chấm công chỉ hiển thị trong 60 ngày."
         const val MAX_COMPLAINT_PHOTOS = 3
         const val MAX_COMPLAINT_PHOTO_BYTES = 10 * 1024 * 1024

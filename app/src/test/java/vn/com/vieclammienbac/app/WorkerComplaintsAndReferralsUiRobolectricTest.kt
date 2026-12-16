@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.printToString
 import okhttp3.OkHttpClient
@@ -728,5 +729,268 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         }
         assertEquals(1, applyBodies.size)
         assertEquals("GT-7K9M2P4Q", applyBodies[0].getString("ref_code"))
+    }
+
+    @Test
+    fun workerComplaintsUi_idempotencyKeyRetainsOn503RetryAndRotatesOnEditOrConflict() {
+        val createKeys = CopyOnWriteArrayList<String>()
+        val replyKeys = CopyOnWriteArrayList<String>()
+        var createAttempt = 0
+        var replyAttempt = 0
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/api/worker/complaints?") && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "worker_account_id": "wa-100",
+                              "total": 0,
+                              "limit": 20,
+                              "offset": 0,
+                              "counts": {"total": 0, "open": 0, "in_progress": 0, "resolved": 0, "rejected": 0},
+                              "items": [],
+                              "episodes": []
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints" && request.method == "POST" -> {
+                        createAttempt++
+                        createKeys.add(request.getHeader("Idempotency-Key").orEmpty())
+                        when (createAttempt) {
+                            1 -> MockResponse().setResponseCode(503)
+                                .setBody("""{"code":"WORKER_COMPLAINT_STORAGE_UNAVAILABLE","message":"Transient"}""")
+                            2 -> MockResponse().setResponseCode(409)
+                                .setBody("""{"code":"WORKER_COMPLAINT_IDEMPOTENCY_CONFLICT","message":"Conflict"}""")
+                            else -> MockResponse().setResponseCode(201).setBody(
+                                """
+                                {
+                                  "idempotent_replay": false,
+                                  "complaint": {
+                                    "complaint_id": "cmp-idem",
+                                    "complaint_code": "KN-202612-0099",
+                                    "category": "ATTENDANCE",
+                                    "is_confidential_to_pm": false,
+                                    "routing_tier": "PROJECT_AND_HR",
+                                    "title": "Thiếu công ca đêm",
+                                    "description": "Chi tiết thiếu công ca đêm cần kiểm tra lại.",
+                                    "status": "OPEN",
+                                    "entry_id": null,
+                                    "project_id": null,
+                                    "project_name": null,
+                                    "resolution_summary": null,
+                                    "version": 1,
+                                    "created_at": "2026-12-16T05:30:00.000Z",
+                                    "updated_at": "2026-12-16T05:30:00.000Z",
+                                    "resolved_at": null,
+                                    "photos": [],
+                                    "messages": []
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                        }
+                    }
+                    path == "/api/worker/complaints/cmp-idem" && request.method == "GET" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "complaint": {
+                                "complaint_id": "cmp-idem",
+                                "complaint_code": "KN-202612-0099",
+                                "category": "ATTENDANCE",
+                                "is_confidential_to_pm": false,
+                                "routing_tier": "PROJECT_AND_HR",
+                                "title": "Thiếu công ca đêm",
+                                "description": "Chi tiết thiếu công ca đêm cần kiểm tra lại.",
+                                "status": "OPEN",
+                                "entry_id": null,
+                                "project_id": null,
+                                "project_name": null,
+                                "resolution_summary": null,
+                                "version": 1,
+                                "created_at": "2026-12-16T05:30:00.000Z",
+                                "updated_at": "2026-12-16T05:30:00.000Z",
+                                "resolved_at": null,
+                                "photos": [],
+                                "messages": []
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/complaints/cmp-idem/messages" && request.method == "POST" -> {
+                        replyAttempt++
+                        replyKeys.add(request.getHeader("Idempotency-Key").orEmpty())
+                        when (replyAttempt) {
+                            1, 2 -> MockResponse().setResponseCode(503)
+                                .setBody("""{"code":"WORKER_COMPLAINT_STORAGE_UNAVAILABLE","message":"Retry"}""")
+                            else -> MockResponse().setResponseCode(201).setBody(
+                                """
+                                {
+                                  "idempotent_replay": false,
+                                  "message": {
+                                    "message_id": "m-rot",
+                                    "sender_kind": "WORKER",
+                                    "sender_display_label": "Bạn",
+                                    "visibility": "PUBLIC",
+                                    "body": "Nội dung đã chỉnh sửa",
+                                    "created_at": "2026-12-16T05:35:00.000Z"
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.WORKER_COMPLAINTS
+                )
+            }
+        }
+        waitUntilOrFail("worker_complaints_create_button") {
+            composeTestRule.onAllNodes(hasTestTag("worker_complaints_create_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_complaints_create_button").performClick()
+        waitUntilOrFail("create_complaint_dialog") {
+            composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        composeTestRule.onNodeWithTag("complaint_title_input").performScrollTo().performTextReplacement("Thiếu công ca đêm")
+        composeTestRule.onNodeWithTag("complaint_description_input")
+            .performScrollTo()
+            .performTextReplacement("Chi tiết thiếu công ca đêm cần kiểm tra lại.")
+
+        // Attempt 1 -> 503
+        composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
+        waitUntilOrFail("create_503") {
+            createKeys.size == 1 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Attempt 2 (pure retry, no edit) -> MUST reuse exact same key, gets 409 conflict
+        composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
+        waitUntilOrFail("create_409") {
+            createKeys.size == 2 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_create_error_box")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("Pure retry after 503 must reuse same Idempotency-Key", createKeys[0], createKeys[1])
+
+        // Attempt 3 after 409 -> MUST rotate to a fresh key and succeed
+        composeTestRule.onNodeWithTag("complaint_create_submit_button").performClick()
+        waitUntilOrFail("complaint_reply_input") {
+            createKeys.size == 3 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_input")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("409 conflict must rotate Idempotency-Key", createKeys[2] != createKeys[1])
+
+        // Reply attempt 1 (503) -> attempt 2 pure retry (same key) -> edit body -> attempt 3 (rotated key)
+        composeTestRule.onNodeWithTag("complaint_reply_input").performScrollTo().performTextReplacement("Nội dung ban đầu")
+        composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
+        waitUntilOrFail("reply_1") {
+            replyKeys.size == 1 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_reply_error")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
+        waitUntilOrFail("reply_2") { replyKeys.size == 2 }
+        assertEquals("Pure reply retry must keep same Idempotency-Key", replyKeys[0], replyKeys[1])
+
+        composeTestRule.onNodeWithTag("complaint_reply_input").performScrollTo().performTextReplacement("Nội dung đã chỉnh sửa")
+        composeTestRule.onNodeWithTag("complaint_reply_send_button").performScrollTo().performClick()
+        waitUntilOrFail("reply_3_success") {
+            replyKeys.size == 3 &&
+                composeTestRule.onAllNodes(hasTestTag("complaint_message_m-rot")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue("Editing reply body must rotate Idempotency-Key", replyKeys[2] != replyKeys[1])
+    }
+
+    @Test
+    fun workerReferralsUi_loadMoreFailureShowsInlineError() {
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/referrals?limit=30&offset=0" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "worker_account_id": "wa-100",
+                          "referral_code": "GT-7K9M2P4Q",
+                          "share_base_url": "https://hrpartner.vn",
+                          "counts": {"total": 2, "submitted": 2, "contacting": 0, "hired": 0, "not_eligible": 0},
+                          "total": 2,
+                          "limit": 30,
+                          "offset": 0,
+                          "items": [
+                            {
+                              "referral_id": "ref-page-1",
+                              "source_mode": "DIRECT_FORM",
+                              "candidate_name": "Nguyễn Văn Một",
+                              "candidate_phone_masked": "09****1111",
+                              "brief_id": null,
+                              "job_title": null,
+                              "project_id": null,
+                              "project_name": null,
+                              "progress_status": "SUBMITTED",
+                              "note": null,
+                              "created_at": "2026-12-16T05:00:00.000Z",
+                              "updated_at": "2026-12-16T05:00:00.000Z"
+                            }
+                          ],
+                          "active_jobs": []
+                        }
+                        """.trimIndent()
+                    )
+                    path == "/api/worker/referrals?limit=30&offset=1" -> MockResponse()
+                        .setResponseCode(503)
+                        .setBody("""{"code":"SERVICE_UNAVAILABLE","message":"Hệ thống tạm bận, thử lại sau."}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val portalService = PublicJobsPortalService(baseUrl = baseUrl, client = client.okHttpClient)
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    portalService = portalService,
+                    initialActor = sampleWorkerActor(),
+                    initialTab = PortalAppTab.WORKER_REFERRALS
+                )
+            }
+        }
+
+        waitUntilOrFail("worker_referrals_list_loaded") {
+            composeTestRule.onAllNodes(hasTestTag("worker_referral_code_value")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_referrals_list")
+            .performScrollToNode(hasTestTag("worker_referrals_load_more"))
+        composeTestRule.onNodeWithTag("worker_referrals_load_more").performClick()
+
+        waitUntilOrFail("worker_referrals_load_more_error") {
+            composeTestRule.onAllNodes(hasTestTag("worker_referrals_load_more_error")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_referrals_load_more_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_referrals_list")
+            .performScrollToNode(hasTestTag("referral_item_ref-page-1"))
+        composeTestRule.onNodeWithTag("referral_item_ref-page-1").assertIsDisplayed()
     }
 }
