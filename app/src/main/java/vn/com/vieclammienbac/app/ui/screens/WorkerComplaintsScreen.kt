@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CameraAlt
@@ -160,6 +159,9 @@ private val COMPLAINT_CATEGORY_VISUALS = listOf(
     )
 )
 
+private fun visualForCategory(category: WorkerComplaintCategory): ComplaintCategoryVisual =
+    COMPLAINT_CATEGORY_VISUALS.firstOrNull { it.category == category } ?: COMPLAINT_CATEGORY_VISUALS.first()
+
 private sealed interface DecodedPhotoState {
     data object Idle : DecodedPhotoState
     data object Decoding : DecodedPhotoState
@@ -249,10 +251,13 @@ fun WorkerComplaintsScreen(
     var successBanner by remember { mutableStateOf<String?>(null) }
     var refreshNonce by remember { mutableIntStateOf(0) }
 
-    var createDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingCreateCategoryWire by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingCreateCategory = pendingCreateCategoryWire?.let { wire ->
+        WorkerComplaintCategory.creatableCategories.firstOrNull { it.wireValue == wire }
+    }
     var detailComplaintId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    BackHandler(enabled = !createDialogOpen && detailComplaintId == null, onBack = onBackToProfile)
+    BackHandler(enabled = pendingCreateCategory == null && detailComplaintId == null, onBack = onBackToProfile)
 
     LaunchedEffect(initialComplaintId) {
         val target = initialComplaintId?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
@@ -332,38 +337,33 @@ fun WorkerComplaintsScreen(
                             )
                         }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Khiếu nại của tôi",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = SemanticColors.TextPrimary
-                        )
-                        Text(
-                            text = "Gặp vấn đề về chấm công, lương hay công việc? Gửi ngay để công ty hỗ trợ.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = SemanticColors.TextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            VlmbHaptics.tick(haptic)
-                            successBanner = null
-                            createDialogOpen = true
-                        },
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .testTag("worker_complaints_create_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Gửi mới", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    }
+                    Text(
+                        text = "Kiến nghị - Khiếu nại",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
+
+                Text(
+                    text = "Chọn vấn đề bạn cần gửi để công ty hỗ trợ:",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = SemanticColors.TextSecondary
+                )
+
+                ComplaintCategoryGrid(
+                    selectedCategory = null,
+                    enabled = true,
+                    compact = true,
+                    testTagPrefix = "worker_complaint_quick_category_",
+                    onSelect = { category ->
+                        VlmbHaptics.tick(haptic)
+                        successBanner = null
+                        pendingCreateCategoryWire = category.wireValue
+                    }
+                )
 
                 Row(
                     modifier = Modifier
@@ -548,22 +548,13 @@ fun WorkerComplaintsScreen(
                                     color = SemanticColors.TextPrimary,
                                     textAlign = TextAlign.Center
                                 )
-                                Button(
-                                    onClick = { createDialogOpen = true },
-                                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("worker_complaints_empty_create_button")
-                                ) {
-                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Gửi khiếu nại",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                Text(
+                                    text = "Chọn một trong 4 mục phía trên để gửi.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SemanticColors.TextSecondary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.testTag("worker_complaints_empty_hint")
+                                )
                             }
                         }
                     }
@@ -654,23 +645,26 @@ fun WorkerComplaintsScreen(
         }
     }
 
-    if (createDialogOpen) {
-        CreateComplaintDialog(
-            workerService = workerService,
-            episodes = episodes,
-            directPhotoForTest = directPhotoForTest,
-            onSessionExpired = {
-                createDialogOpen = false
-                onSessionExpired()
-            },
-            onCreated = { created ->
-                createDialogOpen = false
-                successBanner = "Đã gửi khiếu nại ${created.complaintCode} thành công."
-                refreshNonce++
-                detailComplaintId = created.complaintId
-            },
-            onDismiss = { createDialogOpen = false }
-        )
+    pendingCreateCategory?.let { initialCategory ->
+        key(initialCategory.wireValue) {
+            CreateComplaintDialog(
+                initialCategory = initialCategory,
+                workerService = workerService,
+                episodes = episodes,
+                directPhotoForTest = directPhotoForTest,
+                onSessionExpired = {
+                    pendingCreateCategoryWire = null
+                    onSessionExpired()
+                },
+                onCreated = { created ->
+                    pendingCreateCategoryWire = null
+                    successBanner = "Đã gửi khiếu nại ${created.complaintCode} thành công."
+                    refreshNonce++
+                    detailComplaintId = created.complaintId
+                },
+                onDismiss = { pendingCreateCategoryWire = null }
+            )
+        }
     }
 
     detailComplaintId?.let { activeId ->
@@ -846,6 +840,7 @@ private fun WorkerComplaintCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateComplaintDialog(
+    initialCategory: WorkerComplaintCategory,
     workerService: WorkerPortalService,
     episodes: List<WorkerComplaintEpisodeOption>,
     directPhotoForTest: ComplaintPhotoUpload? = null,
@@ -856,10 +851,16 @@ private fun CreateComplaintDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var selectedCategoryWire by rememberSaveable { mutableStateOf(WorkerComplaintCategory.ATTENDANCE.wireValue) }
+    var selectedCategoryWire by rememberSaveable(initialCategory.wireValue) {
+        mutableStateOf(initialCategory.wireValue)
+    }
+    var isChangingCategory by rememberSaveable(initialCategory.wireValue) {
+        mutableStateOf(false)
+    }
     val selectedCategory = WorkerComplaintCategory.fromWireOrNull(selectedCategoryWire)
         ?.takeIf { it in WorkerComplaintCategory.creatableCategories }
-        ?: WorkerComplaintCategory.ATTENDANCE
+        ?: initialCategory
+    val selectedVisual = visualForCategory(selectedCategory)
     var selectedEntryId by rememberSaveable { mutableStateOf<String?>(null) }
     var descriptionInput by rememberSaveable { mutableStateOf("") }
     var photos by remember { mutableStateOf<List<ComplaintPhotoUpload>>(emptyList()) }
@@ -1070,37 +1071,105 @@ private fun CreateComplaintDialog(
             }
         }
     ) {
-        Text(
-            text = "Bạn cần hỗ trợ việc gì?",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = SemanticColors.TextPrimary
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            COMPLAINT_CATEGORY_VISUALS.chunked(2).forEach { rowItems ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("complaint_selected_category_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    rowItems.forEach { item ->
-                        ComplaintCategoryTileCard(
-                            item = item,
-                            selected = selectedCategory == item.category,
-                            enabled = !submitting,
-                            onClick = {
-                                selectedCategoryWire = item.category.wireValue
-                                serverError = null
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = selectedVisual.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = "Loại vấn đề",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = selectedCategory.labelVi,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("complaint_selected_category_label")
+                        )
+                        if (isProjectManager) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = SemanticColors.WarningText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = { isChangingCategory = !isChangingCategory },
+                    enabled = !submitting,
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("complaint_change_category_button")
+                ) {
+                    Text(
+                        text = if (isChangingCategory) "Xong" else "Đổi",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
+        }
+
+        if (isChangingCategory) {
+            Text(
+                text = "Bạn cần hỗ trợ việc gì?",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = SemanticColors.TextPrimary
+            )
+            ComplaintCategoryGrid(
+                selectedCategory = selectedCategory,
+                enabled = !submitting,
+                compact = false,
+                testTagPrefix = "complaint_category_",
+                onSelect = { category ->
+                    selectedCategoryWire = category.wireValue
+                    isChangingCategory = false
+                    serverError = null
+                }
+            )
         }
 
         if (isProjectManager) {
@@ -1327,14 +1396,55 @@ private fun CreateComplaintDialog(
 }
 
 @Composable
+private fun ComplaintCategoryGrid(
+    selectedCategory: WorkerComplaintCategory?,
+    enabled: Boolean,
+    compact: Boolean,
+    testTagPrefix: String,
+    onSelect: (WorkerComplaintCategory) -> Unit
+) {
+    val spacing = if (compact) 8.dp else 10.dp
+    Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+        WorkerComplaintCategory.creatableCategories.chunked(2).forEach { rowCategories ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
+                horizontalArrangement = Arrangement.spacedBy(spacing)
+            ) {
+                rowCategories.forEach { category ->
+                    ComplaintCategoryTileCard(
+                        item = visualForCategory(category),
+                        selected = selectedCategory == category,
+                        enabled = enabled,
+                        compact = compact,
+                        testTag = "$testTagPrefix${category.wireValue}",
+                        onClick = { onSelect(category) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    )
+                }
+                if (rowCategories.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ComplaintCategoryTileCard(
     item: ComplaintCategoryVisual,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    testTag: String = "complaint_category_${item.category.wireValue}"
 ) {
     val cardShape = RoundedCornerShape(14.dp)
+    val isConfidential = WorkerComplaintCategory.forcesConfidentialToPm(item.category.wireValue)
     val bgColor = if (selected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
     } else {
@@ -1355,22 +1465,27 @@ private fun ComplaintCategoryTileCard(
     } else {
         MaterialTheme.colorScheme.primary
     }
+    val tilePadding = if (compact) 10.dp else 12.dp
+    val iconCircleSize = if (compact) 30.dp else 34.dp
+    val iconSize = if (compact) 16.dp else 18.dp
+    val innerSpacing = if (compact) 4.dp else 6.dp
 
     Surface(
         shape = cardShape,
         color = bgColor,
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor),
+        shadowElevation = if (selected) 0.dp else 0.5.dp,
         modifier = modifier
-            .heightIn(min = 76.dp)
+            .heightIn(min = if (compact) 72.dp else 76.dp)
             .clip(cardShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .testTag("complaint_category_${item.category.wireValue}")
+            .testTag(testTag)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(tilePadding),
+            verticalArrangement = Arrangement.spacedBy(innerSpacing)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1380,14 +1495,14 @@ private fun ComplaintCategoryTileCard(
                 Surface(
                     shape = CircleShape,
                     color = iconBg,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(iconCircleSize)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = item.icon,
                             contentDescription = null,
                             tint = iconTint,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(iconSize)
                         )
                     }
                 }
@@ -1398,6 +1513,22 @@ private fun ComplaintCategoryTileCard(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
+                } else if (isConfidential) {
+                    Surface(
+                        shape = CircleShape,
+                        color = SemanticColors.WarningBg,
+                        border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Gửi riêng cấp trên",
+                                tint = SemanticColors.WarningText,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
                 }
             }
             Text(
