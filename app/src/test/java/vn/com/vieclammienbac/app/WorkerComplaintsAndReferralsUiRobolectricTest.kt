@@ -660,7 +660,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                         }
                         """.trimIndent()
                     )
-                    path == "/api/public/jobs/$slug" -> MockResponse().setResponseCode(200).setBody(
+                    path == "/api/public/jobs/$slug?include_contact=true" -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "schema_version": 1,

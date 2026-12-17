@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -67,14 +68,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import vn.com.vieclammienbac.app.data.PartnerFinanceBalanceFilter
 import vn.com.vieclammienbac.app.data.PartnerFinanceFormatters
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyLegacyRow
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyReport
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyRow
 import vn.com.vieclammienbac.app.data.PartnerFinanceOverview
+import vn.com.vieclammienbac.app.data.PartnerFinanceOverviewHelper
 import vn.com.vieclammienbac.app.data.PartnerFinancePartnerSummary
 import vn.com.vieclammienbac.app.data.PartnerFinanceSafePeriod
 import vn.com.vieclammienbac.app.data.PartnerFinanceSubLedger
+import vn.com.vieclammienbac.app.data.PartnerFinanceSummary
 import vn.com.vieclammienbac.app.data.PartnerFinanceTransactionItem
 import vn.com.vieclammienbac.app.data.PartnerFinanceTransactionsPage
 import vn.com.vieclammienbac.app.data.PartnerPortalService
@@ -92,6 +96,7 @@ import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
+import java.util.Locale
 
 @Composable
 fun PartnerProfileScreen(
@@ -528,6 +533,11 @@ private fun PartnerKpiCard(
     }
 }
 
+internal fun computePartnerTotalPages(total: Int, pageSize: Int): Int {
+    val safePageSize = pageSize.coerceAtLeast(1)
+    return if (total <= 0) 0 else (total + safePageSize - 1) / safePageSize
+}
+
 @Composable
 fun PartnerWorkersScreen(
     partnerService: PartnerPortalService,
@@ -542,6 +552,13 @@ fun PartnerWorkersScreen(
     var loading by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var retryNonce by remember { mutableIntStateOf(0) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(page) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     LaunchedEffect(partnerService, searchQuery, selectedProjectId, page, retryNonce) {
         loading = true
@@ -549,6 +566,7 @@ fun PartnerWorkersScreen(
         try {
             workersPage = partnerService.fetchWorkers(
                 page = page,
+                pageSize = 20,
                 search = searchQuery.ifBlank { null },
                 projectId = selectedProjectId
             )
@@ -568,6 +586,7 @@ fun PartnerWorkersScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -635,35 +654,105 @@ fun PartnerWorkersScreen(
                 )
             }
         } else {
-            val itemsList = workersPage?.items.orEmpty()
-            items(itemsList, key = { it.entryId }) { w ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .vlmbCardSurface()
-                        .padding(12.dp)
-                        .testTag("partner_worker_${w.entryId}"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            val wp = workersPage
+            val itemsList = wp?.items.orEmpty()
+            val total = wp?.total ?: itemsList.size
+            val currentPage = (wp?.page ?: page).coerceAtLeast(1)
+            val pageSize = (wp?.pageSize ?: 20).coerceAtLeast(1)
+            val totalPages = computePartnerTotalPages(total, pageSize)
+
+            if (itemsList.isEmpty()) {
+                val hasActiveSearch = searchQuery.isNotBlank() || !selectedProjectId.isNullOrBlank()
+                item(key = "partner_workers_empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .vlmbCardSurface()
+                            .padding(20.dp)
+                            .testTag("partner_workers_empty"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = w.fullName?.takeIf { it.isNotBlank() } ?: w.employeeCode,
+                            text = if (hasActiveSearch) "Không tìm thấy NLĐ phù hợp" else "Chưa có người lao động",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
+                            color = SemanticColors.TextPrimary
                         )
-                        VlmbStatusBadge(
-                            text = w.employmentStatus,
-                            containerColor = if (w.employmentStatus == "ON") SemanticColors.SuccessBg else SemanticColors.SurfaceSubtle,
-                            contentColor = if (w.employmentStatus == "ON") SemanticColors.SuccessText else SemanticColors.TextSecondary
+                        Text(
+                            text = if (hasActiveSearch) {
+                                "Không có NLĐ nào khớp với từ khóa hoặc bộ lọc đã chọn."
+                            } else {
+                                "Hiện chưa có người lao động nào trong danh sách."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary
                         )
                     }
-                    Text("${w.projectName} · Mã: ${w.employeeCode}", style = MaterialTheme.typography.bodySmall.tabularNums(), color = SemanticColors.TextSecondary)
-                    Text("Vào làm: ${w.firstWorkDate}", style = MaterialTheme.typography.labelSmall.tabularNums(), color = SemanticColors.TextMuted)
+                }
+            } else {
+                val start = (currentPage - 1) * pageSize + 1
+                val end = (start + itemsList.size - 1).coerceAtMost(total.coerceAtLeast(start))
+                item(key = "partner_workers_count") {
+                    Text(
+                        text = "Hiển thị $start–$end / $total NLĐ",
+                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                        color = SemanticColors.TextSecondary,
+                        modifier = Modifier.testTag("partner_workers_count_summary")
+                    )
+                }
+                items(itemsList, key = { it.entryId }) { w ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .vlmbCardSurface()
+                            .padding(12.dp)
+                            .testTag("partner_worker_${w.entryId}"),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = w.fullName?.takeIf { it.isNotBlank() } ?: w.employeeCode,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            VlmbStatusBadge(
+                                text = w.employmentStatus,
+                                containerColor = if (w.employmentStatus == "ON") SemanticColors.SuccessBg else SemanticColors.SurfaceSubtle,
+                                contentColor = if (w.employmentStatus == "ON") SemanticColors.SuccessText else SemanticColors.TextSecondary
+                            )
+                        }
+                        Text("${w.projectName} · Mã: ${w.employeeCode}", style = MaterialTheme.typography.bodySmall.tabularNums(), color = SemanticColors.TextSecondary)
+                        Text("Vào làm: ${w.firstWorkDate}", style = MaterialTheme.typography.labelSmall.tabularNums(), color = SemanticColors.TextMuted)
+                    }
+                }
+            }
+
+            if (totalPages > 1) {
+                item(key = "partner_workers_pagination") {
+                    PublicJobsPaginationBar(
+                        page = currentPage,
+                        totalPages = totalPages,
+                        enabled = !loading,
+                        onPrevPage = {
+                            if (!loading && currentPage > 1) {
+                                page = (currentPage - 1).coerceAtMost(totalPages)
+                            }
+                        },
+                        onNextPage = {
+                            if (!loading && currentPage < totalPages) {
+                                page = currentPage + 1
+                            }
+                        },
+                        prevTestTag = "partner_workers_prev_page",
+                        indicatorTestTag = "partner_workers_page_indicator",
+                        nextTestTag = "partner_workers_next_page"
+                    )
                 }
             }
         }
@@ -691,6 +780,9 @@ fun PartnerFinanceScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var overviewPeriodMode by rememberSaveable { mutableStateOf("current") }
+    var overviewPeriodId by rememberSaveable { mutableStateOf<String?>(null) }
+    var overviewBalanceFilterName by rememberSaveable { mutableStateOf(PartnerFinanceBalanceFilter.ALL.name) }
     var selectedMonth by rememberSaveable { mutableStateOf(PartnerFinanceFormatters.currentYearMonthVn()) }
     var selectedReportPeriodId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -731,6 +823,8 @@ fun PartnerFinanceScreen(
     LaunchedEffect(
         partnerService,
         selectedTab,
+        overviewPeriodMode,
+        overviewPeriodId,
         selectedMonth,
         selectedReportPeriodId,
         txPeriodId,
@@ -751,9 +845,15 @@ fun PartnerFinanceScreen(
         try {
             when (selectedTab) {
                 0 -> {
-                    val loaded = partnerService.fetchFinanceOverview()
+                    val loaded = if (overviewPeriodId != null) {
+                        partnerService.fetchFinanceOverview(periodId = overviewPeriodId)
+                    } else {
+                        partnerService.fetchFinanceOverview(periodMode = overviewPeriodMode)
+                    }
                     overview = loaded
-                    availablePeriods = loaded.periods
+                    availablePeriods = loaded.periods.ifEmpty {
+                        if (overviewPeriodId != null) availablePeriods else emptyList()
+                    }
                 }
                 1 -> {
                     val pageResult = partnerService.fetchFinanceTransactions(
@@ -839,7 +939,36 @@ fun PartnerFinanceScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (selectedTab == 1) {
+            val activeBalanceFilter = PartnerFinanceBalanceFilter.entries
+                .firstOrNull { it.name == overviewBalanceFilterName }
+                ?: PartnerFinanceBalanceFilter.ALL
+
+            if (selectedTab == 0 && (availablePeriods.isNotEmpty() || overview?.periodWindow != null || overview?.subLedgers?.isNotEmpty() == true)) {
+                item(key = "overview_filters") {
+                    PartnerFinanceOverviewFilterCard(
+                        availablePeriods = availablePeriods,
+                        showPeriodChips = availablePeriods.isNotEmpty() || overview?.periodWindow != null,
+                        selectedPeriodMode = overviewPeriodMode,
+                        selectedPeriodId = overviewPeriodId,
+                        showBalanceChips = overview?.subLedgers?.isNotEmpty() == true,
+                        selectedBalanceFilter = activeBalanceFilter,
+                        onSelectCurrentPeriod = {
+                            overviewPeriodId = null
+                            overviewPeriodMode = "current"
+                        },
+                        onSelectAllPeriods = {
+                            overviewPeriodId = null
+                            overviewPeriodMode = "all"
+                        },
+                        onSelectPeriodId = { periodId ->
+                            overviewPeriodId = periodId
+                        },
+                        onSelectBalanceFilter = { filter ->
+                            overviewBalanceFilterName = filter.name
+                        }
+                    )
+                }
+            } else if (selectedTab == 1) {
                 item(key = "tx_filters") {
                     PartnerFinanceTransactionsFilterCard(
                         availablePeriods = availablePeriods,
@@ -878,9 +1007,23 @@ fun PartnerFinanceScreen(
                 0 -> {
                     val ov = overview
                     if (ov != null) {
+                        val isAllTime = ov.periodWindow?.mode?.equals("all", ignoreCase = true)
+                            ?: (overviewPeriodId == null && overviewPeriodMode == "all")
+                        val isBalanceFiltered = activeBalanceFilter != PartnerFinanceBalanceFilter.ALL
+                        val visibleSubLedgers = PartnerFinanceOverviewHelper.filterAndSortSubLedgers(
+                            subLedgers = ov.subLedgers,
+                            filter = activeBalanceFilter
+                        )
+                        val displaySummary = PartnerFinanceOverviewHelper.resolveSummary(
+                            baseSummary = ov.summary,
+                            filteredSubLedgers = visibleSubLedgers,
+                            isFiltered = isBalanceFiltered
+                        )
                         item(key = "overview_summary") {
                             PartnerFinanceOverviewSummaryCard(
                                 ov = ov,
+                                displaySummary = displaySummary,
+                                isAllTime = isAllTime,
                                 onViewOverdue = {
                                     txPeriodId = null
                                     txDueStatus = "OVERDUE"
@@ -901,8 +1044,44 @@ fun PartnerFinanceScreen(
                                 PartnerFinanceOverviewEmptyCard()
                             }
                         } else {
-                            items(ov.subLedgers, key = { it.bookKey }) { ledger ->
-                                PartnerFinanceSubLedgerCard(ledger = ledger)
+                            if (isBalanceFiltered && ov.subLedgers.isNotEmpty()) {
+                                item(key = "overview_count_summary") {
+                                    Text(
+                                        text = "Hiển thị ${visibleSubLedgers.size} / ${ov.subLedgers.size} sổ",
+                                        style = MaterialTheme.typography.labelMedium.tabularNums(),
+                                        color = SemanticColors.TextSecondary,
+                                        modifier = Modifier.testTag("partner_finance_overview_count_summary")
+                                    )
+                                }
+                            }
+                            if (isBalanceFiltered && ov.subLedgers.isNotEmpty() && visibleSubLedgers.isEmpty()) {
+                                item(key = "overview_filtered_empty") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .vlmbCardSurface()
+                                            .padding(20.dp)
+                                            .testTag("partner_finance_overview_filtered_empty"),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Không có sổ công nợ phù hợp",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.TextPrimary
+                                        )
+                                        Text(
+                                            text = "Không có sổ nào khớp với bộ lọc trạng thái đã chọn.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = SemanticColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            } else {
+                                items(visibleSubLedgers, key = { it.bookKey }) { ledger ->
+                                    PartnerFinanceSubLedgerCard(ledger = ledger, isAllTime = isAllTime)
+                                }
                             }
                         }
                     }
@@ -1048,24 +1227,166 @@ private fun FinanceLoadingBox() {
 }
 
 @Composable
+private fun PartnerFinanceOverviewFilterCard(
+    availablePeriods: List<PartnerFinanceSafePeriod>,
+    showPeriodChips: Boolean,
+    selectedPeriodMode: String,
+    selectedPeriodId: String?,
+    showBalanceChips: Boolean,
+    selectedBalanceFilter: PartnerFinanceBalanceFilter,
+    onSelectCurrentPeriod: () -> Unit,
+    onSelectAllPeriods: () -> Unit,
+    onSelectPeriodId: (String) -> Unit,
+    onSelectBalanceFilter: (PartnerFinanceBalanceFilter) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (showPeriodChips) {
+            Text(
+                text = "Kỳ công nợ",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = SemanticColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = selectedPeriodId == null && selectedPeriodMode == "current",
+                    onClick = onSelectCurrentPeriod,
+                    label = { Text("Kỳ hiện tại") },
+                    modifier = Modifier.testTag("partner_finance_overview_period_chip_CURRENT")
+                )
+                FilterChip(
+                    selected = selectedPeriodId == null && selectedPeriodMode == "all",
+                    onClick = onSelectAllPeriods,
+                    label = { Text("Tất cả kỳ") },
+                    modifier = Modifier.testTag("partner_finance_overview_period_chip_ALL")
+                )
+                availablePeriods.forEach { period ->
+                    FilterChip(
+                        selected = selectedPeriodId == period.periodId,
+                        onClick = { onSelectPeriodId(period.periodId) },
+                        label = { Text(period.label) },
+                        modifier = Modifier.testTag("partner_finance_overview_period_chip_${period.periodId}")
+                    )
+                }
+            }
+        }
+        if (showBalanceChips) {
+            Text(
+                text = "Trạng thái số dư",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = SemanticColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PartnerFinanceBalanceFilter.entries.forEach { option ->
+                    FilterChip(
+                        selected = selectedBalanceFilter == option,
+                        onClick = { onSelectBalanceFilter(option) },
+                        label = { Text(option.label) },
+                        modifier = Modifier.testTag("partner_finance_overview_balance_chip_${option.name}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PartnerFinanceOverviewSummaryCard(
     ov: PartnerFinanceOverview,
+    displaySummary: PartnerFinanceSummary,
+    isAllTime: Boolean,
     onViewOverdue: () -> Unit
 ) {
-    val hasOverdue = PartnerFinanceFormatters.isPositiveMinor(ov.summary.overduePayableMinor) || ov.summary.overdueEntryCount > 0
+    val hasOverdue = PartnerFinanceFormatters.isPositiveMinor(displaySummary.overduePayableMinor) || displaySummary.overdueEntryCount > 0
+    val hasPeriodTotals = displaySummary.totalOpeningBalanceMinor != null ||
+        displaySummary.totalPeriodPayableMinor != null ||
+        displaySummary.totalPeriodPaidMinor != null
     Column(
         modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         PublicSectionHeading(title = "Số dư Sổ công nợ")
+        ov.periodWindow?.let { pw ->
+            val dateRange = if (!pw.startDate.isNullOrBlank() && !pw.endDate.isNullOrBlank()) {
+                "${pw.startDate} – ${pw.endDate}"
+            } else {
+                null
+            }
+            val windowText = listOfNotNull(pw.label?.takeIf { it.isNotBlank() }, dateRange)
+                .distinct()
+                .joinToString(" · ")
+                .ifEmpty { if (isAllTime) "Tất cả kỳ" else "" }
+            val periodStatusLabel = PartnerFinanceFormatters.periodStatusLabel(pw.status)
+            if (windowText.isNotEmpty() || periodStatusLabel != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("partner_finance_overview_period_window"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = windowText,
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        color = SemanticColors.TextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (periodStatusLabel != null) {
+                        val isOpen = pw.status.equals("OPEN", ignoreCase = true)
+                        VlmbStatusBadge(
+                            text = periodStatusLabel,
+                            containerColor = if (isOpen) SemanticColors.InfoBg else SemanticColors.SuccessBg,
+                            contentColor = if (isOpen) SemanticColors.InfoText else SemanticColors.SuccessText,
+                            borderColor = if (isOpen) SemanticColors.InfoBorder else SemanticColors.SuccessBorder
+                        )
+                    }
+                }
+            }
+        }
         ov.partner?.let { partner ->
             FinancePartnerTaxHeader(partner = partner)
         }
-        FinanceRow("HRP còn phải trả", PartnerFinanceFormatters.formatVndMinor(ov.summary.payableMinor), SemanticColors.SuccessText)
-        if (ov.summary.overduePayableMinor != null || ov.summary.overdueEntryCount > 0) {
+        if (hasPeriodTotals) {
+            displaySummary.totalOpeningBalanceMinor?.let { opening ->
+                if (!isAllTime || PartnerFinanceFormatters.isNonZeroMinor(opening)) {
+                    FinanceRow(
+                        label = "Số dư đầu kỳ",
+                        amount = PartnerFinanceFormatters.formatVndMinor(opening),
+                        amountColor = SemanticColors.TextSecondary
+                    )
+                }
+            }
+            displaySummary.totalPeriodPayableMinor?.let { periodPayable ->
+                FinanceRow(
+                    label = if (isAllTime) "Tổng nợ PS" else "Nợ trong kỳ",
+                    amount = PartnerFinanceFormatters.formatVndMinor(periodPayable),
+                    amountColor = SemanticColors.TextPrimary
+                )
+            }
+            displaySummary.totalPeriodPaidMinor?.let { periodPaid ->
+                FinanceRow(
+                    label = "Đã thanh toán",
+                    amount = PartnerFinanceFormatters.formatVndMinor(periodPaid),
+                    amountColor = SemanticColors.SuccessText
+                )
+            }
+            HorizontalDivider(color = SemanticColors.SurfaceBorder)
+        }
+        FinanceRow("HRP còn phải trả", PartnerFinanceFormatters.formatVndMinor(displaySummary.payableMinor), SemanticColors.SuccessText)
+        if (displaySummary.overduePayableMinor != null || displaySummary.overdueEntryCount > 0) {
             FinanceRow(
                 label = "Nợ quá hạn",
-                amount = PartnerFinanceFormatters.formatVndMinor(ov.summary.overduePayableMinor ?: "0"),
+                amount = PartnerFinanceFormatters.formatVndMinor(displaySummary.overduePayableMinor ?: "0"),
                 amountColor = if (hasOverdue) SemanticColors.ErrorText else SemanticColors.TextSecondary
             )
             if (hasOverdue) {
@@ -1075,7 +1396,7 @@ private fun PartnerFinanceOverviewSummaryCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     VlmbStatusBadge(
-                        text = "${ov.summary.overdueEntryCount} khoản quá hạn",
+                        text = "${displaySummary.overdueEntryCount} khoản quá hạn",
                         containerColor = SemanticColors.ErrorBg,
                         contentColor = SemanticColors.ErrorText,
                         borderColor = SemanticColors.ErrorBorder,
@@ -1093,28 +1414,47 @@ private fun PartnerFinanceOverviewSummaryCard(
                 }
             }
         }
-        FinanceRow("Dư ứng theo sổ dự án", PartnerFinanceFormatters.formatVndMinor(ov.summary.subLedgerAdvanceMinor), SemanticColors.TextPrimary)
-        FinanceRow("Dư ứng chung", PartnerFinanceFormatters.formatVndMinor(ov.summary.sharedAdvanceBalanceMinor), SemanticColors.TextPrimary)
+        FinanceRow("Đã ứng theo sổ dự án", PartnerFinanceFormatters.formatVndMinor(displaySummary.subLedgerAdvanceMinor), SemanticColors.TextPrimary)
+        FinanceRow("Đã ứng chung", PartnerFinanceFormatters.formatVndMinor(displaySummary.sharedAdvanceBalanceMinor), SemanticColors.TextPrimary)
     }
 }
 
 @Composable
-private fun PartnerFinanceSubLedgerCard(ledger: PartnerFinanceSubLedger) {
+private fun PartnerFinanceSubLedgerCard(
+    ledger: PartnerFinanceSubLedger,
+    isAllTime: Boolean = false
+) {
     val hasOverdue = PartnerFinanceFormatters.isPositiveMinor(ledger.overduePayableMinor) || ledger.overdueEntryCount > 0
+    val hasPeriodMetrics = ledger.periodPayableMinor != null ||
+        ledger.periodPaidMinor != null ||
+        ledger.openingBalanceMinor != null
+    val hasPositiveAdvance = PartnerFinanceFormatters.isPositiveMinor(ledger.advanceMinor)
     Column(
-        modifier = Modifier.fillMaxWidth().vlmbCardSurface().padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .vlmbCardSurface()
+            .padding(12.dp)
+            .testTag("partner_finance_sub_ledger_${ledger.bookKey}"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            VlmbStatusBadge(
+                text = PartnerFinanceFormatters.contractTypeLabel(ledger.contractType),
+                containerColor = SemanticColors.SurfaceSubtle,
+                contentColor = SemanticColors.TextSecondary,
+                borderColor = SemanticColors.SurfaceBorder
+            )
             Text(
                 text = ledger.projectDisplayName?.takeIf { it.isNotBlank() }
                     ?: PartnerFinanceFormatters.ledgerScopeLabel(ledger.ledgerScope),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             if (hasOverdue) {
@@ -1126,12 +1466,59 @@ private fun PartnerFinanceSubLedgerCard(ledger: PartnerFinanceSubLedger) {
                 )
             }
         }
-        Text(PartnerFinanceFormatters.contractTypeLabel(ledger.contractType), style = MaterialTheme.typography.labelSmall, color = SemanticColors.TextMuted)
-        FinanceRow(
-            PartnerFinanceFormatters.directionLabel(ledger.balanceDirection),
-            PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
-            SemanticColors.TextPrimary
-        )
+        HorizontalDivider(color = SemanticColors.SurfaceBorder.copy(alpha = 0.75f))
+        if (hasPeriodMetrics) {
+            ledger.openingBalanceMinor?.let { opening ->
+                if (!isAllTime || PartnerFinanceFormatters.isNonZeroMinor(opening)) {
+                    FinanceRow(
+                        label = "Số dư đầu kỳ",
+                        amount = PartnerFinanceFormatters.formatVndMinor(opening),
+                        amountColor = SemanticColors.TextSecondary
+                    )
+                }
+            }
+            ledger.periodPayableMinor?.let { periodPayable ->
+                FinanceRow(
+                    label = if (isAllTime) "Tổng nợ PS" else "Nợ trong kỳ",
+                    amount = PartnerFinanceFormatters.formatVndMinor(periodPayable),
+                    amountColor = SemanticColors.TextPrimary
+                )
+            }
+            ledger.periodPaidMinor?.let { periodPaid ->
+                FinanceRow(
+                    label = "Đã thanh toán",
+                    amount = PartnerFinanceFormatters.formatVndMinor(periodPaid),
+                    amountColor = SemanticColors.SuccessText
+                )
+            }
+            val remainingColor = when (ledger.balanceDirection.trim().uppercase(Locale.US)) {
+                "PAYABLE" -> if (PartnerFinanceFormatters.isNonZeroMinor(ledger.currentBalanceMinor)) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    SemanticColors.TextSecondary
+                }
+                "ADVANCE" -> SemanticColors.InfoText
+                else -> SemanticColors.TextSecondary
+            }
+            FinanceRow(
+                label = "Còn lại",
+                amount = PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
+                amountColor = remainingColor
+            )
+        } else {
+            FinanceRow(
+                PartnerFinanceFormatters.directionLabel(ledger.balanceDirection),
+                PartnerFinanceFormatters.formatVndMinor(ledger.currentBalanceMinor),
+                SemanticColors.TextPrimary
+            )
+        }
+        if (hasPositiveAdvance) {
+            FinanceRow(
+                label = "Đã ứng",
+                amount = PartnerFinanceFormatters.formatVndMinor(ledger.advanceMinor),
+                amountColor = SemanticColors.InfoText
+            )
+        }
         if (hasOverdue) {
             FinanceRow(
                 label = "Nợ quá hạn",

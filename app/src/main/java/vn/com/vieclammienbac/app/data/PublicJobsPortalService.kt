@@ -84,7 +84,10 @@ data class PublicJobItem(
     val general: PublicJobGeneral,
     val candidate: PublicJobCandidate,
     val compensation: PublicJobCompensationSection,
-    val documents: PublicJobDocumentsSection
+    val documents: PublicJobDocumentsSection,
+    val contactPhone: String? = null,
+    val contactName: String? = null,
+    val contactRole: String? = null
 )
 
 data class PublicJobsPagination(
@@ -164,7 +167,10 @@ data class PublicJobCardViewModel(
     val salaryAdvanceAvailable: Boolean,
     val publishedAtDisplay: String,
     val updatedAtDisplay: String,
-    val laborTypes: List<PublicJobLaborTypeSummary>
+    val laborTypes: List<PublicJobLaborTypeSummary>,
+    val contactPhone: String? = null,
+    val contactName: String? = null,
+    val contactRole: String? = null
 )
 
 data class PublicJobDetailGeneralViewModel(
@@ -196,7 +202,10 @@ data class PublicJobDetailViewModel(
     val general: PublicJobDetailGeneralViewModel,
     val candidate: PublicJobDetailCandidateViewModel,
     val compensation: PublicJobDetailCompensationViewModel,
-    val documents: PublicJobDetailDocumentsViewModel
+    val documents: PublicJobDetailDocumentsViewModel,
+    val contactPhone: String? = null,
+    val contactName: String? = null,
+    val contactRole: String? = null
 )
 
 class PublicJobsApiException(
@@ -467,6 +476,7 @@ object PublicJobsContract {
             .addQueryParameter("page", safePage.toString())
             .addQueryParameter("page_size", safePageSize.toString())
             .addQueryParameter("sort", safeSort)
+            .addQueryParameter("include_contact", "true")
 
         query.q?.trim()?.takeIf { it.isNotEmpty() }?.take(MAX_QUERY_LENGTH)?.let {
             builder.addQueryParameter("q", it)
@@ -499,6 +509,7 @@ object PublicJobsContract {
             .toHttpUrlOrNull()!!
             .newBuilder()
             .addPathSegment(cleanSlug)
+            .addQueryParameter("include_contact", "true")
             .build()
         return toRelativePath(built)
     }
@@ -777,7 +788,10 @@ object PublicJobsContract {
                 general = general,
                 candidate = candidate,
                 compensation = compensation,
-                documents = documents
+                documents = documents,
+                contactPhone = obj.optNonBlankString("contact_phone"),
+                contactName = obj.optNonBlankString("contact_name"),
+                contactRole = obj.optNonBlankString("contact_role")
             )
         }
     }
@@ -1157,6 +1171,15 @@ object PublicJobsContract {
         }
     }
 
+    fun formatContactLabel(contactRole: String?, contactName: String?): String {
+        val name = contactName?.trim()?.takeIf { it.isNotEmpty() }
+        return when (contactRole?.trim()?.uppercase(Locale.ROOT)) {
+            "PROJECT_MANAGER" -> if (name != null) "QLDA · $name" else "QLDA"
+            "POSTER" -> name ?: "Người đăng tin"
+            else -> name ?: "Liên hệ"
+        }
+    }
+
     fun toCardViewModel(item: PublicJobItem): PublicJobCardViewModel {
         val provinceName = PublicJobsSchemaHelper.formatText(item.location.provinceName)
         val industrialParkName = PublicJobsSchemaHelper.formatText(item.location.industrialParkName)
@@ -1193,7 +1216,10 @@ object PublicJobsContract {
             salaryAdvanceAvailable = item.compensation.salaryAdvanceAvailable,
             publishedAtDisplay = PublicJobsSchemaHelper.formatTimestampVi(item.publishedAt),
             updatedAtDisplay = PublicJobsSchemaHelper.formatTimestampVi(item.updatedAt),
-            laborTypes = item.general.laborTypes
+            laborTypes = item.general.laborTypes,
+            contactPhone = item.contactPhone,
+            contactName = item.contactName,
+            contactRole = item.contactRole
         )
     }
 
@@ -1227,7 +1253,10 @@ object PublicJobsContract {
             ),
             candidate = PublicJobsSchemaHelper.toDetailCandidateViewModel(item.candidate),
             compensation = PublicJobsSchemaHelper.toDetailCompensationViewModel(item.compensation),
-            documents = PublicJobsSchemaHelper.toDetailDocumentsViewModel(item.documents)
+            documents = PublicJobsSchemaHelper.toDetailDocumentsViewModel(item.documents),
+            contactPhone = item.contactPhone,
+            contactName = item.contactName,
+            contactRole = item.contactRole
         )
     }
 }
