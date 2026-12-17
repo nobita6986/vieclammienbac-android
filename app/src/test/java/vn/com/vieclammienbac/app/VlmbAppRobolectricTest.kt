@@ -371,7 +371,7 @@ class VlmbAppRobolectricTest {
                         .setResponseCode(200)
                         .setHeader("Content-Type", "application/json")
                         .setBody(listEnvelopeJson(sparseItemJson))
-                    path == "/api/public/jobs/$slug" -> MockResponse()
+                    path == "/api/public/jobs/$slug?include_contact=true" -> MockResponse()
                         .setResponseCode(200)
                         .setHeader("Content-Type", "application/json")
                         .setBody(

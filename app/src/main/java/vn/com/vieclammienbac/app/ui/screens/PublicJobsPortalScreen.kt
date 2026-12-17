@@ -835,6 +835,14 @@ private fun PublicJobSummaryCard(
             }
         }
 
+        PublicJobContactPhoneRow(
+            contactPhone = card.contactPhone,
+            contactName = card.contactName,
+            contactRole = card.contactRole,
+            testTag = "public_job_contact_${card.publicSlug}",
+            compact = true
+        )
+
         HorizontalDivider(color = SemanticColors.SurfaceBorder.copy(alpha = 0.7f))
 
         Row(
@@ -972,12 +980,89 @@ private fun PublicCardBadgePill(
 }
 
 @Composable
-private fun PublicJobsPaginationBar(
+private fun PublicJobContactPhoneRow(
+    contactPhone: String?,
+    contactName: String?,
+    contactRole: String?,
+    testTag: String,
+    compact: Boolean = true
+) {
+    val phone = contactPhone?.trim()?.takeIf { it.isNotEmpty() } ?: return
+    val telUri = normalizeTelUri(phone) ?: return
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val label = PublicJobsContract.formatContactLabel(contactRole, contactName)
+    if (compact) {
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+            color = SemanticColors.InfoBg.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, SemanticColors.InfoBorder.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusXS))
+                .clickable {
+                    VlmbHaptics.tick(haptic)
+                    launchExternalIntent(context, Intent.ACTION_DIAL, telUri)
+                }
+                .testTag(testTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Phone,
+                    contentDescription = "Gọi $label",
+                    tint = SemanticColors.InfoText,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = SemanticColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = phone,
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = SemanticColors.InfoText,
+                    maxLines = 1
+                )
+            }
+        }
+    } else {
+        PublicContactActionRow(
+            icon = Icons.Default.Phone,
+            label = label,
+            value = phone,
+            testTag = testTag,
+            badgeContainerColor = SemanticColors.SuccessBg,
+            badgeContentColor = SemanticColors.SuccessText,
+            onClick = {
+                VlmbHaptics.tick(haptic)
+                launchExternalIntent(context, Intent.ACTION_DIAL, telUri)
+            }
+        )
+    }
+}
+
+@Composable
+internal fun PublicJobsPaginationBar(
     page: Int,
     totalPages: Int,
     enabled: Boolean,
     onPrevPage: () -> Unit,
-    onNextPage: () -> Unit
+    onNextPage: () -> Unit,
+    prevTestTag: String = "public_jobs_prev_page",
+    indicatorTestTag: String = "public_jobs_page_indicator",
+    nextTestTag: String = "public_jobs_next_page"
 ) {
     Row(
         modifier = Modifier
@@ -994,7 +1079,7 @@ private fun PublicJobsPaginationBar(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             modifier = Modifier
                 .height(34.dp)
-                .testTag("public_jobs_prev_page")
+                .testTag(prevTestTag)
         ) {
             Icon(
                 imageVector = Icons.Default.ChevronLeft,
@@ -1010,7 +1095,7 @@ private fun PublicJobsPaginationBar(
             style = MaterialTheme.typography.labelMedium.tabularNums(),
             fontWeight = FontWeight.SemiBold,
             color = SemanticColors.TextPrimary,
-            modifier = Modifier.testTag("public_jobs_page_indicator")
+            modifier = Modifier.testTag(indicatorTestTag)
         )
 
         OutlinedButton(
@@ -1020,7 +1105,7 @@ private fun PublicJobsPaginationBar(
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
             modifier = Modifier
                 .height(34.dp)
-                .testTag("public_jobs_next_page")
+                .testTag(nextTestTag)
         ) {
             Text("Sau", style = MaterialTheme.typography.labelMedium)
             Spacer(modifier = Modifier.width(4.dp))
@@ -1628,6 +1713,14 @@ private fun PublicJobDetailDialog(
                             )
                         }
                     }
+
+                    PublicJobContactPhoneRow(
+                        contactPhone = detailViewModel.contactPhone,
+                        contactName = detailViewModel.contactName,
+                        contactRole = detailViewModel.contactRole,
+                        testTag = "public_job_detail_contact_phone",
+                        compact = false
+                    )
 
                     if (showReferFriendButton) {
                         OutlinedButton(

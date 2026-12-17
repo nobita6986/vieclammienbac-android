@@ -4,6 +4,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigInteger
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -101,6 +102,17 @@ data class PartnerFinanceResolvedPeriodWindow(
     val month: String?
 )
 
+data class PartnerFinancePeriodWindow(
+    val mode: String? = null,
+    val periodId: String? = null,
+    val periodCode: String? = null,
+    val label: String? = null,
+    val startDate: String? = null,
+    val endDate: String? = null,
+    val status: String? = null,
+    val month: String? = null
+)
+
 data class PartnerFinanceSummary(
     val payableMinor: String,
     val subLedgerAdvanceMinor: String,
@@ -109,7 +121,10 @@ data class PartnerFinanceSummary(
     val subLedgerCount: Int,
     val hasAnyLedger: Boolean,
     val overduePayableMinor: String? = null,
-    val overdueEntryCount: Int = 0
+    val overdueEntryCount: Int = 0,
+    val totalOpeningBalanceMinor: String? = null,
+    val totalPeriodPayableMinor: String? = null,
+    val totalPeriodPaidMinor: String? = null
 )
 
 data class PartnerFinanceSubLedger(
@@ -125,7 +140,13 @@ data class PartnerFinanceSubLedger(
     val entryCount: Int,
     val latestEffectiveDate: String?,
     val overduePayableMinor: String? = null,
-    val overdueEntryCount: Int = 0
+    val overdueEntryCount: Int = 0,
+    val openingBalanceMinor: String? = null,
+    val periodPayableMinor: String? = null,
+    val periodPaidMinor: String? = null,
+    val periodPaymentMinor: String? = null,
+    val periodAdvanceOffsetMinor: String? = null,
+    val periodEntryCount: Int? = null
 )
 
 data class PartnerFinanceOverview(
@@ -134,7 +155,8 @@ data class PartnerFinanceOverview(
     val subLedgers: List<PartnerFinanceSubLedger>,
     val availableProjects: List<PartnerAvailableProject>,
     val partner: PartnerFinancePartnerSummary? = null,
-    val periods: List<PartnerFinanceSafePeriod> = emptyList()
+    val periods: List<PartnerFinanceSafePeriod> = emptyList(),
+    val periodWindow: PartnerFinancePeriodWindow? = null
 )
 
 data class PartnerFinanceTransactionItem(
@@ -327,7 +349,74 @@ object PartnerFinanceFormatters {
 
     fun isPositiveMinor(raw: String?): Boolean {
         val value = raw?.trim()?.toBigIntegerOrNull() ?: return false
-        return value > java.math.BigInteger.ZERO
+        return value > BigInteger.ZERO
+    }
+
+    fun isNonZeroMinor(raw: String?): Boolean {
+        val value = raw?.trim()?.toBigIntegerOrNull() ?: return false
+        return value != BigInteger.ZERO
+    }
+}
+
+enum class PartnerFinanceBalanceFilter(val label: String) {
+    ALL("Tất cả"),
+    NON_ZERO("Còn số dư"),
+    PAYABLE("Phải trả"),
+    OVERDUE("Quá hạn")
+}
+
+object PartnerFinanceOverviewHelper {
+    private fun parseMinorOrZero(raw: String?): BigInteger =
+        raw?.trim()?.toBigIntegerOrNull() ?: BigInteger.ZERO
+
+    private fun isOverdue(ledger: PartnerFinanceSubLedger): Boolean =
+        PartnerFinanceFormatters.isPositiveMinor(ledger.overduePayableMinor) || ledger.overdueEntryCount > 0
+
+    fun filterAndSortSubLedgers(
+        subLedgers: List<PartnerFinanceSubLedger>,
+        filter: PartnerFinanceBalanceFilter
+    ): List<PartnerFinanceSubLedger> {
+        val filtered = when (filter) {
+            PartnerFinanceBalanceFilter.ALL -> subLedgers
+            PartnerFinanceBalanceFilter.NON_ZERO -> subLedgers.filter {
+                parseMinorOrZero(it.currentBalanceMinor).abs() > BigInteger.ZERO
+            }
+            PartnerFinanceBalanceFilter.PAYABLE -> subLedgers.filter { ledger ->
+                PartnerFinanceFormatters.isPositiveMinor(ledger.payableMinor) ||
+                    (ledger.balanceDirection.equals("PAYABLE", ignoreCase = true) &&
+                        parseMinorOrZero(ledger.currentBalanceMinor).abs() > BigInteger.ZERO)
+            }
+            PartnerFinanceBalanceFilter.OVERDUE -> subLedgers.filter(::isOverdue)
+        }
+        return filtered.sortedWith(
+            compareByDescending<PartnerFinanceSubLedger> {
+                parseMinorOrZero(it.currentBalanceMinor).abs() > BigInteger.ZERO
+            }
+                .thenByDescending(::isOverdue)
+                .thenByDescending { parseMinorOrZero(it.currentBalanceMinor).abs() }
+        )
+    }
+
+    fun resolveSummary(
+        baseSummary: PartnerFinanceSummary,
+        filteredSubLedgers: List<PartnerFinanceSubLedger>,
+        isFiltered: Boolean
+    ): PartnerFinanceSummary {
+        if (!isFiltered) return baseSummary
+        fun sumOptional(base: String?, selector: (PartnerFinanceSubLedger) -> String?): String? {
+            if (base == null && filteredSubLedgers.none { selector(it) != null }) return null
+            return filteredSubLedgers.fold(BigInteger.ZERO) { acc, item -> acc + parseMinorOrZero(selector(item)) }.toString()
+        }
+        return baseSummary.copy(
+            payableMinor = filteredSubLedgers.fold(BigInteger.ZERO) { acc, it -> acc + parseMinorOrZero(it.payableMinor) }.toString(),
+            subLedgerAdvanceMinor = filteredSubLedgers.fold(BigInteger.ZERO) { acc, it -> acc + parseMinorOrZero(it.advanceMinor) }.toString(),
+            subLedgerCount = filteredSubLedgers.size,
+            overduePayableMinor = sumOptional(baseSummary.overduePayableMinor) { it.overduePayableMinor },
+            overdueEntryCount = filteredSubLedgers.sumOf { it.overdueEntryCount },
+            totalOpeningBalanceMinor = sumOptional(baseSummary.totalOpeningBalanceMinor) { it.openingBalanceMinor },
+            totalPeriodPayableMinor = sumOptional(baseSummary.totalPeriodPayableMinor) { it.periodPayableMinor },
+            totalPeriodPaidMinor = sumOptional(baseSummary.totalPeriodPaidMinor) { it.periodPaidMinor }
+        )
     }
 }
 
@@ -452,17 +541,37 @@ class PartnerPortalService(
 
     suspend fun fetchFinanceOverview(
         projectId: String? = null,
-        contractType: String = "all"
+        contractType: String = "all",
+        periodMode: String? = null,
+        periodId: String? = null,
+        month: String? = null,
+        fromDate: String? = null,
+        toDate: String? = null
     ): PartnerFinanceOverview {
         val builder = "https://placeholder.local/api/partner/finance".toHttpUrlOrNull()!!.newBuilder()
             .addQueryParameter("contract_type", contractType)
         projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("project_id", it) }
+        val cleanPeriodId = periodId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPeriodMode = periodMode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        val cleanMonth = month?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanFromDate = fromDate?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanToDate = toDate?.trim()?.takeIf { it.isNotEmpty() }
+        when {
+            cleanPeriodId != null -> builder.addQueryParameter("period_id", cleanPeriodId)
+            cleanPeriodMode in setOf("current", "all") -> builder.addQueryParameter("period_mode", cleanPeriodMode)
+            cleanMonth != null -> builder.addQueryParameter("month", cleanMonth)
+            cleanFromDate != null && cleanToDate != null -> {
+                builder.addQueryParameter("from_date", cleanFromDate)
+                builder.addQueryParameter("to_date", cleanToDate)
+            }
+        }
         val json = httpClient.getJson(toRelativePath(builder.build()))
         val ov = json.optJSONObject("overview")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu tổng quan Sổ công nợ.")
         val sum = ov.optJSONObject("summary") ?: JSONObject()
         val partner = parsePartnerSummary(ov.optJSONObject("partner"))
         val periods = parseSafePeriods(ov.optJSONArray("periods"))
+        val periodWindow = parseOverviewPeriodWindow(ov.optJSONObject("period_window") ?: json.optJSONObject("period_window"))
         val ledgersArr = ov.optJSONArray("sub_ledgers") ?: JSONArray()
         val ledgers = buildList {
             for (i in 0 until ledgersArr.length()) {
@@ -481,7 +590,13 @@ class PartnerPortalService(
                         entryCount = o.optInt("entry_count", 0),
                         latestEffectiveDate = o.optNullableString("latest_effective_date"),
                         overduePayableMinor = o.optNullableString("overdue_payable_minor"),
-                        overdueEntryCount = o.optInt("overdue_entry_count", 0)
+                        overdueEntryCount = o.optInt("overdue_entry_count", 0),
+                        openingBalanceMinor = o.optNullableString("opening_balance_minor"),
+                        periodPayableMinor = o.optNullableString("period_payable_minor"),
+                        periodPaidMinor = o.optNullableString("period_paid_minor"),
+                        periodPaymentMinor = o.optNullableString("period_payment_minor"),
+                        periodAdvanceOffsetMinor = o.optNullableString("period_advance_offset_minor"),
+                        periodEntryCount = o.optNullableInt("period_entry_count")
                     )
                 )
             }
@@ -511,12 +626,16 @@ class PartnerPortalService(
                 subLedgerCount = sum.optInt("sub_ledger_count", ledgers.size),
                 hasAnyLedger = sum.optBoolean("has_any_ledger", false),
                 overduePayableMinor = sum.optNullableString("overdue_payable_minor"),
-                overdueEntryCount = sum.optInt("overdue_entry_count", 0)
+                overdueEntryCount = sum.optInt("overdue_entry_count", 0),
+                totalOpeningBalanceMinor = sum.optNullableString("total_opening_balance_minor"),
+                totalPeriodPayableMinor = sum.optNullableString("total_period_payable_minor"),
+                totalPeriodPaidMinor = sum.optNullableString("total_period_paid_minor")
             ),
             subLedgers = ledgers,
             availableProjects = projects,
             partner = partner,
-            periods = periods
+            periods = periods,
+            periodWindow = periodWindow
         )
     }
 
@@ -721,6 +840,21 @@ class PartnerPortalService(
         }
     }
 
+    private fun parseOverviewPeriodWindow(obj: JSONObject?): PartnerFinancePeriodWindow? {
+        if (obj == null) return null
+        val parsed = PartnerFinancePeriodWindow(
+            mode = obj.optNullableString("mode"),
+            periodId = obj.optNullableString("period_id"),
+            periodCode = obj.optNullableString("period_code"),
+            label = obj.optNullableString("label"),
+            startDate = obj.optNullableString("start_date"),
+            endDate = obj.optNullableString("end_date"),
+            status = obj.optNullableString("status"),
+            month = obj.optNullableString("month")
+        )
+        return if (parsed == PartnerFinancePeriodWindow()) null else parsed
+    }
+
     private fun parseResolvedPeriodWindow(obj: JSONObject?): PartnerFinanceResolvedPeriodWindow? {
         if (obj == null) return null
         val startDate = obj.optString("start_date", "").trim()
@@ -792,5 +926,15 @@ class PartnerPortalService(
     private fun JSONObject.optNullableString(key: String): String? {
         if (!has(key) || isNull(key)) return null
         return optString(key, "").trim().ifEmpty { null }
+    }
+
+    private fun JSONObject.optNullableInt(key: String): Int? {
+        if (!has(key) || isNull(key)) return null
+        return when (val raw = opt(key)) {
+            is Int -> raw
+            is Number -> raw.toInt()
+            is String -> raw.trim().toIntOrNull()
+            else -> null
+        }
     }
 }

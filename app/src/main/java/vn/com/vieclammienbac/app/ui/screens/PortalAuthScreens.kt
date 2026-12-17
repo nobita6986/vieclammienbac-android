@@ -583,7 +583,7 @@ fun PortalAccountMenuDialog(
                 AccountMenuShortcut(PortalAppTab.WORKER_EPISODES, "Lịch sử làm việc", Icons.Default.History, "menu_worker_history"),
                 AccountMenuShortcut(PortalAppTab.WORKER_PAYROLL, "Bảng lương & Ứng lương", Icons.Default.AccountBalanceWallet, "menu_worker_payroll"),
                 AccountMenuShortcut(PortalAppTab.WORKER_REFERRALS, "Giới thiệu bạn bè", Icons.Default.GroupAdd, "menu_worker_referrals"),
-                AccountMenuShortcut(PortalAppTab.WORKER_COMPLAINTS, "Khiếu nại của tôi", Icons.Default.Feedback, "menu_worker_complaints")
+                AccountMenuShortcut(PortalAppTab.WORKER_COMPLAINTS, "Kiến nghị - Khiếu nại", Icons.Default.Feedback, "menu_worker_complaints")
             )
             actor.isVendor -> listOf(
                 AccountMenuShortcut(PortalAppTab.PARTNER_RECRUITMENT, "Tuyển dụng của tôi", Icons.Default.Analytics, "menu_vendor_recruitment"),

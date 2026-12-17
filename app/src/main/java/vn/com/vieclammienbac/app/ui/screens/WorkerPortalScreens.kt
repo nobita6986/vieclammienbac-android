@@ -276,7 +276,7 @@ fun WorkerProfileScreen(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Khiếu nại của tôi",
+                        text = "Kiến nghị - Khiếu nại",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = SemanticColors.TextPrimary

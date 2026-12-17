@@ -205,8 +205,12 @@ class PublicJobsPortalContractTest {
     @Test
     fun buildListPath_formatsAllQueryParametersAndClampsBounds() {
         assertEquals(
-            "/api/public/jobs?page=1&page_size=12&sort=updated_desc",
+            "/api/public/jobs?page=1&page_size=12&sort=updated_desc&include_contact=true",
             PublicJobsContract.buildListPath()
+        )
+        assertEquals(
+            "/api/public/jobs/luxshare-bac-giang?include_contact=true",
+            PublicJobsContract.buildDetailPath("luxshare-bac-giang")
         )
 
         val longQuery = "a".repeat(150)
@@ -228,6 +232,7 @@ class PublicJobsPortalContractTest {
         assertTrue(fullPath.contains("page=1"))
         assertTrue(fullPath.contains("page_size=50"))
         assertTrue(fullPath.contains("sort=published_desc"))
+        assertTrue(fullPath.contains("include_contact=true"))
         assertTrue(fullPath.contains("q=${"a".repeat(120)}"))
         assertTrue(fullPath.contains("province_code=BG"))
         assertTrue(fullPath.contains("industrial_park_code=BG_QUANG_CHAU"))
@@ -266,6 +271,7 @@ class PublicJobsPortalContractTest {
         assertEquals("GET", recorded.method)
         val requestPath = recorded.path.orEmpty()
         assertTrue(requestPath.startsWith("/api/public/jobs?"))
+        assertTrue(requestPath.contains("include_contact=true"))
         assertTrue(requestPath.contains("q=Luxshare"))
         assertTrue(requestPath.contains("province_code=BG"))
         assertTrue(requestPath.contains("industrial_park_code=BG_QUANG_CHAU"))
@@ -383,6 +389,7 @@ class PublicJobsPortalContractTest {
 
         val service = PublicJobsPortalService(baseUrl = server.url("/").toString().trimEnd('/'))
         val canonicalResult = service.fetchPublicJobDetail(canonicalSlug)
+        assertEquals("/api/public/jobs/$canonicalSlug?include_contact=true", server.takeRequest().path)
         assertEquals(PublicJobsContract.MATCH_STATUS_FOUND_CANONICAL, canonicalResult.matchStatus)
         assertEquals(canonicalSlug, canonicalResult.canonicalSlug)
         assertEquals(3, canonicalResult.relatedItems.size)
@@ -946,5 +953,84 @@ class PublicJobsPortalContractTest {
         assertEquals(BuildConfig.VERSION_NAME, postReq.getHeader("X-App-Version"))
         assertEquals(BuildConfig.VERSION_CODE.toString(), postReq.getHeader("X-App-Build"))
         assertEquals("vn.com.vieclammienbac.app", postReq.getHeader("X-App-Id"))
+    }
+
+    @Test
+    fun publicJobsContact_parsesPresentAndAbsentFieldsFormatsLabelsAndStillRejectsManagerKeys() {
+        val mainId = "11111111-1111-4111-8111-111111111111"
+        val relId = "22222222-2222-4222-8222-222222222222"
+        val withContact = JSONObject(sampleJobJson(briefId = mainId)).apply {
+            put("contact_phone", "0912 345 678")
+            put("contact_name", "Nguyễn Văn Hùng")
+            put("contact_role", "PROJECT_MANAGER")
+        }
+        val relWithNulls = JSONObject(sampleJobJson(briefId = relId, slugPrefix = "rel-job")).apply {
+            put("contact_phone", JSONObject.NULL)
+            put("contact_name", "   ")
+            put("contact_role", "POSTER")
+        }
+        val legacyAbsent = JSONObject(sampleJobJson(briefId = relId, slugPrefix = "legacy-job"))
+
+        val listParsed = PublicJobsContract.parseListEnvelope(
+            JSONObject(listEnvelopeJson("$withContact,$legacyAbsent", totalCount = 2))
+        )
+        val first = listParsed.items[0]
+        assertEquals("0912 345 678", first.contactPhone)
+        assertEquals("Nguyễn Văn Hùng", first.contactName)
+        assertEquals("PROJECT_MANAGER", first.contactRole)
+
+        val card = PublicJobsContract.toCardViewModel(first)
+        assertEquals("0912 345 678", card.contactPhone)
+        assertEquals("Nguyễn Văn Hùng", card.contactName)
+        assertEquals("PROJECT_MANAGER", card.contactRole)
+
+        val second = listParsed.items[1]
+        assertNull(second.contactPhone)
+        assertNull(second.contactName)
+        assertNull(second.contactRole)
+
+        val detailParsed = PublicJobsContract.parseDetailEnvelope(
+            JSONObject(
+                """
+                {
+                  "schema_version": 1,
+                  "data": {
+                    "match_status": "FOUND_CANONICAL",
+                    "canonical_slug": "cong-ty-tnhh-luxshare-ict-$mainId",
+                    "item": $withContact,
+                    "related_items": [$relWithNulls]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        val detailVm = PublicJobsContract.toDetailViewModel(detailParsed.item)
+        assertEquals("0912 345 678", detailVm.contactPhone)
+        assertEquals("Nguyễn Văn Hùng", detailVm.contactName)
+        assertEquals("PROJECT_MANAGER", detailVm.contactRole)
+        assertNull(detailParsed.relatedItems.single().contactPhone)
+        assertNull(detailParsed.relatedItems.single().contactName)
+        assertEquals("POSTER", detailParsed.relatedItems.single().contactRole)
+
+        assertEquals("QLDA · Nguyễn Văn Hùng", PublicJobsContract.formatContactLabel("PROJECT_MANAGER", "Nguyễn Văn Hùng"))
+        assertEquals("QLDA", PublicJobsContract.formatContactLabel("PROJECT_MANAGER", null))
+        assertEquals("Trần Thị Lan", PublicJobsContract.formatContactLabel("POSTER", "Trần Thị Lan"))
+        assertEquals("Người đăng tin", PublicJobsContract.formatContactLabel("POSTER", ""))
+        assertEquals("Phòng Tuyển dụng", PublicJobsContract.formatContactLabel("CONTACT", "Phòng Tuyển dụng"))
+        assertEquals("Liên hệ", PublicJobsContract.formatContactLabel("CONTACT", null))
+        assertEquals("Liên hệ", PublicJobsContract.formatContactLabel(null, null))
+
+        // manager_phone & manager_name remain strictly rejected even alongside valid contact_* fields
+        for (forbidden in listOf("manager_phone", "manager_name")) {
+            val dirty = JSONObject(withContact.toString()).put(forbidden, "0900000000")
+            try {
+                PublicJobsContract.parseJobItem(dirty)
+                fail("Expected $forbidden to remain rejected")
+            } catch (e: PublicJobsApiException) {
+                assertEquals("PUBLIC_JOBS_FORBIDDEN_INTERNAL_FIELDS", e.backendCode)
+            }
+        }
+        assertTrue("manager_phone" in PublicJobsContract.FORBIDDEN_INTERNAL_KEYS)
+        assertTrue("manager_name" in PublicJobsContract.FORBIDDEN_INTERNAL_KEYS)
     }
 }

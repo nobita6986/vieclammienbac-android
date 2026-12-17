@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -405,12 +406,28 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         waitUntilOrFail("worker_profile_complaints_button") {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_complaints_button")).fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.onNodeWithText("Kiến nghị - Khiếu nại", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            composeTestRule.onAllNodesWithText("Khiếu nại của tôi", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        )
         composeTestRule.onNodeWithTag("worker_profile_complaints_button").performClick()
 
         waitUntilOrFail("complaint_card_cmp-closed") {
             composeTestRule.onAllNodes(hasTestTag("complaint_card_cmp-closed")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("Khiếu nại của tôi", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Kiến nghị - Khiếu nại", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            composeTestRule.onAllNodesWithText("Khiếu nại của tôi", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        )
+        composeTestRule.onNodeWithTag("worker_complaints_create_button").assertDoesNotExist()
+        assertTrue(
+            composeTestRule.onAllNodesWithText("Gửi khiếu nại", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+        )
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_ATTENDANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_PAYROLL_ADVANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_WORKPLACE_ENVIRONMENT").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_PROJECT_MANAGER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_OTHER").assertDoesNotExist()
         composeTestRule.onNodeWithText("Mới gửi (0)", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Đã xong (1)", useUnmergedTree = true).assertIsDisplayed()
 
@@ -424,32 +441,57 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithTag("complaint_detail_close_button").performClick()
         composeTestRule.waitForIdle()
 
-        // Create new complaint: 2x2 visual icon category cards (no OTHER), no switch, no title, up to 10 photos
-        composeTestRule.onNodeWithTag("worker_complaints_create_button").performClick()
-        waitUntilOrFail("create_complaint_dialog") {
+        // Tap PROJECT_MANAGER quick tile -> opens dialog pre-selected with compact row + BoD confidentiality banner
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_PROJECT_MANAGER").performClick()
+        waitUntilOrFail("create_complaint_dialog_pm") {
             composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("Bạn cần hỗ trợ việc gì?", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("complaint_category_PAYROLL_ADVANCE").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("complaint_category_WORKPLACE_ENVIRONMENT").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Thiếu công, sai giờ", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithText("Gửi riêng cấp trên", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("complaint_category_OTHER").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("complaint_title_input").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertDoesNotExist()
-
-        // Selecting PROJECT_MANAGER reveals plain reassuring lock notice (still no switch)
-        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_selected_category_label", useUnmergedTree = true)
+            .assertTextEquals("Quản lý dự án")
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertDoesNotExist()
         composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertIsDisplayed()
         composeTestRule.onNodeWithText(
             "Chỉ gửi riêng cho cấp trên, Quản lý dự án không xem được.",
             useUnmergedTree = true
         ).assertIsDisplayed()
+
+        // Tap "Đổi" -> expands 4-tile picker, switch away from PROJECT_MANAGER clears confidential notice & collapses
+        composeTestRule.onNodeWithTag("complaint_change_category_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_PAYROLL_ADVANCE").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_WORKPLACE_ENVIRONMENT").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("complaint_category_OTHER").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_selected_category_label", useUnmergedTree = true)
+            .assertTextEquals("Chấm công")
+        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertDoesNotExist()
+
+        // Dismiss and tap PAYROLL_ADVANCE -> fresh state, no stale PROJECT_MANAGER/ATTENDANCE, no BoD banner
+        composeTestRule.onNodeWithTag("complaint_create_cancel_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_PAYROLL_ADVANCE").performClick()
+        waitUntilOrFail("create_complaint_dialog_payroll") {
+            composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("complaint_selected_category_label", useUnmergedTree = true)
+            .assertTextEquals("Lương & Ứng lương")
+        composeTestRule.onNodeWithTag("complaint_category_ATTENDANCE").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_title_input").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertDoesNotExist()
+
+        // Switch to PROJECT_MANAGER via "Đổi" -> reveals plain reassuring lock notice (still no switch)
+        composeTestRule.onNodeWithTag("complaint_change_category_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("complaint_category_PROJECT_MANAGER").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_confidential_switch").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("complaint_pm_confidential_lock_notice").assertIsDisplayed()
 
         // Add 10 photos -> hits max 10 and hides picker -> remove 1 -> 9 photos and picker reappears
         repeat(10) {
@@ -660,7 +702,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                         }
                         """.trimIndent()
                     )
-                    path == "/api/public/jobs/$slug" -> MockResponse().setResponseCode(200).setBody(
+                    path == "/api/public/jobs/$slug?include_contact=true" -> MockResponse().setResponseCode(200).setBody(
                         """
                         {
                           "schema_version": 1,
@@ -897,7 +939,9 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
             composeTestRule.onAllNodes(hasTestTag("worker_complaints_empty")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("Bạn chưa gửi khiếu nại nào", useUnmergedTree = true).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("worker_complaints_create_button").performClick()
+        composeTestRule.onNodeWithTag("worker_complaints_empty_create_button").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("worker_complaints_empty_hint").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_complaint_quick_category_ATTENDANCE").performClick()
         waitUntilOrFail("create_complaint_dialog") {
             composeTestRule.onAllNodes(hasTestTag("create_complaint_dialog")).fetchSemanticsNodes().isNotEmpty()
         }

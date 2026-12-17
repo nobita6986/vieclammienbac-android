@@ -35,7 +35,11 @@ import vn.com.vieclammienbac.app.data.CookieCipher
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
 import vn.com.vieclammienbac.app.data.HostScopedCookieJar
 import vn.com.vieclammienbac.app.data.PartnerAccountInfo
+import vn.com.vieclammienbac.app.data.PartnerFinanceBalanceFilter
 import vn.com.vieclammienbac.app.data.PartnerFinanceFormatters
+import vn.com.vieclammienbac.app.data.PartnerFinanceOverviewHelper
+import vn.com.vieclammienbac.app.data.PartnerFinanceSubLedger
+import vn.com.vieclammienbac.app.data.PartnerFinanceSummary
 import vn.com.vieclammienbac.app.data.PartnerPortalService
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
@@ -52,8 +56,10 @@ import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
 import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
+import vn.com.vieclammienbac.app.ui.screens.computePartnerTotalPages
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerGenderVi
+import vn.com.vieclammienbac.app.ui.screens.normalizeTelUri
 import java.io.File
 import java.io.FileOutputStream
 
@@ -1591,5 +1597,292 @@ class PortalAuthAndServicesContractTest {
         assertEquals(BuildConfig.VERSION_NAME, portalProcessed.header("X-App-Version"))
         assertEquals(BuildConfig.VERSION_CODE.toString(), portalProcessed.header("X-App-Build"))
         assertEquals("vn.com.vieclammienbac.app", portalProcessed.header("X-App-Id"))
+    }
+
+    @Test
+    fun computePartnerTotalPages_handlesZeroBoundsAndInvalidPageSize() {
+        assertEquals(0, computePartnerTotalPages(0, 20))
+        assertEquals(0, computePartnerTotalPages(-5, 20))
+        assertEquals(1, computePartnerTotalPages(1, 20))
+        assertEquals(1, computePartnerTotalPages(20, 20))
+        assertEquals(2, computePartnerTotalPages(21, 20))
+        assertEquals(3, computePartnerTotalPages(45, 20))
+        assertEquals(5, computePartnerTotalPages(5, 0))
+    }
+
+    @Test
+    fun partnerFinanceOverview_sendsPeriodParamsAndParsesPeriodWindowAndMetrics_withLegacyFallback() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """
+                {
+                  "ok": true,
+                  "overview": {
+                    "period_window": {
+                      "mode": "current",
+                      "period_id": "per-2026-12",
+                      "period_code": "2026-12",
+                      "label": "Kỳ 12/2026",
+                      "start_date": "2026-12-01",
+                      "end_date": "2026-12-31",
+                      "status": "OPEN",
+                      "month": "2026-12"
+                    },
+                    "summary": {
+                      "payable_minor": "7000000",
+                      "sub_ledger_advance_minor": "500000",
+                      "shared_advance_balance_minor": "100000",
+                      "shared_advance_movement_count": 1,
+                      "sub_ledger_count": 1,
+                      "has_any_ledger": true,
+                      "total_opening_balance_minor": "2000000",
+                      "total_period_payable_minor": "8000000",
+                      "total_period_paid_minor": "3000000"
+                    },
+                    "sub_ledgers": [
+                      {
+                        "book_key": "PRJ_1:SEASONAL",
+                        "ledger_scope": "PROJECT_ACCOUNTANT",
+                        "project_id": "PRJ_1",
+                        "project_display_name": "Luxshare ICT",
+                        "contract_type": "SEASONAL",
+                        "current_balance_minor": "7000000",
+                        "balance_direction": "PAYABLE",
+                        "payable_minor": "7000000",
+                        "advance_minor": "500000",
+                        "entry_count": 6,
+                        "latest_effective_date": "2026-12-10",
+                        "opening_balance_minor": "2000000",
+                        "period_payable_minor": "8000000",
+                        "period_paid_minor": "3000000",
+                        "period_payment_minor": "2500000",
+                        "period_advance_offset_minor": "500000",
+                        "period_entry_count": 4
+                      }
+                    ],
+                    "available_projects": []
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+        val legacyBody = """
+                {
+                  "ok": true,
+                  "overview": {
+                    "summary": {
+                      "payable_minor": "1000000",
+                      "sub_ledger_advance_minor": "0",
+                      "shared_advance_balance_minor": "0",
+                      "shared_advance_movement_count": 0,
+                      "sub_ledger_count": 1,
+                      "has_any_ledger": true
+                    },
+                    "sub_ledgers": [
+                      {
+                        "book_key": "PRJ_LEGACY:OFFICIAL",
+                        "ledger_scope": "PROJECT_ACCOUNTANT",
+                        "project_id": "PRJ_LEGACY",
+                        "project_display_name": "Legacy",
+                        "contract_type": "OFFICIAL",
+                        "current_balance_minor": "1000000",
+                        "balance_direction": "PAYABLE",
+                        "payable_minor": "1000000",
+                        "advance_minor": "0",
+                        "entry_count": 1,
+                        "latest_effective_date": "2026-12-01"
+                      }
+                    ],
+                    "available_projects": []
+                  }
+                }
+                """.trimIndent()
+        repeat(6) {
+            server.enqueue(MockResponse().setResponseCode(200).setBody(legacyBody))
+        }
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val service = PartnerPortalService(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+
+        val rich = service.fetchFinanceOverview(
+            periodMode = "current",
+            periodId = "per-2026-12",
+            month = "2026-12",
+            fromDate = "2026-12-01",
+            toDate = "2026-12-31"
+        )
+        val req1Path = server.takeRequest().path.orEmpty()
+        assertTrue(req1Path.contains("period_id=per-2026-12"))
+        assertFalse(req1Path.contains("period_mode="))
+        assertFalse(req1Path.contains("month="))
+        assertFalse(req1Path.contains("from_date="))
+        assertFalse(req1Path.contains("to_date="))
+
+        assertEquals("current", rich.periodWindow?.mode)
+        assertEquals("per-2026-12", rich.periodWindow?.periodId)
+        assertEquals("Kỳ 12/2026", rich.periodWindow?.label)
+        assertEquals("OPEN", rich.periodWindow?.status)
+        assertEquals("2000000", rich.summary.totalOpeningBalanceMinor)
+        assertEquals("8000000", rich.summary.totalPeriodPayableMinor)
+        assertEquals("3000000", rich.summary.totalPeriodPaidMinor)
+        val sl = rich.subLedgers.single()
+        assertEquals("2000000", sl.openingBalanceMinor)
+        assertEquals("8000000", sl.periodPayableMinor)
+        assertEquals("3000000", sl.periodPaidMinor)
+        assertEquals("2500000", sl.periodPaymentMinor)
+        assertEquals("500000", sl.periodAdvanceOffsetMinor)
+        assertEquals(4, sl.periodEntryCount)
+
+        val legacy = service.fetchFinanceOverview(periodMode = "current", month = "2026-12")
+        val currentPath = server.takeRequest().path.orEmpty()
+        assertTrue(currentPath.contains("period_mode=current"))
+        assertFalse(currentPath.contains("period_id="))
+        assertFalse(currentPath.contains("month="))
+        assertNull(legacy.periodWindow)
+        assertNull(legacy.summary.totalOpeningBalanceMinor)
+        assertNull(legacy.summary.totalPeriodPayableMinor)
+        assertNull(legacy.summary.totalPeriodPaidMinor)
+        val legacySl = legacy.subLedgers.single()
+        assertNull(legacySl.openingBalanceMinor)
+        assertNull(legacySl.periodPayableMinor)
+        assertNull(legacySl.periodPaidMinor)
+        assertNull(legacySl.periodPaymentMinor)
+        assertNull(legacySl.periodAdvanceOffsetMinor)
+        assertNull(legacySl.periodEntryCount)
+
+        service.fetchFinanceOverview(periodMode = "all", fromDate = "2026-01-01", toDate = "2026-12-31")
+        val allPath = server.takeRequest().path.orEmpty()
+        assertTrue(allPath.contains("period_mode=all"))
+        assertFalse(allPath.contains("from_date="))
+        assertFalse(allPath.contains("to_date="))
+
+        service.fetchFinanceOverview(month = "2026-11", fromDate = "2026-11-01", toDate = "2026-11-30")
+        val monthPath = server.takeRequest().path.orEmpty()
+        assertTrue(monthPath.contains("month=2026-11"))
+        assertFalse(monthPath.contains("from_date="))
+        assertFalse(monthPath.contains("to_date="))
+
+        service.fetchFinanceOverview(fromDate = "2026-11-01", toDate = "2026-11-15")
+        val rangePath = server.takeRequest().path.orEmpty()
+        assertTrue(rangePath.contains("from_date=2026-11-01"))
+        assertTrue(rangePath.contains("to_date=2026-11-15"))
+
+        service.fetchFinanceOverview(periodMode = "invalid", fromDate = "2026-11-01")
+        val ignoredPath = server.takeRequest().path.orEmpty()
+        assertFalse(ignoredPath.contains("period_mode="))
+        assertFalse(ignoredPath.contains("from_date="))
+    }
+
+    @Test
+    fun partnerFinanceOverviewHelper_filtersSortsAndRecomputesSummary() {
+        fun ledger(
+            key: String,
+            balance: String,
+            direction: String,
+            payable: String = "0",
+            advance: String = "0",
+            overdue: String? = null,
+            overdueCount: Int = 0,
+            opening: String? = null,
+            periodPayable: String? = null,
+            periodPaid: String? = null
+        ) = PartnerFinanceSubLedger(
+            bookKey = key,
+            ledgerScope = "PROJECT_ACCOUNTANT",
+            projectId = key,
+            projectDisplayName = key,
+            contractType = "SEASONAL",
+            currentBalanceMinor = balance,
+            balanceDirection = direction,
+            payableMinor = payable,
+            advanceMinor = advance,
+            entryCount = 1,
+            latestEffectiveDate = "2026-12-10",
+            overduePayableMinor = overdue,
+            overdueEntryCount = overdueCount,
+            openingBalanceMinor = opening,
+            periodPayableMinor = periodPayable,
+            periodPaidMinor = periodPaid
+        )
+
+        val zero = ledger("ZERO", "0", "BALANCED", opening = "0", periodPayable = "100", periodPaid = "100")
+        val bigPayable = ledger(
+            "BIG",
+            "92233720368547758080",
+            "PAYABLE",
+            payable = "92233720368547758080",
+            opening = "0",
+            periodPayable = "92233720368547758080",
+            periodPaid = "0"
+        )
+        val smallOverdue = ledger(
+            "OD",
+            "1000000",
+            "PAYABLE",
+            payable = "1000000",
+            overdue = "500000",
+            overdueCount = 1,
+            opening = "-500000",
+            periodPayable = "1000000",
+            periodPaid = "0"
+        )
+        val advance = ledger("ADV", "-3000000", "ADVANCE", advance = "3000000", opening = "0", periodPayable = "0", periodPaid = "3000000")
+        val all = listOf(zero, advance, bigPayable, smallOverdue)
+
+        assertEquals(
+            listOf("OD", "BIG", "ADV", "ZERO"),
+            PartnerFinanceOverviewHelper.filterAndSortSubLedgers(all, PartnerFinanceBalanceFilter.ALL).map { it.bookKey }
+        )
+        assertEquals(
+            listOf("OD", "BIG", "ADV"),
+            PartnerFinanceOverviewHelper.filterAndSortSubLedgers(all, PartnerFinanceBalanceFilter.NON_ZERO).map { it.bookKey }
+        )
+        val payableOnly = PartnerFinanceOverviewHelper.filterAndSortSubLedgers(all, PartnerFinanceBalanceFilter.PAYABLE)
+        assertEquals(listOf("OD", "BIG"), payableOnly.map { it.bookKey })
+        assertEquals(
+            listOf("OD"),
+            PartnerFinanceOverviewHelper.filterAndSortSubLedgers(all, PartnerFinanceBalanceFilter.OVERDUE).map { it.bookKey }
+        )
+
+        val baseSummary = PartnerFinanceSummary(
+            payableMinor = "9999999999",
+            subLedgerAdvanceMinor = "3000000",
+            sharedAdvanceBalanceMinor = "777000",
+            sharedAdvanceMovementCount = 2,
+            subLedgerCount = 4,
+            hasAnyLedger = true,
+            overduePayableMinor = "500000",
+            overdueEntryCount = 1,
+            totalOpeningBalanceMinor = "-500000",
+            totalPeriodPayableMinor = "92233720368548758180",
+            totalPeriodPaidMinor = "3000100"
+        )
+        assertEquals(baseSummary, PartnerFinanceOverviewHelper.resolveSummary(baseSummary, all, isFiltered = false))
+
+        val recomputed = PartnerFinanceOverviewHelper.resolveSummary(baseSummary, payableOnly, isFiltered = true)
+        assertEquals("92233720368548758080", recomputed.payableMinor)
+        assertEquals("0", recomputed.subLedgerAdvanceMinor)
+        assertEquals("777000", recomputed.sharedAdvanceBalanceMinor)
+        assertEquals(2, recomputed.subLedgerCount)
+        assertEquals("500000", recomputed.overduePayableMinor)
+        assertEquals(1, recomputed.overdueEntryCount)
+        assertEquals("-500000", recomputed.totalOpeningBalanceMinor)
+        assertEquals("92233720368548758080", recomputed.totalPeriodPayableMinor)
+        assertEquals("0", recomputed.totalPeriodPaidMinor)
+        assertTrue(PartnerFinanceFormatters.isNonZeroMinor("-500000"))
+        assertEquals("-500.000 ₫", PartnerFinanceFormatters.formatVndMinor("-500000"))
+        assertFalse(PartnerFinanceFormatters.isNonZeroMinor("0"))
+    }
+
+    @Test
+    fun normalizeTelUri_rejectsMaskedAndNonAsciiAndTrimsTelPrefix() {
+        assertNull(normalizeTelUri("0912***678"))
+        assertNull(normalizeTelUri("0912•••678"))
+        assertNull(normalizeTelUri("0912XXX678"))
+        assertNull(normalizeTelUri("٠٩١٢٣٤٥٦٧٨"))
+        assertEquals("tel:+84912345678", normalizeTelUri("tel: +84 912 345 678"))
     }
 }
