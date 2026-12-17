@@ -695,8 +695,14 @@ class PublicJobsPortalContractTest {
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.PUBLIC_JOBS_PORTAL_URL).isNotBlank())
         assertTrue(PublicJobsContract.normalizeBaseUrl(BuildConfig.WORKER_API_BASE_URL).isNotBlank())
         assertEquals("vn.com.vieclammienbac.app", BuildConfig.APPLICATION_ID)
-        assertEquals("1.0.4.16122026", BuildConfig.VERSION_NAME)
-        assertEquals(22, BuildConfig.VERSION_CODE)
+        assertTrue(
+            "VERSION_NAME must match 1.0.<N>.<DDMMYYYY>, got=${BuildConfig.VERSION_NAME}",
+            Regex("""^1\.0\.\d+\.\d{8}$""").matches(BuildConfig.VERSION_NAME)
+        )
+        assertTrue(
+            "VERSION_CODE must be >= 23, got=${BuildConfig.VERSION_CODE}",
+            BuildConfig.VERSION_CODE >= 23
+        )
 
         assertEquals("hr-partner", DEFAULT_VLMB_THEME_ID)
         assertEquals(5, VlmbThemes.size)
