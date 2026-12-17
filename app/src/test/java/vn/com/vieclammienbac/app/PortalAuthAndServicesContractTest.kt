@@ -59,6 +59,7 @@ import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
 import vn.com.vieclammienbac.app.ui.screens.computePartnerTotalPages
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerGenderVi
+import vn.com.vieclammienbac.app.ui.screens.normalizeTelUri
 import java.io.File
 import java.io.FileOutputStream
 
@@ -1666,9 +1667,7 @@ class PortalAuthAndServicesContractTest {
                 """.trimIndent()
             )
         )
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """
+        val legacyBody = """
                 {
                   "ok": true,
                   "overview": {
@@ -1699,8 +1698,9 @@ class PortalAuthAndServicesContractTest {
                   }
                 }
                 """.trimIndent()
-            )
-        )
+        repeat(6) {
+            server.enqueue(MockResponse().setResponseCode(200).setBody(legacyBody))
+        }
         server.start()
         servers.add(server)
 
@@ -1715,11 +1715,11 @@ class PortalAuthAndServicesContractTest {
             toDate = "2026-12-31"
         )
         val req1Path = server.takeRequest().path.orEmpty()
-        assertTrue(req1Path.contains("period_mode=current"))
         assertTrue(req1Path.contains("period_id=per-2026-12"))
-        assertTrue(req1Path.contains("month=2026-12"))
-        assertTrue(req1Path.contains("from_date=2026-12-01"))
-        assertTrue(req1Path.contains("to_date=2026-12-31"))
+        assertFalse(req1Path.contains("period_mode="))
+        assertFalse(req1Path.contains("month="))
+        assertFalse(req1Path.contains("from_date="))
+        assertFalse(req1Path.contains("to_date="))
 
         assertEquals("current", rich.periodWindow?.mode)
         assertEquals("per-2026-12", rich.periodWindow?.periodId)
@@ -1736,10 +1736,11 @@ class PortalAuthAndServicesContractTest {
         assertEquals("500000", sl.periodAdvanceOffsetMinor)
         assertEquals(4, sl.periodEntryCount)
 
-        val legacy = service.fetchFinanceOverview(periodMode = "all")
-        val req2Path = server.takeRequest().path.orEmpty()
-        assertTrue(req2Path.contains("period_mode=all"))
-        assertFalse(req2Path.contains("period_id="))
+        val legacy = service.fetchFinanceOverview(periodMode = "current", month = "2026-12")
+        val currentPath = server.takeRequest().path.orEmpty()
+        assertTrue(currentPath.contains("period_mode=current"))
+        assertFalse(currentPath.contains("period_id="))
+        assertFalse(currentPath.contains("month="))
         assertNull(legacy.periodWindow)
         assertNull(legacy.summary.totalOpeningBalanceMinor)
         assertNull(legacy.summary.totalPeriodPayableMinor)
@@ -1751,6 +1752,28 @@ class PortalAuthAndServicesContractTest {
         assertNull(legacySl.periodPaymentMinor)
         assertNull(legacySl.periodAdvanceOffsetMinor)
         assertNull(legacySl.periodEntryCount)
+
+        service.fetchFinanceOverview(periodMode = "all", fromDate = "2026-01-01", toDate = "2026-12-31")
+        val allPath = server.takeRequest().path.orEmpty()
+        assertTrue(allPath.contains("period_mode=all"))
+        assertFalse(allPath.contains("from_date="))
+        assertFalse(allPath.contains("to_date="))
+
+        service.fetchFinanceOverview(month = "2026-11", fromDate = "2026-11-01", toDate = "2026-11-30")
+        val monthPath = server.takeRequest().path.orEmpty()
+        assertTrue(monthPath.contains("month=2026-11"))
+        assertFalse(monthPath.contains("from_date="))
+        assertFalse(monthPath.contains("to_date="))
+
+        service.fetchFinanceOverview(fromDate = "2026-11-01", toDate = "2026-11-15")
+        val rangePath = server.takeRequest().path.orEmpty()
+        assertTrue(rangePath.contains("from_date=2026-11-01"))
+        assertTrue(rangePath.contains("to_date=2026-11-15"))
+
+        service.fetchFinanceOverview(periodMode = "invalid", fromDate = "2026-11-01")
+        val ignoredPath = server.takeRequest().path.orEmpty()
+        assertFalse(ignoredPath.contains("period_mode="))
+        assertFalse(ignoredPath.contains("from_date="))
     }
 
     @Test
@@ -1786,8 +1809,26 @@ class PortalAuthAndServicesContractTest {
         )
 
         val zero = ledger("ZERO", "0", "BALANCED", opening = "0", periodPayable = "100", periodPaid = "100")
-        val bigPayable = ledger("BIG", "6000000000", "PAYABLE", payable = "6000000000", opening = "1000000", periodPayable = "5999000000", periodPaid = "0")
-        val smallOverdue = ledger("OD", "1000000", "PAYABLE", payable = "1000000", overdue = "500000", overdueCount = 1, opening = "500000", periodPayable = "500000", periodPaid = "0")
+        val bigPayable = ledger(
+            "BIG",
+            "92233720368547758080",
+            "PAYABLE",
+            payable = "92233720368547758080",
+            opening = "0",
+            periodPayable = "92233720368547758080",
+            periodPaid = "0"
+        )
+        val smallOverdue = ledger(
+            "OD",
+            "1000000",
+            "PAYABLE",
+            payable = "1000000",
+            overdue = "500000",
+            overdueCount = 1,
+            opening = "-500000",
+            periodPayable = "1000000",
+            periodPaid = "0"
+        )
         val advance = ledger("ADV", "-3000000", "ADVANCE", advance = "3000000", opening = "0", periodPayable = "0", periodPaid = "3000000")
         val all = listOf(zero, advance, bigPayable, smallOverdue)
 
@@ -1815,23 +1856,33 @@ class PortalAuthAndServicesContractTest {
             hasAnyLedger = true,
             overduePayableMinor = "500000",
             overdueEntryCount = 1,
-            totalOpeningBalanceMinor = "1500000",
-            totalPeriodPayableMinor = "5999500100",
+            totalOpeningBalanceMinor = "-500000",
+            totalPeriodPayableMinor = "92233720368548758180",
             totalPeriodPaidMinor = "3000100"
         )
         assertEquals(baseSummary, PartnerFinanceOverviewHelper.resolveSummary(baseSummary, all, isFiltered = false))
 
         val recomputed = PartnerFinanceOverviewHelper.resolveSummary(baseSummary, payableOnly, isFiltered = true)
-        assertEquals("6001000000", recomputed.payableMinor)
+        assertEquals("92233720368548758080", recomputed.payableMinor)
         assertEquals("0", recomputed.subLedgerAdvanceMinor)
         assertEquals("777000", recomputed.sharedAdvanceBalanceMinor)
         assertEquals(2, recomputed.subLedgerCount)
         assertEquals("500000", recomputed.overduePayableMinor)
         assertEquals(1, recomputed.overdueEntryCount)
-        assertEquals("1500000", recomputed.totalOpeningBalanceMinor)
-        assertEquals("5999500000", recomputed.totalPeriodPayableMinor)
+        assertEquals("-500000", recomputed.totalOpeningBalanceMinor)
+        assertEquals("92233720368548758080", recomputed.totalPeriodPayableMinor)
         assertEquals("0", recomputed.totalPeriodPaidMinor)
-        assertTrue(PartnerFinanceFormatters.isNonZeroMinor("-3000000"))
+        assertTrue(PartnerFinanceFormatters.isNonZeroMinor("-500000"))
+        assertEquals("-500.000 ₫", PartnerFinanceFormatters.formatVndMinor("-500000"))
         assertFalse(PartnerFinanceFormatters.isNonZeroMinor("0"))
+    }
+
+    @Test
+    fun normalizeTelUri_rejectsMaskedAndNonAsciiAndTrimsTelPrefix() {
+        assertNull(normalizeTelUri("0912***678"))
+        assertNull(normalizeTelUri("0912•••678"))
+        assertNull(normalizeTelUri("0912XXX678"))
+        assertNull(normalizeTelUri("٠٩١٢٣٤٥٦٧٨"))
+        assertEquals("tel:+84912345678", normalizeTelUri("tel: +84 912 345 678"))
     }
 }

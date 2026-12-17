@@ -563,13 +563,21 @@ fun PartnerWorkersScreen(
     LaunchedEffect(partnerService, searchQuery, selectedProjectId, page, retryNonce) {
         loading = true
         errorMsg = null
+        var clampingPage = false
         try {
-            workersPage = partnerService.fetchWorkers(
+            val loaded = partnerService.fetchWorkers(
                 page = page,
                 pageSize = 20,
                 search = searchQuery.ifBlank { null },
                 projectId = selectedProjectId
             )
+            val loadedTotalPages = computePartnerTotalPages(loaded.total, loaded.pageSize)
+            if (loadedTotalPages > 0 && page > loadedTotalPages) {
+                clampingPage = true
+                page = loadedTotalPages
+                return@LaunchedEffect
+            }
+            workersPage = loaded
         } catch (e: CancellationException) {
             throw e
         } catch (e: PortalApiException) {
@@ -581,7 +589,9 @@ fun PartnerWorkersScreen(
         } catch (_: Exception) {
             errorMsg = "Không thể tải danh sách NLĐ."
         } finally {
-            loading = false
+            if (!clampingPage) {
+                loading = false
+            }
         }
     }
 
@@ -657,9 +667,9 @@ fun PartnerWorkersScreen(
             val wp = workersPage
             val itemsList = wp?.items.orEmpty()
             val total = wp?.total ?: itemsList.size
-            val currentPage = (wp?.page ?: page).coerceAtLeast(1)
             val pageSize = (wp?.pageSize ?: 20).coerceAtLeast(1)
             val totalPages = computePartnerTotalPages(total, pageSize)
+            val currentPage = (wp?.page ?: page).coerceIn(1, totalPages.coerceAtLeast(1))
 
             if (itemsList.isEmpty()) {
                 val hasActiveSearch = searchQuery.isNotBlank() || !selectedProjectId.isNullOrBlank()

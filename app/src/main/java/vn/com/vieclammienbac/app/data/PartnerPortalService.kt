@@ -551,11 +551,20 @@ class PartnerPortalService(
         val builder = "https://placeholder.local/api/partner/finance".toHttpUrlOrNull()!!.newBuilder()
             .addQueryParameter("contract_type", contractType)
         projectId?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("project_id", it) }
-        periodMode?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("period_mode", it) }
-        periodId?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("period_id", it) }
-        month?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("month", it) }
-        fromDate?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("from_date", it) }
-        toDate?.trim()?.takeIf { it.isNotEmpty() }?.let { builder.addQueryParameter("to_date", it) }
+        val cleanPeriodId = periodId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPeriodMode = periodMode?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+        val cleanMonth = month?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanFromDate = fromDate?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanToDate = toDate?.trim()?.takeIf { it.isNotEmpty() }
+        when {
+            cleanPeriodId != null -> builder.addQueryParameter("period_id", cleanPeriodId)
+            cleanPeriodMode in setOf("current", "all") -> builder.addQueryParameter("period_mode", cleanPeriodMode)
+            cleanMonth != null -> builder.addQueryParameter("month", cleanMonth)
+            cleanFromDate != null && cleanToDate != null -> {
+                builder.addQueryParameter("from_date", cleanFromDate)
+                builder.addQueryParameter("to_date", cleanToDate)
+            }
+        }
         val json = httpClient.getJson(toRelativePath(builder.build()))
         val ov = json.optJSONObject("overview")
             ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu tổng quan Sổ công nợ.")

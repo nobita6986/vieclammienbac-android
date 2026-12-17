@@ -198,17 +198,18 @@ internal fun computeComplaintDraftFingerprint(
 internal fun normalizeTelUri(rawPhone: String?): String? {
     val cleaned = rawPhone?.trim().orEmpty()
     if (cleaned.isEmpty()) return null
-    val withoutPrefix = if (cleaned.startsWith("tel:", ignoreCase = true)) {
-        cleaned.substring(4)
-    } else {
-        cleaned
+    val withoutPrefix = (
+        if (cleaned.startsWith("tel:", ignoreCase = true)) cleaned.substring(4) else cleaned
+        ).trim()
+    if (withoutPrefix.isEmpty() || withoutPrefix.any { it == '*' || it == '•' || it.equals('x', ignoreCase = true) }) {
+        return null
     }
     val dialDigits = buildString {
         withoutPrefix.forEachIndexed { idx, ch ->
-            if (ch.isDigit() || (ch == '+' && idx == 0)) append(ch)
+            if (ch in '0'..'9' || (ch == '+' && idx == 0)) append(ch)
         }
     }
-    return if (dialDigits.count { it.isDigit() } >= 6) "tel:$dialDigits" else null
+    return if (dialDigits.count { it in '0'..'9' } >= 6) "tel:$dialDigits" else null
 }
 
 private fun launchComplaintDialIntent(context: Context, rawPhone: String?) {
