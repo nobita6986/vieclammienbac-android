@@ -85,6 +85,7 @@ fun WorkerProfileScreen(
     onLogout: () -> Unit,
     onOpenComplaints: () -> Unit = {},
     onOpenReferrals: () -> Unit = {},
+    onOpenSalaryAdvances: () -> Unit = {},
     websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
@@ -213,6 +214,43 @@ fun WorkerProfileScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenSalaryAdvances)
+                .testTag("worker_profile_salary_advances_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Lịch sử ứng lương",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Xem phiếu ứng tiền & ảnh chứng từ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
             }
         }
 

@@ -63,7 +63,7 @@ enum class PortalAppTab(val route: String, val label: String) {
     // Worker ("NLĐ")
     WORKER_ATTENDANCE("worker_attendance", "Chấm công"),
     WORKER_EPISODES("worker_history", "Lịch sử"),
-    WORKER_PAYROLL("worker_payroll", "Bảng lương"),
+    WORKER_PAYROLL("worker_payroll", "Ứng lương"),
     WORKER_PROFILE("worker_profile", "Hồ sơ"),
     WORKER_COMPLAINTS("worker_complaints", "Khiếu nại"),
     WORKER_REFERRALS("worker_referrals", "Giới thiệu"),

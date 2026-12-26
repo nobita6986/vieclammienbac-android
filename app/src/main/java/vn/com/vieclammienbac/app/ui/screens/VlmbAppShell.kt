@@ -494,7 +494,9 @@ fun VlmbAppShell(
                             )
                         }
                         PortalAppTab.WORKER_PAYROLL -> if (actorSnapshot?.isWorker == true) {
-                            WorkerPayrollComingSoonScreen(
+                            WorkerSalaryAdvancesScreen(
+                                workerService = workerService,
+                                onSessionExpired = handleSessionExpired,
                                 onBrowseJobs = { activeTab = PortalAppTab.JOBS }
                             )
                         }
@@ -514,6 +516,10 @@ fun VlmbAppShell(
                                 onOpenReferrals = {
                                     statusBannerError = null
                                     activeTab = PortalAppTab.WORKER_REFERRALS
+                                },
+                                onOpenSalaryAdvances = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_PAYROLL
                                 },
                                 websiteUrl = httpClient.origin
                             )

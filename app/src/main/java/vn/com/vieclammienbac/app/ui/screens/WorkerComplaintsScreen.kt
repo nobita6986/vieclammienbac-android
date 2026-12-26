@@ -118,6 +118,7 @@ import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbZoomableImageLightboxDialog
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
@@ -128,7 +129,6 @@ import java.util.UUID
 
 private const val COMPLAINTS_PAGE_SIZE = 20
 private const val COMPLAINT_THUMB_MAX_DIM_PX = 256
-private const val COMPLAINT_VIEWER_MAX_DIM_PX = 1600
 
 private data class ComplaintCategoryVisual(
     val category: WorkerComplaintCategory,
@@ -161,13 +161,6 @@ private val COMPLAINT_CATEGORY_VISUALS = listOf(
 
 private fun visualForCategory(category: WorkerComplaintCategory): ComplaintCategoryVisual =
     COMPLAINT_CATEGORY_VISUALS.firstOrNull { it.category == category } ?: COMPLAINT_CATEGORY_VISUALS.first()
-
-private sealed interface DecodedPhotoState {
-    data object Idle : DecodedPhotoState
-    data object Decoding : DecodedPhotoState
-    data class Ready(val bitmap: ImageBitmap) : DecodedPhotoState
-    data object Failed : DecodedPhotoState
-}
 
 internal fun decodeSampledImageBitmap(bytes: ByteArray, maxDimPx: Int): ImageBitmap? {
     if (bytes.isEmpty() || maxDimPx <= 0) return null
@@ -2445,71 +2438,15 @@ private fun ComplaintPhotoViewerDialog(
         }
     }
 
-    val decodedState by produceState<DecodedPhotoState>(
-        initialValue = if (bytes == null) DecodedPhotoState.Idle else DecodedPhotoState.Decoding,
-        key1 = bytes
-    ) {
-        val raw = bytes
-        if (raw == null) {
-            value = DecodedPhotoState.Idle
-            return@produceState
-        }
-        value = DecodedPhotoState.Decoding
-        val decoded = withContext(Dispatchers.Default) {
-            decodeSampledImageBitmap(raw, COMPLAINT_VIEWER_MAX_DIM_PX)
-        }
-        value = if (decoded != null) DecodedPhotoState.Ready(decoded) else DecodedPhotoState.Failed
-    }
-
-    VlmbSafeDialogShell(
+    VlmbZoomableImageLightboxDialog(
         title = "Ảnh bằng chứng #${photo.sortOrder}",
+        imageBytes = if (errorMsg.isNullOrBlank()) bytes else null,
+        loading = loading,
+        errorMessage = errorMsg,
+        onRetry = { retryNonce++ },
         onDismiss = onDismiss,
-        dialogTestTag = "complaint_photo_viewer_dialog",
-        footer = {
-            OutlinedButton(
-                onClick = onDismiss,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-            ) {
-                Text("Đóng")
-            }
-        }
-    ) {
-        when {
-            loading || decodedState is DecodedPhotoState.Decoding -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
-            !errorMsg.isNullOrBlank() -> Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(errorMsg.orEmpty(), color = SemanticColors.ErrorText, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = { retryNonce++ }) { Text("Thử lại") }
-            }
-            decodedState is DecodedPhotoState.Ready -> Image(
-                bitmap = (decodedState as DecodedPhotoState.Ready).bitmap,
-                contentDescription = "Ảnh bằng chứng #${photo.sortOrder}",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 220.dp, max = 420.dp)
-                    .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
-            )
-            else -> Text(
-                text = "Không giải mã được định dạng ảnh.",
-                style = MaterialTheme.typography.bodySmall,
-                color = SemanticColors.ErrorText
-            )
-        }
-    }
+        dialogTestTag = "complaint_photo_viewer_dialog"
+    )
 }
 
 @Composable

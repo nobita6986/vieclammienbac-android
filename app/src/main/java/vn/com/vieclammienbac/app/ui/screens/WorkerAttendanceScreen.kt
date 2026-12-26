@@ -107,6 +107,7 @@ import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbZoomableImageLightboxDialog
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.components.vlmbPressableScale
@@ -1699,56 +1700,16 @@ fun WorkerAttendanceScreen(
     }
 
     previewPhotoEventId?.let {
-        VlmbSafeDialogShell(
+        VlmbZoomableImageLightboxDialog(
             title = "Ảnh xác thực chấm công",
+            imageBytes = if (!previewPhotoExpired && previewPhotoError.isNullOrBlank()) previewPhotoBytes else null,
+            loading = previewPhotoLoading,
+            errorMessage = previewPhotoError?.takeIf { it.isNotBlank() },
+            isWarningMessage = previewPhotoExpired,
             onDismiss = { previewPhotoEventId = null },
             dialogTestTag = "attendance_photo_dialog",
-            footer = {
-                OutlinedButton(
-                    onClick = { previewPhotoEventId = null },
-                    modifier = Modifier.weight(1f).height(44.dp)
-                ) {
-                    Text("Đóng")
-                }
-            }
-        ) {
-            when {
-                previewPhotoLoading -> CircularProgressIndicator()
-                previewPhotoExpired || !previewPhotoError.isNullOrBlank() -> {
-                    Surface(
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        color = if (previewPhotoExpired) SemanticColors.WarningBg else SemanticColors.ErrorBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (previewPhotoExpired) SemanticColors.WarningBorder else SemanticColors.ErrorBorder
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("attendance_photo_dialog_message")
-                    ) {
-                        Text(
-                            text = previewPhotoError.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (previewPhotoExpired) SemanticColors.WarningText else SemanticColors.ErrorText,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-                previewPhotoBytes != null -> {
-                    val bmp = remember(previewPhotoBytes) {
-                        previewPhotoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-                    }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = "Ảnh chấm công",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                        )
-                    } else {
-                        Text("Không hiển thị được ảnh.", color = SemanticColors.ErrorText)
-                    }
-                }
-            }
-        }
+            messageTestTag = "attendance_photo_dialog_message"
+        )
     }
 }
 

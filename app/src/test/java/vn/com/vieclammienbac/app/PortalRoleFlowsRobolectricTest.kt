@@ -317,7 +317,7 @@ class PortalRoleFlowsRobolectricTest {
         val historyLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").fetchSemanticsNode().boundsInRoot.left
         val profileLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").fetchSemanticsNode().boundsInRoot.left
         assertTrue(
-            "Expected worker nav order Việc làm -> Bảng lương -> Chấm công -> Lịch sử -> Hồ sơ",
+            "Expected worker nav order Việc làm -> Ứng lương -> Chấm công -> Lịch sử -> Hồ sơ",
             jobsLeft < payrollLeft && payrollLeft < attendanceLeft && attendanceLeft < historyLeft && historyLeft < profileLeft
         )
 
@@ -335,11 +335,16 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("public_contact_hotline_02112216999").assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_contact_hotline_0366060116").assertIsDisplayed()
 
-        // Payroll tab -> Chờ triển khai
+        // Payroll / Salary Advance tab -> shows graceful feature-pending state when API returns 404
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").performClick()
-        composeTestRule.waitForIdle()
+        waitUntilOrFail("salary_advances_feature_unavailable") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advances_feature_unavailable")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
-        composeTestRule.onAllNodesWithText("Chờ triển khai", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onAllNodesWithText(
+            vn.com.vieclammienbac.app.data.WorkerPortalService.SALARY_ADVANCE_FEATURE_PENDING_MSG,
+            useUnmergedTree = true
+        ).onFirst().assertIsDisplayed()
 
         // Account menu puts "Việc đang tuyển" BEFORE "Công việc của tôi"
         composeTestRule.onNodeWithTag("topbar_account_menu_button").performClick()
