@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -2812,5 +2813,192 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithTag("partner_finance_monthly_legacy_header").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Sổ chưa phân bổ dự án", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun workerSalaryAdvances_populatedList_monthSwitch_lightboxZoomRotateReset_and401Redirect() {
+        val bmp = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(234, 88, 12))
+        val photoOut = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, photoOut)
+        val samplePngBytes = photoOut.toByteArray()
+        bmp.recycle()
+
+        var return401OnSalaryAdvances = false
+        val requestedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    requestedPaths.add(path)
+                    return when {
+                        path == "/api/worker/salary-advances/req-12-1/evidence/2/preview" -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "image/png")
+                            .setBody(okio.Buffer().write(samplePngBytes))
+                        path.startsWith("/api/worker/salary-advances") -> {
+                            if (return401OnSalaryAdvances) {
+                                MockResponse().setResponseCode(401).setBody("""{"code":"UNAUTHENTICATED"}""")
+                            } else if (path.contains("month=2026-11")) {
+                                MockResponse().setResponseCode(200).setBody(
+                                    """
+                                    {
+                                      "ok": true,
+                                      "worker_account_id": "wa-1",
+                                      "page": 1,
+                                      "page_size": 25,
+                                      "total": 1,
+                                      "month": "2026-11",
+                                      "available_months": ["2026-12", "2026-11"],
+                                      "summary": {
+                                        "total_count": 1,
+                                        "approved_count": 1,
+                                        "approved_amount_vnd": "900000",
+                                        "disbursed_count": 1,
+                                        "disbursed_amount_vnd": "900000",
+                                        "pending_count": 0,
+                                        "this_month_amount_vnd": "900000"
+                                      },
+                                      "items": [
+                                        {
+                                          "request_id": "req-11-1",
+                                          "voucher_code": "UL-NOV0001",
+                                          "employee_code": "NV001",
+                                          "project_id": "PROJ_B",
+                                          "project_name": "Dự án B",
+                                          "requested_amount_vnd": "900000",
+                                          "payment_method": "BANK_TRANSFER",
+                                          "request_state": "APPROVED",
+                                          "is_disbursed": true,
+                                          "disbursed_at": "2026-11-15T09:00:00Z",
+                                          "created_at": "2026-11-15T08:00:00Z",
+                                          "effective_date": "2026-11-15",
+                                          "evidence_photos": []
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent()
+                                )
+                            } else {
+                                MockResponse().setResponseCode(200).setBody(
+                                    """
+                                    {
+                                      "ok": true,
+                                      "worker_account_id": "wa-1",
+                                      "page": 1,
+                                      "page_size": 25,
+                                      "total": 1,
+                                      "month": null,
+                                      "available_months": ["2026-12", "2026-11"],
+                                      "summary": {
+                                        "total_count": 1,
+                                        "approved_count": 1,
+                                        "approved_amount_vnd": "1500000",
+                                        "disbursed_count": 1,
+                                        "disbursed_amount_vnd": "1500000",
+                                        "pending_count": 0,
+                                        "this_month_amount_vnd": "1500000"
+                                      },
+                                      "items": [
+                                        {
+                                          "request_id": "req-12-1",
+                                          "voucher_code": "UL-DEC0001",
+                                          "employee_code": "NV001",
+                                          "project_id": "PROJ_A",
+                                          "project_name": "Dự án A",
+                                          "requested_amount_vnd": "1500000",
+                                          "payment_method": "CASH",
+                                          "request_state": "APPROVED",
+                                          "is_disbursed": true,
+                                          "disbursed_at": "2026-12-20T09:30:00Z",
+                                          "created_at": "2026-12-20T07:15:00Z",
+                                          "effective_date": "2026-12-20",
+                                          "evidence_photos": [
+                                            {
+                                              "version": 2,
+                                              "evidence_kind": "CASH_HANDOVER_PHOTO",
+                                              "mime_type": "image/png",
+                                              "size_bytes": ${samplePngBytes.size},
+                                              "uploaded_at": "2026-12-20T09:20:00Z",
+                                              "preview_url": "/api/worker/salary-advances/req-12-1/evidence/2/preview"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent()
+                                )
+                            }
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+            serversToClose.add(this)
+        }
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "w-sa-1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_PAYROLL
+                )
+            }
+        }
+
+        // Wait for populated list and evidence photo
+        waitUntilOrFail("salary_advance_card_req-12-1") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advance_card_req-12-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("UL-DEC0001", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("1.500.000 ₫", useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+        // Tap evidence photo -> opens zoom/rotate lightbox
+        composeTestRule.onNodeWithTag("salary_advance_photo_req-12-1_v2").performScrollTo().performClick()
+        waitUntilOrFail("vlmb_lightbox_zoom_label") {
+            composeTestRule.onAllNodes(hasTestTag("vlmb_lightbox_zoom_label")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("100%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_in_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("150%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_rotate_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_reset_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("100%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_close_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Month switch chip filters list and updates summary KPI
+        composeTestRule.onNodeWithTag("salary_advances_month_chip_2026-11").performClick()
+        waitUntilOrFail("salary_advance_card_req-11-1") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advance_card_req-11-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("UL-NOV0001", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("900.000 ₫", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        assertTrue(requestedPaths.any { it.contains("month=2026-11") })
+
+        // HTTP 401 on refresh redirects cleanly to Login
+        return401OnSalaryAdvances = true
+        composeTestRule.onNodeWithTag("salary_advances_refresh_button").performClick()
+        waitUntilOrFail("login_submit_button") {
+            composeTestRule.onAllNodes(hasTestTag("login_submit_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("login_submit_button").assertIsDisplayed()
     }
 }

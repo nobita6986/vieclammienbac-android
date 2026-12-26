@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.ui.screens
 
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,11 +47,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,7 +65,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.SalaryAdvanceBadgeTone
@@ -81,15 +84,85 @@ import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val SALARY_ADVANCE_PAGE_SIZE = 25
 private const val SALARY_ADVANCE_THUMB_MAX_DIM_PX = 360
-private const val SALARY_ADVANCE_PHOTO_CACHE_LIMIT = 30
+private const val SALARY_ADVANCE_PHOTO_CACHE_MAX_BYTES = 16 * 1024 * 1024
+private const val SALARY_ADVANCE_PHOTO_CACHE_ITEM_MAX_BYTES = 4 * 1024 * 1024
 
 private data class SalaryAdvanceLightboxTarget(
     val item: WorkerSalaryAdvanceItem,
     val photo: WorkerSalaryAdvanceEvidencePhoto
 )
+
+private data class SalaryAdvanceLoadTrigger(
+    val id: Int,
+    val month: String?,
+    val page: Int,
+    val isPullRefresh: Boolean
+)
+
+private sealed interface ThumbnailDecodeState {
+    data object Idle : ThumbnailDecodeState
+    data object Decoding : ThumbnailDecodeState
+    data class Ready(val bitmap: ImageBitmap) : ThumbnailDecodeState
+    data object Failed : ThumbnailDecodeState
+}
+
+/**
+ * Byte-bounded LRU cache + single-flight loader so thumbnails and lightbox share
+ * one in-flight HTTP call per evidence photo and memory stays capped at 16 MB.
+ */
+private class SalaryAdvancePhotoStore(
+    private val workerService: WorkerPortalService
+) {
+    private val cache = object : LruCache<String, ByteArray>(SALARY_ADVANCE_PHOTO_CACHE_MAX_BYTES) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+    }
+    private val inFlightLock = Any()
+    private val inFlight = mutableMapOf<String, Deferred<ByteArray>>()
+
+    fun get(cacheKey: String): ByteArray? = cache.get(cacheKey)
+
+    fun put(cacheKey: String, bytes: ByteArray) {
+        if (bytes.isEmpty() || bytes.size > SALARY_ADVANCE_PHOTO_CACHE_ITEM_MAX_BYTES) return
+        cache.put(cacheKey, bytes)
+    }
+
+    suspend fun loadOrJoin(
+        scope: CoroutineScope,
+        requestId: String,
+        version: Int,
+        forceRefresh: Boolean = false
+    ): ByteArray {
+        val cacheKey = "$requestId:$version"
+        if (!forceRefresh) {
+            cache.get(cacheKey)?.let { return it }
+        }
+        val deferred = synchronized(inFlightLock) {
+            val existing = inFlight[cacheKey]
+            if (existing != null && existing.isActive) {
+                existing
+            } else {
+                val created = scope.async {
+                    try {
+                        val bytes = workerService.fetchSalaryAdvanceEvidencePhoto(requestId, version)
+                        put(cacheKey, bytes)
+                        bytes
+                    } finally {
+                        synchronized(inFlightLock) {
+                            inFlight.remove(cacheKey)
+                        }
+                    }
+                }
+                inFlight[cacheKey] = created
+                created
+            }
+        }
+        return deferred.await()
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,10 +172,13 @@ fun WorkerSalaryAdvancesScreen(
     onBrowseJobs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val loaderScope = rememberCoroutineScope()
+    val photoStore = remember(workerService) { SalaryAdvancePhotoStore(workerService) }
+
     var selectedMonth by rememberSaveable { mutableStateOf<String?>(null) }
     var availableMonths by remember { mutableStateOf<List<String>>(emptyList()) }
     var items by remember { mutableStateOf<List<WorkerSalaryAdvanceItem>>(emptyList()) }
-    var summary by remember { mutableStateOf(WorkerSalaryAdvanceSummary()) }
+    var summary by remember { mutableStateOf<WorkerSalaryAdvanceSummary?>(null) }
     var total by remember { mutableIntStateOf(0) }
     var currentPage by remember { mutableIntStateOf(1) }
     var featureUnavailable by remember { mutableStateOf(false) }
@@ -112,114 +188,136 @@ fun WorkerSalaryAdvancesScreen(
     var loadingMore by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var loadMoreError by remember { mutableStateOf<String?>(null) }
-    var refreshNonce by remember { mutableIntStateOf(0) }
-    var loadMoreRetryNonce by remember { mutableIntStateOf(0) }
-    var isManualRefresh by remember { mutableStateOf(false) }
 
-    val photoCache = remember { mutableStateMapOf<String, ByteArray>() }
-    val photoCacheOrder = remember { mutableStateListOf<String>() }
-    var lightboxTarget by remember { mutableStateOf<SalaryAdvanceLightboxTarget?>(null) }
-
-    fun putCachedPhoto(key: String, bytes: ByteArray) {
-        photoCacheOrder.remove(key)
-        photoCacheOrder.add(key)
-        photoCache[key] = bytes
-        while (photoCacheOrder.size > SALARY_ADVANCE_PHOTO_CACHE_LIMIT) {
-            val evicted = photoCacheOrder.removeAt(0)
-            photoCache.remove(evicted)
-        }
-    }
-
-    LaunchedEffect(workerService, selectedMonth, refreshNonce) {
-        val showPullSpinner = isManualRefresh
-        isManualRefresh = false
-        if (showPullSpinner && items.isNotEmpty()) {
-            refreshing = true
-        } else {
-            loading = true
-        }
-        errorMsg = null
-        loadMoreError = null
-        try {
-            val res = workerService.fetchSalaryAdvances(
+    val loadCounter = remember { AtomicInteger(0) }
+    var loadTrigger by remember(workerService) {
+        mutableStateOf(
+            SalaryAdvanceLoadTrigger(
+                id = loadCounter.incrementAndGet(),
                 month = selectedMonth,
                 page = 1,
+                isPullRefresh = false
+            )
+        )
+    }
+    var lightboxTarget by remember { mutableStateOf<SalaryAdvanceLightboxTarget?>(null) }
+
+    fun dispatchLoad(month: String?, page: Int, isPullRefresh: Boolean = false) {
+        selectedMonth = month
+        currentPage = page
+        loadTrigger = SalaryAdvanceLoadTrigger(
+            id = loadCounter.incrementAndGet(),
+            month = month,
+            page = page,
+            isPullRefresh = isPullRefresh
+        )
+    }
+
+    LaunchedEffect(workerService, loadTrigger) {
+        val trigger = loadTrigger
+        val reqId = trigger.id
+        val isPageOne = trigger.page <= 1
+        val isPull = isPageOne && trigger.isPullRefresh && items.isNotEmpty()
+
+        if (isPageOne) {
+            if (isPull) {
+                refreshing = true
+                loading = false
+            } else {
+                loading = true
+                refreshing = false
+                summary = null
+                items = emptyList()
+                total = 0
+            }
+            loadingMore = false
+            errorMsg = null
+            loadMoreError = null
+        } else {
+            loadingMore = true
+            loadMoreError = null
+        }
+
+        try {
+            val res = workerService.fetchSalaryAdvances(
+                month = trigger.month,
+                page = trigger.page,
                 pageSize = SALARY_ADVANCE_PAGE_SIZE
             )
+            if (reqId != loadCounter.get()) return@LaunchedEffect
+
             featureUnavailable = res.featureUnavailable
-            if (!res.featureUnavailable) {
+            if (res.featureUnavailable) {
+                items = emptyList()
+                summary = null
+                total = 0
+                currentPage = 1
+                return@LaunchedEffect
+            }
+
+            if (isPageOne) {
                 items = res.items
                 summary = res.summary
                 total = res.total
                 currentPage = res.page.coerceAtLeast(1)
-                if (res.availableMonths.isNotEmpty()) {
-                    availableMonths = res.availableMonths
-                }
             } else {
-                items = emptyList()
-                total = 0
+                val existingIds = items.mapTo(HashSet()) { it.requestId }
+                val newItems = res.items.filter { it.requestId !in existingIds }
+                val merged = items + newItems
+                items = merged
+                summary = res.summary
+                total = if (newItems.isEmpty()) merged.size else res.total
+                currentPage = res.page.coerceAtLeast(trigger.page)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: PortalApiException) {
-            if (e.isSessionExpired) {
-                onSessionExpired()
-                return@LaunchedEffect
-            }
-            errorMsg = e.message
-        } catch (_: Exception) {
-            errorMsg = "Không thể tải lịch sử ứng lương. Vui lòng thử lại."
-        } finally {
-            loading = false
-            refreshing = false
-        }
-    }
-
-    LaunchedEffect(workerService, selectedMonth, currentPage, loadMoreRetryNonce) {
-        if (currentPage <= 1 || featureUnavailable) return@LaunchedEffect
-        loadingMore = true
-        loadMoreError = null
-        try {
-            val res = workerService.fetchSalaryAdvances(
-                month = selectedMonth,
-                page = currentPage,
-                pageSize = SALARY_ADVANCE_PAGE_SIZE
-            )
-            if (res.featureUnavailable) {
-                featureUnavailable = true
-                return@LaunchedEffect
-            }
-            val existingIds = items.mapTo(HashSet()) { it.requestId }
-            items = items + res.items.filter { it.requestId !in existingIds }
-            total = res.total
-            summary = res.summary
             if (res.availableMonths.isNotEmpty()) {
                 availableMonths = res.availableMonths
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: PortalApiException) {
+            if (reqId != loadCounter.get()) return@LaunchedEffect
             if (e.isSessionExpired) {
                 onSessionExpired()
                 return@LaunchedEffect
             }
-            loadMoreError = e.message
+            if (isPageOne) {
+                summary = null
+                items = emptyList()
+                total = 0
+                errorMsg = e.message
+            } else {
+                loadMoreError = e.message
+            }
         } catch (_: Exception) {
-            loadMoreError = "Không tải thêm được phiếu ứng lương."
+            if (reqId != loadCounter.get()) return@LaunchedEffect
+            if (isPageOne) {
+                summary = null
+                items = emptyList()
+                total = 0
+                errorMsg = "Không thể tải lịch sử ứng lương. Vui lòng thử lại."
+            } else {
+                loadMoreError = "Không tải thêm được phiếu ứng lương."
+            }
         } finally {
-            loadingMore = false
+            if (reqId == loadCounter.get()) {
+                loading = false
+                refreshing = false
+                loadingMore = false
+            }
         }
     }
 
-    val triggerRefresh: () -> Unit = {
-        isManualRefresh = true
-        currentPage = 1
-        refreshNonce++
+    val triggerPullRefresh: () -> Unit = {
+        dispatchLoad(month = selectedMonth, page = 1, isPullRefresh = true)
+    }
+
+    val triggerRetryFirstPage: () -> Unit = {
+        dispatchLoad(month = selectedMonth, page = 1, isPullRefresh = false)
     }
 
     PullToRefreshBox(
         isRefreshing = refreshing,
-        onRefresh = triggerRefresh,
+        onRefresh = triggerPullRefresh,
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -248,7 +346,7 @@ fun WorkerSalaryAdvancesScreen(
                         )
                     }
                     IconButton(
-                        onClick = triggerRefresh,
+                        onClick = triggerPullRefresh,
                         enabled = !loading && !refreshing,
                         modifier = Modifier.testTag("salary_advances_refresh_button")
                     ) {
@@ -304,7 +402,7 @@ fun WorkerSalaryAdvancesScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             OutlinedButton(
-                                onClick = triggerRefresh,
+                                onClick = triggerRetryFirstPage,
                                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -325,8 +423,11 @@ fun WorkerSalaryAdvancesScreen(
                     }
                 }
             } else {
-                item(key = "summary_card") {
-                    SalaryAdvanceSummaryCard(summary = summary)
+                val activeSummary = summary
+                if (activeSummary != null && errorMsg.isNullOrBlank()) {
+                    item(key = "summary_card") {
+                        SalaryAdvanceSummaryCard(summary = activeSummary)
+                    }
                 }
 
                 if (availableMonths.isNotEmpty()) {
@@ -343,8 +444,7 @@ fun WorkerSalaryAdvancesScreen(
                                     selected = selectedMonth == null,
                                     onClick = {
                                         if (selectedMonth != null) {
-                                            selectedMonth = null
-                                            currentPage = 1
+                                            dispatchLoad(month = null, page = 1, isPullRefresh = false)
                                         }
                                     },
                                     modifier = Modifier.testTag("salary_advances_month_chip_ALL")
@@ -356,8 +456,7 @@ fun WorkerSalaryAdvancesScreen(
                                     selected = selectedMonth == ym,
                                     onClick = {
                                         if (selectedMonth != ym) {
-                                            selectedMonth = ym
-                                            currentPage = 1
+                                            dispatchLoad(month = ym, page = 1, isPullRefresh = false)
                                         }
                                     },
                                     modifier = Modifier.testTag("salary_advances_month_chip_$ym")
@@ -399,7 +498,7 @@ fun WorkerSalaryAdvancesScreen(
                                         color = SemanticColors.ErrorText
                                     )
                                     OutlinedButton(
-                                        onClick = triggerRefresh,
+                                        onClick = triggerRetryFirstPage,
                                         shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                                         modifier = Modifier.testTag("salary_advances_retry_button")
                                     ) {
@@ -461,9 +560,8 @@ fun WorkerSalaryAdvancesScreen(
                         items(items, key = { it.requestId.ifBlank { it.voucherCode } }) { item ->
                             SalaryAdvanceItemCard(
                                 item = item,
-                                workerService = workerService,
-                                photoCache = photoCache,
-                                onCachePhoto = ::putCachedPhoto,
+                                photoStore = photoStore,
+                                loaderScope = loaderScope,
                                 onSessionExpired = onSessionExpired,
                                 onOpenPhoto = { photo ->
                                     lightboxTarget = SalaryAdvanceLightboxTarget(item = item, photo = photo)
@@ -494,11 +592,8 @@ fun WorkerSalaryAdvancesScreen(
                                 OutlinedButton(
                                     onClick = {
                                         if (!loadingMore) {
-                                            if (!loadMoreError.isNullOrBlank()) {
-                                                loadMoreRetryNonce++
-                                            } else {
-                                                currentPage++
-                                            }
+                                            val nextPage = if (!loadMoreError.isNullOrBlank()) currentPage else currentPage + 1
+                                            dispatchLoad(month = selectedMonth, page = nextPage, isPullRefresh = false)
                                         }
                                     },
                                     enabled = !loadingMore,
@@ -567,7 +662,7 @@ fun WorkerSalaryAdvancesScreen(
 
     lightboxTarget?.let { target ->
         val cacheKey = "${target.item.requestId}:${target.photo.version}"
-        var bytes by remember(cacheKey) { mutableStateOf(photoCache[cacheKey]) }
+        var bytes by remember(cacheKey) { mutableStateOf(photoStore.get(cacheKey)) }
         var photoLoading by remember(cacheKey) { mutableStateOf(bytes == null) }
         var photoError by remember(cacheKey) { mutableStateOf<String?>(null) }
         var retryNonce by remember(cacheKey) { mutableIntStateOf(0) }
@@ -580,11 +675,12 @@ fun WorkerSalaryAdvancesScreen(
             photoLoading = true
             photoError = null
             try {
-                val loaded = workerService.fetchSalaryAdvanceEvidencePhoto(
+                val loaded = photoStore.loadOrJoin(
+                    scope = loaderScope,
                     requestId = target.item.requestId,
-                    version = target.photo.version
+                    version = target.photo.version,
+                    forceRefresh = retryNonce > 0
                 )
-                putCachedPhoto(cacheKey, loaded)
                 bytes = loaded
             } catch (e: CancellationException) {
                 throw e
@@ -608,7 +704,7 @@ fun WorkerSalaryAdvancesScreen(
                 if (target.item.voucherCode.isNotBlank()) append(target.item.voucherCode).append(" · ")
                 append("Ảnh v").append(target.photo.version)
             },
-            imageBytes = bytes,
+            imageBytes = if (photoError.isNullOrBlank()) bytes else null,
             loading = photoLoading,
             errorMessage = photoError,
             onRetry = { retryNonce++ },
@@ -757,9 +853,8 @@ private fun SalaryAdvanceFilterChip(
 @Composable
 private fun SalaryAdvanceItemCard(
     item: WorkerSalaryAdvanceItem,
-    workerService: WorkerPortalService,
-    photoCache: Map<String, ByteArray>,
-    onCachePhoto: (String, ByteArray) -> Unit,
+    photoStore: SalaryAdvancePhotoStore,
+    loaderScope: CoroutineScope,
     onSessionExpired: () -> Unit,
     onOpenPhoto: (WorkerSalaryAdvanceEvidencePhoto) -> Unit
 ) {
@@ -913,13 +1008,11 @@ private fun SalaryAdvanceItemCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(item.evidencePhotos, key = { "${item.requestId}_v${it.version}" }) { photo ->
-                        val cacheKey = "${item.requestId}:${photo.version}"
                         SalaryAdvanceEvidenceThumbnail(
                             requestId = item.requestId,
                             photo = photo,
-                            cachedBytes = photoCache[cacheKey],
-                            workerService = workerService,
-                            onLoaded = { bytes -> onCachePhoto(cacheKey, bytes) },
+                            photoStore = photoStore,
+                            loaderScope = loaderScope,
                             onSessionExpired = onSessionExpired,
                             onClick = { onOpenPhoto(photo) }
                         )
@@ -934,27 +1027,32 @@ private fun SalaryAdvanceItemCard(
 private fun SalaryAdvanceEvidenceThumbnail(
     requestId: String,
     photo: WorkerSalaryAdvanceEvidencePhoto,
-    cachedBytes: ByteArray?,
-    workerService: WorkerPortalService,
-    onLoaded: (ByteArray) -> Unit,
+    photoStore: SalaryAdvancePhotoStore,
+    loaderScope: CoroutineScope,
     onSessionExpired: () -> Unit,
     onClick: () -> Unit
 ) {
-    var loading by remember(requestId, photo.version) { mutableStateOf(cachedBytes == null) }
-    var failed by remember(requestId, photo.version) { mutableStateOf(false) }
-    var retryNonce by remember(requestId, photo.version) { mutableIntStateOf(0) }
+    val cacheKey = "$requestId:${photo.version}"
+    var localBytes by remember(cacheKey) { mutableStateOf(photoStore.get(cacheKey)) }
+    var loading by remember(cacheKey) { mutableStateOf(localBytes == null) }
+    var fetchFailed by remember(cacheKey) { mutableStateOf(false) }
+    var retryNonce by remember(cacheKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(requestId, photo.version, cachedBytes, retryNonce) {
-        if (cachedBytes != null && retryNonce == 0) {
+    LaunchedEffect(cacheKey, retryNonce) {
+        if (localBytes != null && retryNonce == 0) {
             loading = false
-            failed = false
+            fetchFailed = false
             return@LaunchedEffect
         }
         loading = true
-        failed = false
+        fetchFailed = false
         try {
-            val bytes = workerService.fetchSalaryAdvanceEvidencePhoto(requestId, photo.version)
-            onLoaded(bytes)
+            localBytes = photoStore.loadOrJoin(
+                scope = loaderScope,
+                requestId = requestId,
+                version = photo.version,
+                forceRefresh = retryNonce > 0
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: PortalApiException) {
@@ -962,24 +1060,36 @@ private fun SalaryAdvanceEvidenceThumbnail(
                 onSessionExpired()
                 return@LaunchedEffect
             }
-            failed = true
+            fetchFailed = true
         } catch (_: Exception) {
-            failed = true
+            fetchFailed = true
         } finally {
             loading = false
         }
     }
 
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = cachedBytes) {
-        val raw = cachedBytes ?: run {
-            value = null
+    val decodeState by produceState<ThumbnailDecodeState>(
+        initialValue = if (localBytes == null) ThumbnailDecodeState.Idle else ThumbnailDecodeState.Decoding,
+        key1 = localBytes
+    ) {
+        val raw = localBytes
+        if (raw == null) {
+            value = ThumbnailDecodeState.Idle
             return@produceState
         }
-        value = withContext(Dispatchers.Default) {
+        value = ThumbnailDecodeState.Decoding
+        val decoded = withContext(Dispatchers.Default) {
             decodeLightboxSampledBitmap(raw, SALARY_ADVANCE_THUMB_MAX_DIM_PX)
+        }
+        value = if (decoded != null) {
+            ThumbnailDecodeState.Ready(decoded)
+        } else {
+            ThumbnailDecodeState.Failed
         }
     }
 
+    val isDecodeFailed = localBytes != null && decodeState is ThumbnailDecodeState.Failed
+    val isFailed = fetchFailed || isDecodeFailed
     val caption = WorkerPortalService.formatSalaryAdvanceEvidenceKindVi(photo.evidenceKind)
 
     Surface(
@@ -991,7 +1101,7 @@ private fun SalaryAdvanceEvidenceThumbnail(
             .height(104.dp)
             .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
             .clickable {
-                if (failed) {
+                if (isFailed) {
                     retryNonce++
                 } else {
                     onClick()
@@ -1000,17 +1110,17 @@ private fun SalaryAdvanceEvidenceThumbnail(
             .testTag("salary_advance_photo_${requestId}_v${photo.version}")
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            when {
-                bitmap != null -> {
+            when (val state = decodeState) {
+                is ThumbnailDecodeState.Ready -> {
                     Image(
-                        bitmap = bitmap!!,
+                        bitmap = state.bitmap,
                         contentDescription = caption,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
 
-                loading -> {
+                ThumbnailDecodeState.Decoding -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1021,38 +1131,37 @@ private fun SalaryAdvanceEvidenceThumbnail(
                     }
                 }
 
-                failed -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.BrokenImage,
-                            contentDescription = "Thử tải lại ảnh",
-                            tint = SemanticColors.TextMuted,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Thử lại",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                ThumbnailDecodeState.Failed -> {
+                    ThumbnailRetryPlaceholder(caption = "Thử lại")
                 }
 
-                else -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.AccountBalanceWallet,
-                            contentDescription = caption,
-                            tint = SemanticColors.TextMuted,
-                            modifier = Modifier.size(22.dp)
-                        )
+                ThumbnailDecodeState.Idle -> {
+                    when {
+                        loading -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(SemanticColors.SurfaceSubtle),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            }
+                        }
+
+                        fetchFailed -> {
+                            ThumbnailRetryPlaceholder(caption = "Thử lại")
+                        }
+
+                        else -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountBalanceWallet,
+                                    contentDescription = caption,
+                                    tint = SemanticColors.TextMuted,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1076,6 +1185,31 @@ private fun SalaryAdvanceEvidenceThumbnail(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ThumbnailRetryPlaceholder(caption: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.BrokenImage,
+            contentDescription = "Thử tải lại ảnh",
+            tint = SemanticColors.TextMuted,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

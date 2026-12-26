@@ -1642,10 +1642,14 @@ fun WorkerAttendanceScreen(
                         previewPhotoLoading = true
                         scope.launch {
                             try {
-                                previewPhotoBytes = svc.fetchAttendancePhoto(targetEventId)
+                                val bytes = svc.fetchAttendancePhoto(targetEventId)
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoBytes = bytes
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: PortalApiException) {
+                                if (previewPhotoEventId != targetEventId) return@launch
                                 if (e.isSessionExpired) {
                                     previewPhotoEventId = null
                                     onSessionExpired()
@@ -1658,9 +1662,13 @@ fun WorkerAttendanceScreen(
                                     previewPhotoError = e.message
                                 }
                             } catch (_: Exception) {
-                                previewPhotoError = "Không tải được ảnh chấm công."
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoError = "Không tải được ảnh chấm công."
+                                }
                             } finally {
-                                previewPhotoLoading = false
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoLoading = false
+                                }
                             }
                         }
                     }

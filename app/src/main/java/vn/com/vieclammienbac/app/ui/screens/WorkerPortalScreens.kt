@@ -18,23 +18,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
-import androidx.compose.material.icons.filled.Work
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,7 +64,6 @@ import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
-import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
@@ -761,104 +755,6 @@ private fun WorkerEpisodeDetailDialog(
                         color = SemanticColors.TextSecondary
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun WorkerPayrollComingSoonScreen(
-    onBrowseJobs: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .testTag("vlmb_payroll_screen"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Bảng lương & Lịch sử ứng lương",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SemanticColors.TextPrimary
-                    )
-                    VlmbStatusBadge(
-                        text = "Chờ triển khai",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-            Text(
-                text = "Hai phân hệ Bảng lương hàng tháng và Lịch sử ứng lương dành cho NLĐ hiện đang ở trạng thái Chờ triển khai.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = SemanticColors.TextSecondary
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbMutedTile()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Bảng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbMutedTile()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Lịch sử ứng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
-                }
-            }
-            OutlinedButton(
-                onClick = onBrowseJobs,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .testTag("payroll_browse_jobs_button")
-            ) {
-                Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Xem việc đang tuyển", fontWeight = FontWeight.SemiBold)
             }
         }
     }

@@ -40,8 +40,8 @@ import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.data.WorkerReferralContract
 import vn.com.vieclammienbac.app.ui.components.ComplaintPhotoPreparer
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
+import vn.com.vieclammienbac.app.ui.components.decodeLightboxSampledBitmap
 import vn.com.vieclammienbac.app.ui.screens.computeComplaintDraftFingerprint
-import vn.com.vieclammienbac.app.ui.screens.decodeSampledImageBitmap
 import vn.com.vieclammienbac.app.ui.screens.normalizeTelUri
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -840,12 +840,12 @@ class WorkerComplaintsAndReferralsContractTest {
         big.compress(Bitmap.CompressFormat.PNG, 100, rawOut)
         big.recycle()
 
-        val thumb = decodeSampledImageBitmap(rawOut.toByteArray(), maxDimPx = 256)
+        val thumb = decodeLightboxSampledBitmap(rawOut.toByteArray(), maxDimPx = 256)
         assertNotNull(thumb)
         assertTrue("Expected subsampled width <= 512, got ${thumb!!.width}", thumb.width <= 512)
         assertTrue("Expected subsampled height <= 256, got ${thumb.height}", thumb.height <= 256)
-        assertNull(decodeSampledImageBitmap(ByteArray(0), maxDimPx = 256))
-        assertNull(decodeSampledImageBitmap(rawOut.toByteArray(), maxDimPx = 0))
+        assertNull(decodeLightboxSampledBitmap(ByteArray(0), maxDimPx = 256))
+        assertNull(decodeLightboxSampledBitmap(rawOut.toByteArray(), maxDimPx = 0))
 
         val photoA = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
         val photoB = ComplaintPhotoUpload("a.jpg", "image/jpeg", byteArrayOf(1, 2, 4))

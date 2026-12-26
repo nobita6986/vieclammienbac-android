@@ -119,6 +119,7 @@ import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.VlmbZoomableImageLightboxDialog
+import vn.com.vieclammienbac.app.ui.components.decodeLightboxSampledBitmap
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
@@ -161,22 +162,6 @@ private val COMPLAINT_CATEGORY_VISUALS = listOf(
 
 private fun visualForCategory(category: WorkerComplaintCategory): ComplaintCategoryVisual =
     COMPLAINT_CATEGORY_VISUALS.firstOrNull { it.category == category } ?: COMPLAINT_CATEGORY_VISUALS.first()
-
-internal fun decodeSampledImageBitmap(bytes: ByteArray, maxDimPx: Int): ImageBitmap? {
-    if (bytes.isEmpty() || maxDimPx <= 0) return null
-    return runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
-        var inSample = 1
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        while (maxSide / (inSample * 2) >= maxDimPx) {
-            inSample *= 2
-        }
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = inSample }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
-    }.getOrNull()
-}
 
 internal fun computeComplaintDraftFingerprint(
     categoryWire: String,
@@ -1552,7 +1537,7 @@ private fun ComplaintDraftPhotoThumb(
 ) {
     val previewBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photo.bytes) {
         value = withContext(Dispatchers.Default) {
-            decodeSampledImageBitmap(photo.bytes, COMPLAINT_THUMB_MAX_DIM_PX)
+            decodeLightboxSampledBitmap(photo.bytes, COMPLAINT_THUMB_MAX_DIM_PX)
         }
     }
     val sizeKb = ((photo.bytes.size + 1023) / 1024).coerceAtLeast(1)
@@ -2361,7 +2346,7 @@ private fun AuthenticatedComplaintPhotoThumb(
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = cachedBytes) {
         value = cachedBytes?.let { raw ->
             withContext(Dispatchers.Default) {
-                decodeSampledImageBitmap(raw, COMPLAINT_THUMB_MAX_DIM_PX)
+                decodeLightboxSampledBitmap(raw, COMPLAINT_THUMB_MAX_DIM_PX)
             }
         }
     }

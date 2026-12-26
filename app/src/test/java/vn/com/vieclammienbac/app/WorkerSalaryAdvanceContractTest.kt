@@ -395,6 +395,58 @@ class WorkerSalaryAdvanceContractTest {
     }
 
     @Test
+    fun parseSalaryAdvancesPage_skipsEvidencePhotosWithNonPositiveVersion() {
+        val json = JSONObject(
+            """
+            {
+              "ok": true,
+              "worker_account_id": "wa-1",
+              "page": 1,
+              "page_size": 25,
+              "total": 1,
+              "available_months": ["2026-12"],
+              "items": [
+                {
+                  "request_id": "req-1",
+                  "voucher_code": "UL-0001",
+                  "requested_amount_vnd": "1000000",
+                  "payment_method": "CASH",
+                  "request_state": "APPROVED",
+                  "is_disbursed": true,
+                  "evidence_photos": [
+                    {"version": 0, "evidence_kind": "CASH_HANDOVER_PHOTO"},
+                    {"version": -3, "evidence_kind": "BANK_TRANSFER_RECEIPT"},
+                    {"version": 1, "evidence_kind": "CASH_HANDOVER_PHOTO"}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val parsed = WorkerPortalService.parseSalaryAdvancesPage(json)
+        assertEquals(1, parsed.items.size)
+        assertEquals(listOf(1), parsed.items[0].evidencePhotos.map { it.version })
+    }
+
+    @Test
+    fun fetchSalaryAdvances_propagatesHttp401WithoutSwallowing() = runBlocking {
+        val server = startServer()
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"code":"UNAUTHENTICATED"}"""))
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val httpClient = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val service = WorkerPortalService(httpClient)
+
+        try {
+            service.fetchSalaryAdvances(month = null, page = 1, pageSize = 25)
+            fail("Expected PortalApiException with 401")
+        } catch (e: PortalApiException) {
+            assertEquals(401, e.statusCode)
+            assertTrue(e.isSessionExpired)
+        }
+    }
+
+    @Test
     fun deepLinkSalaryAdvances_routesWorkerAndDeniesGuestOrPartner() {
         val worker = PortalActor(
             appUserId = "w-1",
@@ -405,6 +457,11 @@ class WorkerSalaryAdvanceContractTest {
             appUserId = "p-1",
             displayName = "Vendor Test",
             partnerAccount = PartnerAccountInfo("VENDOR", "vnd01", "ACTIVE", false)
+        )
+        val collaborator = PortalActor(
+            appUserId = "c-1",
+            displayName = "CTV Test",
+            partnerAccount = PartnerAccountInfo("COLLABORATOR", "ctv01", "ACTIVE", false)
         )
 
         val workerDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", worker)
@@ -417,5 +474,9 @@ class WorkerSalaryAdvanceContractTest {
         val vendorDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", vendor)
         assertTrue(vendorDecision is DeepLinkDecision.Denied)
         assertEquals(PortalAppTab.PARTNER_RECRUITMENT, (vendorDecision as DeepLinkDecision.Denied).fallbackTab)
+
+        val ctvDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", collaborator)
+        assertTrue(ctvDecision is DeepLinkDecision.Denied)
+        assertEquals(PortalAppTab.PARTNER_PROFILE, (ctvDecision as DeepLinkDecision.Denied).fallbackTab)
     }
 }
