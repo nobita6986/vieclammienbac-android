@@ -448,14 +448,14 @@ fun VlmbZoomableImageLightboxDialog(
                             FlowRow(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                                itemVerticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                             ) {
                                 IconButton(
                                     onClick = { transform = transform.zoomOut() },
                                     enabled = transform.scale > VlmbImageLightboxTransform.MIN_ZOOM + 0.01f,
                                     modifier = Modifier
                                         .size(36.dp)
+                                        .align(Alignment.CenterVertically)
                                         .testTag("vlmb_lightbox_zoom_out_button")
                                 ) {
                                     Icon(
@@ -471,6 +471,7 @@ fun VlmbZoomableImageLightboxDialog(
                                     enabled = transform.scale < VlmbImageLightboxTransform.MAX_ZOOM - 0.01f,
                                     modifier = Modifier
                                         .size(36.dp)
+                                        .align(Alignment.CenterVertically)
                                         .testTag("vlmb_lightbox_zoom_in_button")
                                 ) {
                                     Icon(
@@ -487,6 +488,7 @@ fun VlmbZoomableImageLightboxDialog(
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
+                                        .align(Alignment.CenterVertically)
                                         .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
                                         .height(36.dp)
                                         .testTag("vlmb_lightbox_rotate_button")
@@ -518,6 +520,7 @@ fun VlmbZoomableImageLightboxDialog(
                                     ),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
+                                        .align(Alignment.CenterVertically)
                                         .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
                                         .height(36.dp)
                                         .testTag("vlmb_lightbox_reset_button")
