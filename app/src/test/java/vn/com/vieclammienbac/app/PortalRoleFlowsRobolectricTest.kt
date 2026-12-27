@@ -314,13 +314,13 @@ class PortalRoleFlowsRobolectricTest {
         }
         val jobsLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").fetchSemanticsNode().boundsInRoot.left
         val payrollLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").fetchSemanticsNode().boundsInRoot.left
+        val attendanceLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").fetchSemanticsNode().boundsInRoot.left
         val referralsLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_referrals").fetchSemanticsNode().boundsInRoot.left
         val profileLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").fetchSemanticsNode().boundsInRoot.left
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").assertDoesNotExist()
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").assertDoesNotExist()
         assertTrue(
-            "Expected worker nav order Việc làm -> Ứng lương -> Giới thiệu -> Hồ sơ",
-            jobsLeft < payrollLeft && payrollLeft < referralsLeft && referralsLeft < profileLeft
+            "Expected worker nav order Việc làm -> Ứng lương -> Chấm công -> Giới thiệu -> Hồ sơ",
+            jobsLeft < payrollLeft && payrollLeft < attendanceLeft && attendanceLeft < referralsLeft && referralsLeft < profileLeft
         )
 
         // Profile tab -> displays worker identity + History/Attendance entries + voluntary password notice

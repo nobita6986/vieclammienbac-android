@@ -233,6 +233,7 @@ class PortalAuthAndServicesContractTest {
             listOf(
                 PortalAppTab.JOBS,
                 PortalAppTab.WORKER_PAYROLL,
+                PortalAppTab.WORKER_ATTENDANCE,
                 PortalAppTab.WORKER_REFERRALS,
                 PortalAppTab.WORKER_PROFILE
             ),

@@ -99,6 +99,7 @@ object PortalRouteGuard {
         actor.isWorker -> listOf(
             PortalAppTab.JOBS,
             PortalAppTab.WORKER_PAYROLL,
+            PortalAppTab.WORKER_ATTENDANCE,
             PortalAppTab.WORKER_REFERRALS,
             PortalAppTab.WORKER_PROFILE
         )
@@ -139,8 +140,7 @@ object PortalRouteGuard {
     fun bottomNavHighlightTab(activeTab: PortalAppTab, actor: PortalActor?): PortalAppTab =
         if (actor?.isWorker == true && (
                 activeTab == PortalAppTab.WORKER_COMPLAINTS ||
-                    activeTab == PortalAppTab.WORKER_EPISODES ||
-                    activeTab == PortalAppTab.WORKER_ATTENDANCE
+                    activeTab == PortalAppTab.WORKER_EPISODES
                 )
         ) {
             PortalAppTab.WORKER_PROFILE
