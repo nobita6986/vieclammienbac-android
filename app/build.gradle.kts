@@ -30,8 +30,8 @@ android {
     applicationId = "vn.com.vieclammienbac.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 25
-    versionName = "1.0.1.27122026"
+    versionCode = 26
+    versionName = "1.0.2.27122026"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -168,6 +168,11 @@ tasks.matching { it.name == "extractReleaseNativeDebugMetadata" }.configureEach 
 }
 
 dependencies {
+  constraints {
+    implementation(libs.androidx.fragment) {
+      because("Upgrade transitive androidx.fragment:1.1.0 from play-services-basement to satisfy Google Play SDK Index (1.2.1+)")
+    }
+  }
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.compose.material.icons.core)
