@@ -56,10 +56,12 @@ import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendancePhotoPreparer
 import vn.com.vieclammienbac.app.ui.screens.VlmbAttendanceDateUtils
+import vn.com.vieclammienbac.app.ui.screens.collectMissingAttendancePermissions
 import vn.com.vieclammienbac.app.ui.screens.computePartnerTotalPages
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerAccountStateVi
 import vn.com.vieclammienbac.app.ui.screens.formatWorkerGenderVi
 import vn.com.vieclammienbac.app.ui.screens.normalizeTelUri
+import vn.com.vieclammienbac.app.ui.screens.resolveAttendancePermissionCardState
 import java.io.File
 import java.io.FileOutputStream
 
@@ -620,6 +622,129 @@ class PortalAuthAndServicesContractTest {
         val fix = resolved.getOrThrow()
         assertEquals(21.315, fix.latitude, 0.0001)
         assertEquals(12.0, fix.accuracyMeters, 0.1)
+    }
+
+    @Test
+    fun attendancePermissions_collectMissingAndResolveRecoveryCardStates() {
+        // All granted & photo required -> nothing missing
+        assertEquals(
+            emptyList<String>(),
+            collectMissingAttendancePermissions(
+                hasAnyLocation = true,
+                hasFineLocation = true,
+                hasCamera = true,
+                photoRequired = true
+            ).toList()
+        )
+        // Missing both location & camera when photo required
+        assertEquals(
+            listOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                android.Manifest.permission.CAMERA
+            ),
+            collectMissingAttendancePermissions(
+                hasAnyLocation = false,
+                hasFineLocation = false,
+                hasCamera = false,
+                photoRequired = true
+            ).toList()
+        )
+        // Approximate-only upgrades to fine+coarse; camera skipped when photo not required
+        assertEquals(
+            listOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ),
+            collectMissingAttendancePermissions(
+                hasAnyLocation = true,
+                hasFineLocation = false,
+                hasCamera = false,
+                photoRequired = false
+            ).toList()
+        )
+
+        // All OK + GPS on -> null (no recovery banner)
+        assertNull(
+            resolveAttendancePermissionCardState(
+                hasAnyLocation = true,
+                hasFineLocation = true,
+                hasCamera = true,
+                photoRequired = true,
+                isLocationEnabled = true,
+                locationPermanentlyDenied = false,
+                cameraPermanentlyDenied = false
+            )
+        )
+        // Denied location (rationale available) -> prompt button only
+        val locDenied = resolveAttendancePermissionCardState(
+            hasAnyLocation = false,
+            hasFineLocation = false,
+            hasCamera = true,
+            photoRequired = true,
+            isLocationEnabled = true,
+            locationPermanentlyDenied = false,
+            cameraPermanentlyDenied = false
+        )!!
+        assertEquals("Chưa có quyền Vị trí", locDenied.title)
+        assertTrue(locDenied.canPromptPermissions)
+        assertFalse(locDenied.needsAppSettings)
+        assertFalse(locDenied.needsLocationSettings)
+
+        // Permanently denied location -> Settings button only
+        val locPermDenied = resolveAttendancePermissionCardState(
+            hasAnyLocation = false,
+            hasFineLocation = false,
+            hasCamera = true,
+            photoRequired = true,
+            isLocationEnabled = true,
+            locationPermanentlyDenied = true,
+            cameraPermanentlyDenied = false
+        )!!
+        assertFalse(locPermDenied.canPromptPermissions)
+        assertTrue(locPermDenied.needsAppSettings)
+
+        // Approximate-only -> clear Vietnamese guidance
+        val approxOnly = resolveAttendancePermissionCardState(
+            hasAnyLocation = true,
+            hasFineLocation = false,
+            hasCamera = true,
+            photoRequired = true,
+            isLocationEnabled = true,
+            locationPermanentlyDenied = false,
+            cameraPermanentlyDenied = false
+        )!!
+        assertEquals("Chỉ đang cấp Vị trí gần đúng", approxOnly.title)
+        assertTrue(approxOnly.message.contains("Vị trí chính xác"))
+
+        // GPS off with permissions granted -> Bật GPS button only
+        val gpsOff = resolveAttendancePermissionCardState(
+            hasAnyLocation = true,
+            hasFineLocation = true,
+            hasCamera = true,
+            photoRequired = true,
+            isLocationEnabled = false,
+            locationPermanentlyDenied = false,
+            cameraPermanentlyDenied = false
+        )!!
+        assertEquals("Vị trí (GPS) đang tắt", gpsOff.title)
+        assertFalse(gpsOff.canPromptPermissions)
+        assertFalse(gpsOff.needsAppSettings)
+        assertTrue(gpsOff.needsLocationSettings)
+
+        // Camera permanently denied while location denied (not permanent) -> both actions visible
+        val mixed = resolveAttendancePermissionCardState(
+            hasAnyLocation = false,
+            hasFineLocation = false,
+            hasCamera = false,
+            photoRequired = true,
+            isLocationEnabled = false,
+            locationPermanentlyDenied = false,
+            cameraPermanentlyDenied = true
+        )!!
+        assertTrue(mixed.canPromptPermissions)
+        assertTrue(mixed.needsAppSettings)
+        assertTrue(mixed.needsLocationSettings)
     }
 
     @Test

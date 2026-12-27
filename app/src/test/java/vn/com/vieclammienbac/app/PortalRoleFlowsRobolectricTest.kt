@@ -3043,4 +3043,137 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithTag("login_submit_button").assertIsDisplayed()
     }
+
+    @Test
+    fun workerAttendance_proactivelyRequestsPermissionsOnce_andShowsRecoveryAndResumeRefresh() {
+        val launchedPermissionBatches = CopyOnWriteArrayList<List<String>>()
+        val gpsEnabledState = java.util.concurrent.atomic.AtomicBoolean(false)
+        var gpsCaptureCalls = 0
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/attendance/context" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "worker_account_id": "wa-perm-1",
+                              "server_now": "2026-12-27T02:00:00Z",
+                              "today_vn": "2026-12-27",
+                              "selection_required": false,
+                              "h_max_hours": 16,
+                              "photo_required": true,
+                              "gps_policy": {"max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60},
+                              "eligible_episodes": [{
+                                "entry_id": "99999999-9999-4999-8999-999999999999",
+                                "employee_code": "HRP-001",
+                                "first_work_date": "2026-12-01",
+                                "project_id": "PRJ_LUX",
+                                "project_display_name": "Luxshare ICT",
+                                "project_version": 1,
+                                "location": {"address": "KCN Quang Châu", "latitude": 21.3, "longitude": 105.6, "radius_meters": 200, "confirmed_at": "2026-12-01T00:00:00Z"}
+                              }],
+                              "ineligible_episodes": [],
+                              "open_shift": null,
+                              "stale_open_shift": null
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/attendance/history") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"has_more":false,"items":[]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val workerService = vn.com.vieclammienbac.app.data.WorkerPortalService(client)
+        val fakeGps = object : AttendanceLocationProvider {
+            override fun isLocationEnabled(context: Context): Boolean = gpsEnabledState.get()
+            override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> {
+                gpsCaptureCalls++
+                return Result.success(CapturedGpsFix(21.3001, 105.6001, 10.0, "2026-12-27T02:00:30.000Z"))
+            }
+        }
+        val testRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                input: I,
+                options: androidx.core.app.ActivityOptionsCompat?
+            ) {
+                @Suppress("UNCHECKED_CAST")
+                val perms = (input as? Array<String>)?.toList().orEmpty()
+                launchedPermissionBatches.add(perms)
+                dispatchResult(
+                    requestCode,
+                    perms.associateWith { false }
+                )
+            }
+        }
+        val registryOwner = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry: androidx.activity.result.ActivityResultRegistry = testRegistry
+        }
+        val lifecycleOwner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry(this).apply {
+                currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+            }
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+
+        // Start WITHOUT runtime permission bypass -> proactively requests Location + Camera once on enter
+        composeTestRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides registryOwner,
+                androidx.lifecycle.compose.LocalLifecycleOwner provides lifecycleOwner
+            ) {
+                VlmbTheme {
+                    vn.com.vieclammienbac.app.ui.screens.WorkerAttendanceScreen(
+                        workerService = workerService,
+                        locationProvider = fakeGps,
+                        bypassRuntimePermissionsInTest = false
+                    )
+                }
+            }
+        }
+
+        waitUntilOrFail("proactive_permission_prompt_and_recovery_card") {
+            launchedPermissionBatches.isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_permission_recovery_card")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Prompt fired exactly ONCE (no loop after decline) with FINE, COARSE & CAMERA
+        assertEquals(1, launchedPermissionBatches.size)
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.CAMERA))
+
+        // Recovery card displays "Bật GPS" because device GPS is off
+        composeTestRule.onNodeWithTag("attendance_permission_recovery_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_open_location_settings_button").assertIsDisplayed()
+
+        // Simulate user going to Settings -> granting permissions + turning GPS on -> returning (ON_PAUSE -> ON_RESUME)
+        composeTestRule.runOnUiThread {
+            lifecycleOwner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
+            org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    android.Manifest.permission.CAMERA
+                )
+            gpsEnabledState.set(true)
+            lifecycleOwner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+        }
+
+        waitUntilOrFail("gps_ready_after_resume") {
+            gpsCaptureCalls >= 1 &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_gps_ready_badge")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_permission_recovery_card").assertDoesNotExist()
+        composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
+    }
 }
