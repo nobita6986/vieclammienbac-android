@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Phone
@@ -43,8 +42,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -86,7 +83,6 @@ import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.PublicJobsContract
 import vn.com.vieclammienbac.app.data.WorkerPortalService
-import vn.com.vieclammienbac.app.data.WorkerReferralActiveJob
 import vn.com.vieclammienbac.app.data.WorkerReferralContract
 import vn.com.vieclammienbac.app.data.WorkerReferralCounts
 import vn.com.vieclammienbac.app.data.WorkerReferralItem
@@ -123,17 +119,11 @@ internal fun launchReferralShareIntent(
 
 internal fun buildPersonalReferralShareMessage(
     shareBaseUrl: String,
-    referralCode: String,
-    selectedJob: WorkerReferralActiveJob? = null
+    referralCode: String
 ): String {
     val cleanBase = shareBaseUrl.trim().trimEnd('/').ifEmpty { HrpCompanyProfileData.profile.website }
     val cleanCode = referralCode.trim().uppercase(Locale.ROOT)
-    return if (selectedJob != null && selectedJob.publicSlug.isNotBlank()) {
-        val jobUrl = PublicJobsContract.buildReferralJobShareUrl(cleanBase, selectedJob.publicSlug, cleanCode)
-        "Mình giới thiệu việc làm \"${selectedJob.jobTitle}\" trên Việc làm HRPartner. Ứng tuyển qua link: $jobUrl"
-    } else {
-        "Mình giới thiệu cơ hội việc làm tại HRPartner Việt Nam. Xem việc đang tuyển qua mã $cleanCode: $cleanBase/viec-lam?ref=$cleanCode"
-    }
+    return "Mình giới thiệu cơ hội việc làm tại HRPartner Việt Nam. Xem việc đang tuyển qua mã $cleanCode: $cleanBase/viec-lam?ref=$cleanCode"
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -141,6 +131,7 @@ internal fun buildPersonalReferralShareMessage(
 fun WorkerReferralsScreen(
     workerService: WorkerPortalService,
     onSessionExpired: () -> Unit,
+    showBackButton: Boolean = true,
     onBackToProfile: () -> Unit = {},
     onReferralInfoLoaded: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
@@ -155,7 +146,6 @@ fun WorkerReferralsScreen(
     var shareBaseUrl by remember { mutableStateOf(HrpCompanyProfileData.profile.website) }
     var counts by remember { mutableStateOf(WorkerReferralCounts(0, 0, 0, 0, 0)) }
     var items by remember { mutableStateOf<List<WorkerReferralItem>>(emptyList()) }
-    var activeJobs by remember { mutableStateOf<List<WorkerReferralActiveJob>>(emptyList()) }
     var total by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var refreshing by remember { mutableStateOf(false) }
@@ -170,8 +160,6 @@ fun WorkerReferralsScreen(
     // Quick referral form states
     var candidateName by rememberSaveable { mutableStateOf("") }
     var candidatePhone by rememberSaveable { mutableStateOf("") }
-    var selectedJob by remember { mutableStateOf<WorkerReferralActiveJob?>(null) }
-    var jobMenuExpanded by remember { mutableStateOf(false) }
     var noteInput by rememberSaveable { mutableStateOf("") }
     var nameError by remember { mutableStateOf<String?>(null) }
     var phoneError by remember { mutableStateOf<String?>(null) }
@@ -181,7 +169,7 @@ fun WorkerReferralsScreen(
     var idempotencyKey by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
     var lastFormFingerprint by rememberSaveable { mutableStateOf<String?>(null) }
 
-    BackHandler(onBack = onBackToProfile)
+    BackHandler(enabled = showBackButton, onBack = onBackToProfile)
 
     LaunchedEffect(workerService, refreshNonce) {
         if (!refreshing) loading = true
@@ -194,7 +182,6 @@ fun WorkerReferralsScreen(
             shareBaseUrl = page.shareBaseUrl
             counts = page.counts
             items = page.items
-            activeJobs = page.activeJobs
             total = page.total
             if (page.referralCode.isNotBlank()) {
                 onReferralInfoLoaded(page.referralCode, page.shareBaseUrl)
@@ -235,7 +222,7 @@ fun WorkerReferralsScreen(
         if (normName == null || normPhone == null) return@submit
 
         val cleanNote = noteInput.trim().takeIf { it.isNotEmpty() }
-        val fingerprint = "$normName|$normPhone|${selectedJob?.briefId.orEmpty()}|${cleanNote.orEmpty()}"
+        val fingerprint = "$normName|$normPhone|${cleanNote.orEmpty()}"
         if (lastFormFingerprint != null && lastFormFingerprint != fingerprint) {
             idempotencyKey = UUID.randomUUID().toString()
         }
@@ -247,7 +234,7 @@ fun WorkerReferralsScreen(
                 val res = workerService.createReferral(
                     candidateName = normName,
                     candidatePhone = normPhone,
-                    briefId = selectedJob?.briefId,
+                    briefId = null,
                     note = cleanNote,
                     idempotencyKey = idempotencyKey
                 )
@@ -259,7 +246,6 @@ fun WorkerReferralsScreen(
                 candidateName = ""
                 candidatePhone = ""
                 noteInput = ""
-                selectedJob = null
                 idempotencyKey = UUID.randomUUID().toString()
                 lastFormFingerprint = null
                 refreshNonce++
@@ -298,26 +284,28 @@ fun WorkerReferralsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = SemanticColors.SurfaceSubtle,
-                    border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            VlmbHaptics.tick(haptic)
-                            onBackToProfile()
+                if (showBackButton) {
+                    Surface(
+                        shape = CircleShape,
+                        color = SemanticColors.SurfaceSubtle,
+                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                VlmbHaptics.tick(haptic)
+                                onBackToProfile()
+                            }
+                            .testTag("worker_referrals_back_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại hồ sơ NLĐ",
+                                tint = SemanticColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                        .testTag("worker_referrals_back_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Quay lại hồ sơ NLĐ",
-                            tint = SemanticColors.TextPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
@@ -488,8 +476,7 @@ fun WorkerReferralsScreen(
                                             VlmbHaptics.tick(haptic)
                                             val text = buildPersonalReferralShareMessage(
                                                 shareBaseUrl = shareBaseUrl,
-                                                referralCode = referralCode,
-                                                selectedJob = selectedJob
+                                                referralCode = referralCode
                                             )
                                             launchReferralShareIntent(context, text)
                                         },
@@ -578,95 +565,6 @@ fun WorkerReferralsScreen(
                                     .testTag("referral_candidate_phone_input")
                             )
 
-                            if (activeJobs.isNotEmpty()) {
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                                        color = SemanticColors.SurfaceSubtle,
-                                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
-                                            .clickable(enabled = !submitting) { jobMenuExpanded = true }
-                                            .testTag("referral_job_selector")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Việc làm (không bắt buộc)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = SemanticColors.TextMuted
-                                                )
-                                                Text(
-                                                    text = selectedJob?.let { job ->
-                                                        if (!job.projectName.isNullOrBlank()) {
-                                                            "${job.jobTitle} · ${job.projectName}"
-                                                        } else {
-                                                            job.jobTitle
-                                                        }
-                                                    } ?: "Để công ty tự tư vấn việc phù hợp",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = SemanticColors.TextPrimary,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Icon(
-                                                imageVector = Icons.Default.ExpandMore,
-                                                contentDescription = "Chọn việc làm",
-                                                tint = SemanticColors.TextSecondary
-                                            )
-                                        }
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = jobMenuExpanded,
-                                        onDismissRequest = { jobMenuExpanded = false },
-                                        modifier = Modifier.fillMaxWidth(0.88f)
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Để công ty tự tư vấn việc phù hợp") },
-                                            onClick = {
-                                                selectedJob = null
-                                                jobMenuExpanded = false
-                                            }
-                                        )
-                                        activeJobs.forEach { job ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Column {
-                                                        Text(
-                                                            text = job.jobTitle,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            fontWeight = FontWeight.SemiBold
-                                                        )
-                                                        job.projectName?.takeIf { it.isNotBlank() }?.let { proj ->
-                                                            Text(
-                                                                text = proj,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = SemanticColors.TextSecondary
-                                                            )
-                                                        }
-                                                    }
-                                                },
-                                                onClick = {
-                                                    selectedJob = job
-                                                    jobMenuExpanded = false
-                                                },
-                                                modifier = Modifier.testTag("referral_job_option_${job.briefId}")
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
                             OutlinedTextField(
                                 value = noteInput,
                                 onValueChange = { updated ->
@@ -674,7 +572,7 @@ fun WorkerReferralsScreen(
                                     formError = null
                                 },
                                 label = { Text("Ghi chú thêm (không bắt buộc)") },
-                                placeholder = { Text("Ví dụ: Đi làm ngay, muốn làm ca ngày…") },
+                                placeholder = { Text("VD: Công việc muốn làm, khu vực, ca ngày/đêm...") },
                                 minLines = 2,
                                 maxLines = 4,
                                 enabled = !submitting,

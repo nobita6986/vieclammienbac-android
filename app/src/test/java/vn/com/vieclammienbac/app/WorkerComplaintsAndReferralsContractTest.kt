@@ -650,10 +650,12 @@ class WorkerComplaintsAndReferralsContractTest {
             partnerAccount = PartnerAccountInfo("VENDOR", "dhr.vd", "ACTIVE", false)
         )
 
-        // Bottom bar remains compact (5 tabs) while WORKER_COMPLAINTS & WORKER_REFERRALS are allowed sub-screens
-        assertEquals(5, PortalRouteGuard.tabsForRole(worker).size)
+        // Bottom bar has 4 tabs (Jobs, Payroll, Referrals, Profile); Complaints, Episodes & Attendance stay allowed sub-screens
+        assertEquals(4, PortalRouteGuard.tabsForRole(worker).size)
         assertTrue(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_COMPLAINTS, worker))
         assertTrue(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_REFERRALS, worker))
+        assertTrue(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_EPISODES, worker))
+        assertTrue(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_ATTENDANCE, worker))
         assertFalse(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_COMPLAINTS, vendor))
         assertFalse(PortalRouteGuard.isTabAllowedForRole(PortalAppTab.WORKER_REFERRALS, null))
         assertEquals(
@@ -662,6 +664,14 @@ class WorkerComplaintsAndReferralsContractTest {
         )
         assertEquals(
             PortalAppTab.WORKER_PROFILE,
+            PortalRouteGuard.bottomNavHighlightTab(PortalAppTab.WORKER_EPISODES, worker)
+        )
+        assertEquals(
+            PortalAppTab.WORKER_PROFILE,
+            PortalRouteGuard.bottomNavHighlightTab(PortalAppTab.WORKER_ATTENDANCE, worker)
+        )
+        assertEquals(
+            PortalAppTab.WORKER_REFERRALS,
             PortalRouteGuard.bottomNavHighlightTab(PortalAppTab.WORKER_REFERRALS, worker)
         )
 

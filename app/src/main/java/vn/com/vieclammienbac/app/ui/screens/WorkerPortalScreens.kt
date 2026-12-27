@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,12 +22,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
@@ -80,6 +84,8 @@ fun WorkerProfileScreen(
     onOpenComplaints: () -> Unit = {},
     onOpenReferrals: () -> Unit = {},
     onOpenSalaryAdvances: () -> Unit = {},
+    onOpenEpisodes: () -> Unit = {},
+    onOpenAttendance: () -> Unit = {},
     websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
@@ -208,6 +214,80 @@ fun WorkerProfileScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenEpisodes)
+                .testTag("worker_profile_episodes_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Lịch sử làm việc",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Xem các đợt làm việc & trạng thái",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenAttendance)
+                .testTag("worker_profile_attendance_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EventAvailable,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chấm công",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Chấm công vào/ra ca & lịch sử ca",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
             }
         }
 
@@ -424,6 +504,7 @@ private fun WorkerProfileInfoRow(label: String, value: String) {
 fun WorkerEpisodesScreen(
     workerService: WorkerPortalService,
     onSessionExpired: () -> Unit,
+    onBackToProfile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var loadedEpisodes by remember { mutableStateOf<List<WorkerEpisodeSummary>>(emptyList()) }
@@ -481,19 +562,70 @@ fun WorkerEpisodesScreen(
         }
     }
 
+    if (onBackToProfile != null) {
+        BackHandler(onBack = onBackToProfile)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("worker_episodes_screen")
     ) {
+        if (onBackToProfile != null) {
+            Surface(color = SemanticColors.SurfaceLight, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = SemanticColors.SurfaceSubtle,
+                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clickable(onClick = onBackToProfile)
+                            .testTag("worker_episodes_back_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại hồ sơ NLĐ",
+                                tint = SemanticColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Lịch sử làm việc",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticColors.TextPrimary
+                        )
+                        Text(
+                            text = "Theo dõi các đợt làm việc và trạng thái hồ sơ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = SemanticColors.SurfaceBorder)
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                PublicSectionHeading(title = "Lịch sử làm việc")
+            if (onBackToProfile == null) {
+                item {
+                    PublicSectionHeading(title = "Lịch sử làm việc")
+                }
             }
             if (loading) {
                 item {

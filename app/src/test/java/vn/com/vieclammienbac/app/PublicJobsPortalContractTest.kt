@@ -738,13 +738,12 @@ class PublicJobsPortalContractTest {
             listOf(
                 PortalAppTab.JOBS,
                 PortalAppTab.WORKER_PAYROLL,
-                PortalAppTab.WORKER_ATTENDANCE,
-                PortalAppTab.WORKER_EPISODES,
+                PortalAppTab.WORKER_REFERRALS,
                 PortalAppTab.WORKER_PROFILE
             ),
             workerTabs
         )
-        assertEquals(PortalAppTab.WORKER_ATTENDANCE, PortalRouteGuard.defaultLandingTab(workerActor))
+        assertEquals(PortalAppTab.JOBS, PortalRouteGuard.defaultLandingTab(workerActor))
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.defaultLandingTab(null))
         assertEquals(PortalAppTab.PARTNER_RECRUITMENT, PortalRouteGuard.defaultLandingTab(vendorActor))
         assertEquals(PortalAppTab.PARTNER_PROFILE, PortalRouteGuard.defaultLandingTab(ctvActor))

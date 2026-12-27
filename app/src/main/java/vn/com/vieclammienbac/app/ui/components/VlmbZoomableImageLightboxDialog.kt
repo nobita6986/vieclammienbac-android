@@ -9,13 +9,21 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -167,6 +175,7 @@ private sealed interface LightboxDecodedState {
     data object Failed : LightboxDecodedState
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VlmbZoomableImageLightboxDialog(
     title: String,
@@ -217,7 +226,9 @@ fun VlmbZoomableImageLightboxDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(backdropColor)
-                .safeDrawingPadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
                 .testTag(dialogTestTag)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -422,33 +433,36 @@ fun VlmbZoomableImageLightboxDialog(
 
                 // Bottom controls
                 if (decodedState is LightboxDecodedState.Ready && !loading && errorMessage.isNullOrBlank()) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center
+                            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = panelColor,
-                            border = BorderStroke(1.dp, panelBorder)
+                            border = BorderStroke(1.dp, panelBorder),
+                            modifier = Modifier.testTag("vlmb_lightbox_bottom_controls")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            FlowRow(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                                itemVerticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
                                     onClick = { transform = transform.zoomOut() },
                                     enabled = transform.scale > VlmbImageLightboxTransform.MIN_ZOOM + 0.01f,
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(36.dp)
                                         .testTag("vlmb_lightbox_zoom_out_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Remove,
                                         contentDescription = "Thu nhỏ",
-                                        tint = if (transform.scale > VlmbImageLightboxTransform.MIN_ZOOM + 0.01f) Color.White else Color.White.copy(alpha = 0.35f)
+                                        tint = if (transform.scale > VlmbImageLightboxTransform.MIN_ZOOM + 0.01f) Color.White else Color.White.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -456,13 +470,14 @@ fun VlmbZoomableImageLightboxDialog(
                                     onClick = { transform = transform.zoomIn() },
                                     enabled = transform.scale < VlmbImageLightboxTransform.MAX_ZOOM - 0.01f,
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(36.dp)
                                         .testTag("vlmb_lightbox_zoom_in_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = "Phóng to",
-                                        tint = if (transform.scale < VlmbImageLightboxTransform.MAX_ZOOM - 0.01f) Color.White else Color.White.copy(alpha = 0.35f)
+                                        tint = if (transform.scale < VlmbImageLightboxTransform.MAX_ZOOM - 0.01f) Color.White else Color.White.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -470,20 +485,26 @@ fun VlmbZoomableImageLightboxDialog(
                                     onClick = { transform = transform.rotate90() },
                                     shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("vlmb_lightbox_rotate_button")
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
+                                        .height(36.dp)
+                                        .testTag("vlmb_lightbox_rotate_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.RotateRight,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = " Xoay 90°",
+                                        text = "Xoay 90°",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color.White
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
 
@@ -495,20 +516,26 @@ fun VlmbZoomableImageLightboxDialog(
                                         1.dp,
                                         if (transform.isTransformed) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.12f)
                                     ),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.testTag("vlmb_lightbox_reset_button")
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 1.dp, minHeight = 36.dp)
+                                        .height(36.dp)
+                                        .testTag("vlmb_lightbox_reset_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.RestartAlt,
                                         contentDescription = null,
                                         tint = if (transform.isTransformed) Color.White else Color.White.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
-                                        text = " Đặt lại",
+                                        text = "Đặt lại",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (transform.isTransformed) Color.White else Color.White.copy(alpha = 0.4f)
+                                        color = if (transform.isTransformed) Color.White else Color.White.copy(alpha = 0.4f),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }

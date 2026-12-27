@@ -84,12 +84,122 @@ import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
+import java.math.BigDecimal
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 private const val SALARY_ADVANCE_PAGE_SIZE = 25
 private const val SALARY_ADVANCE_THUMB_MAX_DIM_PX = 360
 private const val SALARY_ADVANCE_PHOTO_CACHE_MAX_BYTES = 16 * 1024 * 1024
 private const val SALARY_ADVANCE_PHOTO_CACHE_ITEM_MAX_BYTES = 4 * 1024 * 1024
+
+internal data class SalaryAdvancePeriodMetrics(
+    val periodLabel: String,
+    val disbursedAmountVnd: String,
+    val disbursedCount: Int,
+    val waitingAmountVnd: String,
+    val waitingAmountKnown: Boolean,
+    val waitingCount: Int,
+    val totalCount: Int,
+    val otherCount: Int
+)
+
+private val SALARY_ADVANCE_MONTH_SORT_REGEX = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+private val WAITING_ADVANCE_STATES = setOf("APPROVED", "OPEN", "NEEDS_INFO")
+
+internal fun orderedSalaryAdvanceMonths(availableMonths: List<String>): List<String> =
+    availableMonths
+        .map { it.trim() }
+        .filter { SALARY_ADVANCE_MONTH_SORT_REGEX.matches(it) }
+        .distinct()
+        .sortedDescending()
+
+internal fun resolveDefaultSalaryAdvanceMonth(
+    currentVnMonth: String,
+    availableMonths: List<String>
+): String? {
+    val ordered = orderedSalaryAdvanceMonths(availableMonths)
+    if (ordered.isEmpty()) return null
+    val normalizedCurrent = currentVnMonth.trim()
+    return if (normalizedCurrent in ordered) normalizedCurrent else ordered.first()
+}
+
+private fun parseSafeBigDecimal(raw: String?): BigDecimal {
+    val clean = raw?.trim().orEmpty()
+    if (clean.isEmpty()) return BigDecimal.ZERO
+    return runCatching { BigDecimal(clean) }.getOrDefault(BigDecimal.ZERO)
+}
+
+internal fun computeSalaryAdvancePeriodMetrics(
+    items: List<WorkerSalaryAdvanceItem>,
+    total: Int,
+    summary: WorkerSalaryAdvanceSummary?,
+    selectedMonth: String?
+): SalaryAdvancePeriodMetrics {
+    val periodLabel = selectedMonth
+        ?.takeIf { it.isNotBlank() }
+        ?.let { WorkerPortalService.formatSalaryAdvanceMonthLabel(it) }
+        ?: "Tất cả"
+
+    val allItemsLoaded = items.size >= total && (items.isNotEmpty() || total == 0)
+    if (allItemsLoaded) {
+        var disbursedAmt = BigDecimal.ZERO
+        var disbursedCount = 0
+        var waitingAmt = BigDecimal.ZERO
+        var waitingCount = 0
+        var otherCount = 0
+        items.forEach { item ->
+            val amt = parseSafeBigDecimal(item.requestedAmountVnd)
+            val state = item.requestState.trim().uppercase(Locale.ROOT)
+            when {
+                item.isDisbursed -> {
+                    disbursedCount++
+                    disbursedAmt = disbursedAmt.add(amt)
+                }
+                state in WAITING_ADVANCE_STATES -> {
+                    waitingCount++
+                    waitingAmt = waitingAmt.add(amt)
+                }
+                else -> {
+                    otherCount++
+                }
+            }
+        }
+        return SalaryAdvancePeriodMetrics(
+            periodLabel = periodLabel,
+            disbursedAmountVnd = disbursedAmt.toPlainString(),
+            disbursedCount = disbursedCount,
+            waitingAmountVnd = waitingAmt.toPlainString(),
+            waitingAmountKnown = true,
+            waitingCount = waitingCount,
+            totalCount = items.size,
+            otherCount = otherCount
+        )
+    }
+
+    val safeSummary = summary ?: WorkerSalaryAdvanceSummary(totalCount = total)
+    val disbursedCount = safeSummary.disbursedCount.coerceAtLeast(0)
+    val disbursedAmt = parseSafeBigDecimal(safeSummary.disbursedAmountVnd).max(BigDecimal.ZERO)
+    val approvedNotDisbursedCount = (safeSummary.approvedCount - disbursedCount).coerceAtLeast(0)
+    val approvedAmt = parseSafeBigDecimal(safeSummary.approvedAmountVnd).max(BigDecimal.ZERO)
+    val approvedNotDisbursedAmt = approvedAmt.subtract(disbursedAmt).max(BigDecimal.ZERO)
+    val pendingCount = safeSummary.pendingCount.coerceAtLeast(0)
+    val waitingCount = approvedNotDisbursedCount + pendingCount
+    val waitingAmountKnown = waitingCount == 0 || pendingCount == 0
+    val totalCount = maxOf(safeSummary.totalCount, total, disbursedCount + waitingCount)
+    val otherCount = (totalCount - disbursedCount - waitingCount).coerceAtLeast(0)
+
+    return SalaryAdvancePeriodMetrics(
+        periodLabel = periodLabel,
+        disbursedAmountVnd = disbursedAmt.toPlainString(),
+        disbursedCount = disbursedCount,
+        waitingAmountVnd = if (waitingCount == 0) "0" else approvedNotDisbursedAmt.toPlainString(),
+        waitingAmountKnown = waitingAmountKnown,
+        waitingCount = waitingCount,
+        totalCount = totalCount,
+        otherCount = otherCount
+    )
+}
 
 private data class SalaryAdvanceLightboxTarget(
     val item: WorkerSalaryAdvanceItem,
@@ -175,7 +285,9 @@ fun WorkerSalaryAdvancesScreen(
     val loaderScope = rememberCoroutineScope()
     val photoStore = remember(workerService) { SalaryAdvancePhotoStore(workerService) }
 
-    var selectedMonth by rememberSaveable { mutableStateOf<String?>(null) }
+    val currentVnMonth = remember { VlmbAttendanceDateUtils.todayIsoVietnam().substring(0, 7) }
+    var selectedMonth by rememberSaveable { mutableStateOf<String?>(currentVnMonth) }
+    var hasAutoResolvedInitialMonth by rememberSaveable { mutableStateOf(false) }
     var availableMonths by remember { mutableStateOf<List<String>>(emptyList()) }
     var items by remember { mutableStateOf<List<WorkerSalaryAdvanceItem>>(emptyList()) }
     var summary by remember { mutableStateOf<WorkerSalaryAdvanceSummary?>(null) }
@@ -255,6 +367,20 @@ fun WorkerSalaryAdvancesScreen(
                 return@LaunchedEffect
             }
 
+            if (res.availableMonths.isNotEmpty()) {
+                availableMonths = orderedSalaryAdvanceMonths(res.availableMonths)
+            }
+            if (!hasAutoResolvedInitialMonth) {
+                hasAutoResolvedInitialMonth = true
+                val preferredMonth = resolveDefaultSalaryAdvanceMonth(
+                    currentVnMonth = currentVnMonth,
+                    availableMonths = res.availableMonths
+                )
+                if (preferredMonth != trigger.month) {
+                    dispatchLoad(month = preferredMonth, page = 1, isPullRefresh = false)
+                    return@LaunchedEffect
+                }
+            }
             if (isPageOne) {
                 items = res.items
                 summary = res.summary
@@ -268,9 +394,6 @@ fun WorkerSalaryAdvancesScreen(
                 summary = res.summary
                 total = if (newItems.isEmpty()) merged.size else res.total
                 currentPage = res.page.coerceAtLeast(trigger.page)
-            }
-            if (res.availableMonths.isNotEmpty()) {
-                availableMonths = res.availableMonths
             }
         } catch (e: CancellationException) {
             throw e
@@ -423,13 +546,6 @@ fun WorkerSalaryAdvancesScreen(
                     }
                 }
             } else {
-                val activeSummary = summary
-                if (activeSummary != null && errorMsg.isNullOrBlank()) {
-                    item(key = "summary_card") {
-                        SalaryAdvanceSummaryCard(summary = activeSummary)
-                    }
-                }
-
                 if (availableMonths.isNotEmpty()) {
                     item(key = "month_chips") {
                         LazyRow(
@@ -438,18 +554,6 @@ fun WorkerSalaryAdvancesScreen(
                                 .fillMaxWidth()
                                 .testTag("salary_advances_month_chips")
                         ) {
-                            item(key = "chip_ALL") {
-                                SalaryAdvanceFilterChip(
-                                    label = "Tất cả",
-                                    selected = selectedMonth == null,
-                                    onClick = {
-                                        if (selectedMonth != null) {
-                                            dispatchLoad(month = null, page = 1, isPullRefresh = false)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("salary_advances_month_chip_ALL")
-                                )
-                            }
                             items(availableMonths, key = { "chip_$it" }) { ym ->
                                 SalaryAdvanceFilterChip(
                                     label = WorkerPortalService.formatSalaryAdvanceMonthLabel(ym),
@@ -462,7 +566,31 @@ fun WorkerSalaryAdvancesScreen(
                                     modifier = Modifier.testTag("salary_advances_month_chip_$ym")
                                 )
                             }
+                            item(key = "chip_ALL") {
+                                SalaryAdvanceFilterChip(
+                                    label = "Tất cả",
+                                    selected = selectedMonth == null,
+                                    onClick = {
+                                        if (selectedMonth != null) {
+                                            dispatchLoad(month = null, page = 1, isPullRefresh = false)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("salary_advances_month_chip_ALL")
+                                )
+                            }
                         }
+                    }
+                }
+
+                if (!loading && errorMsg.isNullOrBlank() && (summary != null || items.isNotEmpty())) {
+                    val metrics = computeSalaryAdvancePeriodMetrics(
+                        items = items,
+                        total = total,
+                        summary = summary,
+                        selectedMonth = selectedMonth
+                    )
+                    item(key = "summary_card") {
+                        SalaryAdvanceSummaryCard(metrics = metrics)
                     }
                 }
 
@@ -716,8 +844,28 @@ fun WorkerSalaryAdvancesScreen(
 
 @Composable
 private fun SalaryAdvanceSummaryCard(
-    summary: WorkerSalaryAdvanceSummary
+    metrics: SalaryAdvancePeriodMetrics
 ) {
+    val totalSubtitle = when {
+        metrics.otherCount > 0 -> "${metrics.otherCount} từ chối / khác"
+        metrics.disbursedCount > 0 && metrics.waitingCount > 0 ->
+            "${metrics.disbursedCount} đã nhận · ${metrics.waitingCount} chờ"
+        metrics.disbursedCount > 0 -> "Đã nhận đủ"
+        metrics.waitingCount > 0 -> "Đang chờ xử lý"
+        else -> "Chưa phát sinh"
+    }
+    val hasWaiting = metrics.waitingCount > 0
+    val waitingValue = if (metrics.waitingAmountKnown) {
+        WorkerPortalService.formatVnd(metrics.waitingAmountVnd)
+    } else {
+        "${metrics.waitingCount} phiếu"
+    }
+    val waitingSubtitle = if (metrics.waitingAmountKnown) {
+        "${metrics.waitingCount} phiếu chờ nhận"
+    } else {
+        "Đang chờ duyệt / chi"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -726,50 +874,86 @@ private fun SalaryAdvanceSummaryCard(
             .testTag("salary_advances_summary_card"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Primary prominent hero card: Đã nhận tiền
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+            color = SemanticColors.HeroIncomeBg,
+            border = BorderStroke(1.dp, SemanticColors.HeroIncomeBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("salary_advances_kpi_disbursed")
         ) {
-            SalaryAdvanceKpiTile(
-                label = "Đã nhận ứng",
-                value = WorkerPortalService.formatVnd(summary.disbursedAmountVnd),
-                subtitle = "${summary.disbursedCount} phiếu đã chi",
-                accentColor = SemanticColors.SuccessText,
-                bgColor = SemanticColors.HeroIncomeBg,
-                borderColor = SemanticColors.HeroIncomeBorder,
-                modifier = Modifier.weight(1f)
-            )
-            SalaryAdvanceKpiTile(
-                label = "Tháng này",
-                value = WorkerPortalService.formatVnd(summary.thisMonthAmountVnd),
-                subtitle = "Tổng phát sinh tháng",
-                accentColor = MaterialTheme.colorScheme.primary,
-                bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                modifier = Modifier.weight(1f)
-            )
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Đã nhận tiền",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.SuccessText
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = SemanticColors.SuccessBg,
+                        border = BorderStroke(1.dp, SemanticColors.SuccessBorder)
+                    ) {
+                        Text(
+                            text = metrics.periodLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = SemanticColors.SuccessText,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = WorkerPortalService.formatVnd(metrics.disbursedAmountVnd),
+                    style = MaterialTheme.typography.headlineSmall.tabularNums(),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = SemanticColors.SuccessText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${metrics.disbursedCount} phiếu đã nhận",
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    color = SemanticColors.TextSecondary
+                )
+            }
         }
+
+        // Secondary row: 2 crisp strictly disjoint cards
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SalaryAdvanceKpiTile(
-                label = "Đã duyệt",
-                value = WorkerPortalService.formatVnd(summary.approvedAmountVnd),
-                subtitle = "${summary.approvedCount} phiếu",
-                accentColor = SemanticColors.InfoText,
-                bgColor = SemanticColors.InfoBg.copy(alpha = 0.65f),
-                borderColor = SemanticColors.InfoBorder,
-                modifier = Modifier.weight(1f)
+                label = "Đang chờ nhận",
+                value = waitingValue,
+                subtitle = waitingSubtitle,
+                accentColor = if (hasWaiting) SemanticColors.WarningText else SemanticColors.TextPrimary,
+                bgColor = if (hasWaiting) SemanticColors.WarningBg.copy(alpha = 0.72f) else SemanticColors.SurfaceSubtle,
+                borderColor = if (hasWaiting) SemanticColors.WarningBorder else SemanticColors.SurfaceBorder,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("salary_advances_kpi_waiting")
             )
             SalaryAdvanceKpiTile(
-                label = "Chờ xử lý",
-                value = "${summary.pendingCount} phiếu",
-                subtitle = "Tổng ${summary.totalCount} phiếu",
-                accentColor = SemanticColors.WarningText,
-                bgColor = SemanticColors.WarningBg.copy(alpha = 0.7f),
-                borderColor = SemanticColors.WarningBorder,
-                modifier = Modifier.weight(1f)
+                label = "Tổng phiếu",
+                value = "${metrics.totalCount} phiếu",
+                subtitle = totalSubtitle,
+                accentColor = MaterialTheme.colorScheme.primary,
+                bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("salary_advances_kpi_total")
             )
         }
     }
@@ -974,7 +1158,7 @@ private fun SalaryAdvanceItemCard(
             )
             item.effectiveDate?.takeIf { it.isNotBlank() }?.let { eff ->
                 Text(
-                    text = "Ngày hiệu lực: ${VlmbAttendanceDateUtils.formatIsoDateVi(eff.take(10))}",
+                    text = "Ngày ứng: ${VlmbAttendanceDateUtils.formatIsoDateVi(eff.take(10))}",
                     style = MaterialTheme.typography.labelSmall.tabularNums(),
                     color = SemanticColors.TextSecondary
                 )

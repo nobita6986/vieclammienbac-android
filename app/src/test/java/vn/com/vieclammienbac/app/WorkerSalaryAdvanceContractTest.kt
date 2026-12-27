@@ -30,7 +30,11 @@ import vn.com.vieclammienbac.app.data.SalaryAdvanceBadgeTone
 import vn.com.vieclammienbac.app.data.WorkerAccountInfo
 import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.data.WorkerSalaryAdvanceItem
+import vn.com.vieclammienbac.app.data.WorkerSalaryAdvanceSummary
 import vn.com.vieclammienbac.app.ui.components.VlmbImageLightboxTransform
+import vn.com.vieclammienbac.app.ui.screens.computeSalaryAdvancePeriodMetrics
+import vn.com.vieclammienbac.app.ui.screens.orderedSalaryAdvanceMonths
+import vn.com.vieclammienbac.app.ui.screens.resolveDefaultSalaryAdvanceMonth
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -478,5 +482,87 @@ class WorkerSalaryAdvanceContractTest {
         val ctvDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", collaborator)
         assertTrue(ctvDecision is DeepLinkDecision.Denied)
         assertEquals(PortalAppTab.PARTNER_PROFILE, (ctvDecision as DeepLinkDecision.Denied).fallbackTab)
+    }
+
+    @Test
+    fun defaultMonthOrderingAndDisjointPeriodMetrics_neverDuplicateAmounts() {
+        val months = orderedSalaryAdvanceMonths(listOf("2026-10", "2026-12", "invalid", "2026-11", "2026-12"))
+        assertEquals(listOf("2026-12", "2026-11", "2026-10"), months)
+
+        // Current VN month present -> selects it
+        assertEquals("2026-12", resolveDefaultSalaryAdvanceMonth("2026-12", months))
+        // Current VN month absent -> selects latest month with data
+        assertEquals("2026-12", resolveDefaultSalaryAdvanceMonth("2027-01", months))
+        // No month chips -> falls back to null ("Tất cả")
+        assertNull(resolveDefaultSalaryAdvanceMonth("2026-12", emptyList()))
+
+        // Single disbursed slip: disbursed=500k (1), waiting=0 (0), total=1, other=0
+        val singleDisbursed = sampleItem(requestState = "APPROVED", isDisbursed = true).copy(requestedAmountVnd = "500000")
+        val singleMetrics = computeSalaryAdvancePeriodMetrics(
+            items = listOf(singleDisbursed),
+            total = 1,
+            summary = WorkerSalaryAdvanceSummary(
+                totalCount = 1,
+                approvedCount = 1,
+                approvedAmountVnd = "500000",
+                disbursedCount = 1,
+                disbursedAmountVnd = "500000",
+                pendingCount = 0,
+                thisMonthAmountVnd = "500000"
+            ),
+            selectedMonth = "2026-12"
+        )
+        assertEquals("Tháng 12/2026", singleMetrics.periodLabel)
+        assertEquals("500000", singleMetrics.disbursedAmountVnd)
+        assertEquals(1, singleMetrics.disbursedCount)
+        assertEquals("0", singleMetrics.waitingAmountVnd)
+        assertTrue(singleMetrics.waitingAmountKnown)
+        assertEquals(0, singleMetrics.waitingCount)
+        assertEquals(1, singleMetrics.totalCount)
+        assertEquals(0, singleMetrics.otherCount)
+
+        // Mixed slips: disbursed (1.5M) + approved-not-disbursed (500k) + open (300k) + rejected (400k)
+        val mixedItems = listOf(
+            sampleItem("APPROVED", isDisbursed = true).copy(requestId = "1", requestedAmountVnd = "1500000"),
+            sampleItem("APPROVED", isDisbursed = false).copy(requestId = "2", requestedAmountVnd = "500000"),
+            sampleItem("OPEN", isDisbursed = false).copy(requestId = "3", requestedAmountVnd = "300000"),
+            sampleItem("REJECTED", isDisbursed = false).copy(requestId = "4", requestedAmountVnd = "400000")
+        )
+        val mixedMetrics = computeSalaryAdvancePeriodMetrics(
+            items = mixedItems,
+            total = 4,
+            summary = null,
+            selectedMonth = null
+        )
+        assertEquals("Tất cả", mixedMetrics.periodLabel)
+        assertEquals("1500000", mixedMetrics.disbursedAmountVnd)
+        assertEquals(1, mixedMetrics.disbursedCount)
+        assertEquals("800000", mixedMetrics.waitingAmountVnd)
+        assertTrue(mixedMetrics.waitingAmountKnown)
+        assertEquals(2, mixedMetrics.waitingCount)
+        assertEquals(4, mixedMetrics.totalCount)
+        assertEquals(1, mixedMetrics.otherCount)
+
+        // Partial page fallback (items.size < total): uses summary disjointly
+        val partialMetrics = computeSalaryAdvancePeriodMetrics(
+            items = listOf(mixedItems[0]),
+            total = 5,
+            summary = WorkerSalaryAdvanceSummary(
+                totalCount = 5,
+                approvedCount = 3,
+                approvedAmountVnd = "4500000",
+                disbursedCount = 2,
+                disbursedAmountVnd = "3000000",
+                pendingCount = 1,
+                thisMonthAmountVnd = "3000000"
+            ),
+            selectedMonth = "2026-12"
+        )
+        assertEquals("3000000", partialMetrics.disbursedAmountVnd)
+        assertEquals(2, partialMetrics.disbursedCount)
+        assertEquals(2, partialMetrics.waitingCount)
+        assertFalse(partialMetrics.waitingAmountKnown)
+        assertEquals(5, partialMetrics.totalCount)
+        assertEquals(1, partialMetrics.otherCount)
     }
 }

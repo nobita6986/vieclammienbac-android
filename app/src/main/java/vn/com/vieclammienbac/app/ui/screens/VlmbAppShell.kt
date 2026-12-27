@@ -170,6 +170,7 @@ fun VlmbAppShell(
     var pendingJobSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var activeReferralCode by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingComplaintId by rememberSaveable { mutableStateOf<String?>(null) }
+    var referralsOpenedFromProfile by rememberSaveable { mutableStateOf(false) }
     var cachedWorkerReferralCode by remember(sessionEpoch) {
         mutableStateOf(currentActor?.workerAccount?.referralCode)
     }
@@ -210,6 +211,7 @@ fun VlmbAppShell(
         if (rawPath.isEmpty()) return@LaunchedEffect
         when (val decision = PortalRouteGuard.resolveDeepLink(rawPath, currentActor)) {
             is DeepLinkDecision.OpenTab -> {
+                referralsOpenedFromProfile = false
                 activeTab = decision.tab
                 decision.jobSlug?.let { pendingJobSlug = it }
                 decision.referralCode?.let { activeReferralCode = it }
@@ -232,6 +234,7 @@ fun VlmbAppShell(
         sessionEpoch++
         pendingPostLoginDeepLink = null
         pendingComplaintId = null
+        referralsOpenedFromProfile = false
         accountMenuOpen = false
         changePasswordOpen = false
         sessionExpiredNotice = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
@@ -246,6 +249,7 @@ fun VlmbAppShell(
             sessionEpoch++
             pendingPostLoginDeepLink = null
             pendingComplaintId = null
+            referralsOpenedFromProfile = false
             accountMenuOpen = false
             changePasswordOpen = false
             sessionExpiredNotice = null
@@ -341,6 +345,7 @@ fun VlmbAppShell(
                             },
                             onLogoClick = {
                                 statusBannerError = null
+                                referralsOpenedFromProfile = false
                                 activeTab = PortalAppTab.JOBS
                             }
                         )
@@ -377,6 +382,7 @@ fun VlmbAppShell(
                 selectedId = bottomSelectedTab,
                 onSelect = { tab ->
                     statusBannerError = null
+                    referralsOpenedFromProfile = false
                     activeTab = tab
                 },
                 hapticFeedback = hapticFeedback,
@@ -490,7 +496,11 @@ fun VlmbAppShell(
                         PortalAppTab.WORKER_EPISODES -> if (actorSnapshot?.isWorker == true) {
                             WorkerEpisodesScreen(
                                 workerService = workerService,
-                                onSessionExpired = handleSessionExpired
+                                onSessionExpired = handleSessionExpired,
+                                onBackToProfile = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_PROFILE
+                                }
                             )
                         }
                         PortalAppTab.WORKER_PAYROLL -> if (actorSnapshot?.isWorker == true) {
@@ -515,11 +525,20 @@ fun VlmbAppShell(
                                 },
                                 onOpenReferrals = {
                                     statusBannerError = null
+                                    referralsOpenedFromProfile = true
                                     activeTab = PortalAppTab.WORKER_REFERRALS
                                 },
                                 onOpenSalaryAdvances = {
                                     statusBannerError = null
                                     activeTab = PortalAppTab.WORKER_PAYROLL
+                                },
+                                onOpenEpisodes = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_EPISODES
+                                },
+                                onOpenAttendance = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_ATTENDANCE
                                 },
                                 websiteUrl = httpClient.origin
                             )
@@ -538,7 +557,11 @@ fun VlmbAppShell(
                             WorkerReferralsScreen(
                                 workerService = workerService,
                                 onSessionExpired = handleSessionExpired,
-                                onBackToProfile = { activeTab = PortalAppTab.WORKER_PROFILE },
+                                showBackButton = referralsOpenedFromProfile,
+                                onBackToProfile = {
+                                    referralsOpenedFromProfile = false
+                                    activeTab = PortalAppTab.WORKER_PROFILE
+                                },
                                 onReferralInfoLoaded = { code, baseUrl ->
                                     cachedWorkerReferralCode = code
                                     if (baseUrl.isNotBlank()) cachedShareBaseUrl = baseUrl
@@ -599,6 +622,7 @@ fun VlmbAppShell(
             actor = actorSnapshot,
             onNavigateTab = { target ->
                 statusBannerError = null
+                referralsOpenedFromProfile = false
                 activeTab = target
             },
             onOpenThemePicker = { themePickerOpen = true },

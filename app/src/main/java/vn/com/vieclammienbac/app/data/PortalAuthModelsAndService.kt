@@ -99,8 +99,7 @@ object PortalRouteGuard {
         actor.isWorker -> listOf(
             PortalAppTab.JOBS,
             PortalAppTab.WORKER_PAYROLL,
-            PortalAppTab.WORKER_ATTENDANCE,
-            PortalAppTab.WORKER_EPISODES,
+            PortalAppTab.WORKER_REFERRALS,
             PortalAppTab.WORKER_PROFILE
         )
         actor.isVendor -> listOf(
@@ -122,7 +121,7 @@ object PortalRouteGuard {
 
     fun defaultLandingTab(actor: PortalActor?): PortalAppTab = when {
         actor == null -> PortalAppTab.JOBS
-        actor.isWorker -> PortalAppTab.WORKER_ATTENDANCE
+        actor.isWorker -> PortalAppTab.JOBS
         actor.isVendor -> PortalAppTab.PARTNER_RECRUITMENT
         actor.isCollaborator -> PortalAppTab.PARTNER_PROFILE
         else -> PortalAppTab.JOBS
@@ -130,13 +129,19 @@ object PortalRouteGuard {
 
     fun isTabAllowedForRole(tab: PortalAppTab, actor: PortalActor?): Boolean {
         if (tab in tabsForRole(actor)) return true
-        return actor?.isWorker == true &&
-            (tab == PortalAppTab.WORKER_COMPLAINTS || tab == PortalAppTab.WORKER_REFERRALS)
+        return actor?.isWorker == true && (
+            tab == PortalAppTab.WORKER_COMPLAINTS ||
+                tab == PortalAppTab.WORKER_EPISODES ||
+                tab == PortalAppTab.WORKER_ATTENDANCE
+            )
     }
 
     fun bottomNavHighlightTab(activeTab: PortalAppTab, actor: PortalActor?): PortalAppTab =
-        if (actor?.isWorker == true &&
-            (activeTab == PortalAppTab.WORKER_COMPLAINTS || activeTab == PortalAppTab.WORKER_REFERRALS)
+        if (actor?.isWorker == true && (
+                activeTab == PortalAppTab.WORKER_COMPLAINTS ||
+                    activeTab == PortalAppTab.WORKER_EPISODES ||
+                    activeTab == PortalAppTab.WORKER_ATTENDANCE
+                )
         ) {
             PortalAppTab.WORKER_PROFILE
         } else {

@@ -231,13 +231,12 @@ class PortalAuthAndServicesContractTest {
             listOf(
                 PortalAppTab.JOBS,
                 PortalAppTab.WORKER_PAYROLL,
-                PortalAppTab.WORKER_ATTENDANCE,
-                PortalAppTab.WORKER_EPISODES,
+                PortalAppTab.WORKER_REFERRALS,
                 PortalAppTab.WORKER_PROFILE
             ),
             PortalRouteGuard.tabsForRole(worker)
         )
-        assertEquals(PortalAppTab.WORKER_ATTENDANCE, PortalRouteGuard.defaultLandingTab(worker))
+        assertEquals(PortalAppTab.JOBS, PortalRouteGuard.defaultLandingTab(worker))
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(vendor).first())
         assertEquals(PortalAppTab.JOBS, PortalRouteGuard.tabsForRole(ctv).first())
 
