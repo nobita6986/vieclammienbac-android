@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,23 +19,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Feedback
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
-import androidx.compose.material.icons.filled.Work
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,7 +68,6 @@ import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
-import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 import vn.com.vieclammienbac.app.ui.theme.resolveVlmbPalette
 import vn.com.vieclammienbac.app.ui.theme.tabularNums
@@ -85,6 +83,9 @@ fun WorkerProfileScreen(
     onLogout: () -> Unit,
     onOpenComplaints: () -> Unit = {},
     onOpenReferrals: () -> Unit = {},
+    onOpenSalaryAdvances: () -> Unit = {},
+    onOpenEpisodes: () -> Unit = {},
+    onOpenAttendance: () -> Unit = {},
     websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
@@ -213,6 +214,117 @@ fun WorkerProfileScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenEpisodes)
+                .testTag("worker_profile_episodes_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Lịch sử làm việc",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Xem các đợt làm việc & trạng thái",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenAttendance)
+                .testTag("worker_profile_attendance_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.EventAvailable,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Chấm công",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Chấm công vào/ra ca & lịch sử ca",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(VlmbDesignTokens.RadiusCard),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(VlmbDesignTokens.RadiusCard))
+                .clickable(onClick = onOpenSalaryAdvances)
+                .testTag("worker_profile_salary_advances_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.AccountBalanceWallet,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Lịch sử ứng lương",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Xem phiếu ứng tiền & ảnh chứng từ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = SemanticColors.TextMuted)
             }
         }
 
@@ -392,6 +504,7 @@ private fun WorkerProfileInfoRow(label: String, value: String) {
 fun WorkerEpisodesScreen(
     workerService: WorkerPortalService,
     onSessionExpired: () -> Unit,
+    onBackToProfile: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var loadedEpisodes by remember { mutableStateOf<List<WorkerEpisodeSummary>>(emptyList()) }
@@ -449,19 +562,70 @@ fun WorkerEpisodesScreen(
         }
     }
 
+    if (onBackToProfile != null) {
+        BackHandler(onBack = onBackToProfile)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("worker_episodes_screen")
     ) {
+        if (onBackToProfile != null) {
+            Surface(color = SemanticColors.SurfaceLight, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = SemanticColors.SurfaceSubtle,
+                        border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .clickable(onClick = onBackToProfile)
+                            .testTag("worker_episodes_back_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại hồ sơ NLĐ",
+                                tint = SemanticColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Lịch sử làm việc",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = SemanticColors.TextPrimary
+                        )
+                        Text(
+                            text = "Theo dõi các đợt làm việc và trạng thái hồ sơ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = SemanticColors.TextSecondary
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = SemanticColors.SurfaceBorder)
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                PublicSectionHeading(title = "Lịch sử làm việc")
+            if (onBackToProfile == null) {
+                item {
+                    PublicSectionHeading(title = "Lịch sử làm việc")
+                }
             }
             if (loading) {
                 item {
@@ -723,104 +887,6 @@ private fun WorkerEpisodeDetailDialog(
                         color = SemanticColors.TextSecondary
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun WorkerPayrollComingSoonScreen(
-    onBrowseJobs: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp)
-            .testTag("vlmb_payroll_screen"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .vlmbCardSurface()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Bảng lương & Lịch sử ứng lương",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = SemanticColors.TextPrimary
-                    )
-                    VlmbStatusBadge(
-                        text = "Chờ triển khai",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-            Text(
-                text = "Hai phân hệ Bảng lương hàng tháng và Lịch sử ứng lương dành cho NLĐ hiện đang ở trạng thái Chờ triển khai.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = SemanticColors.TextSecondary
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbMutedTile()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Bảng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .vlmbMutedTile()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Lịch sử ứng lương", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("Chờ triển khai", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextMuted)
-                }
-            }
-            OutlinedButton(
-                onClick = onBrowseJobs,
-                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(42.dp)
-                    .testTag("payroll_browse_jobs_button")
-            ) {
-                Icon(Icons.Default.Work, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Xem việc đang tuyển", fontWeight = FontWeight.SemiBold)
             }
         }
     }

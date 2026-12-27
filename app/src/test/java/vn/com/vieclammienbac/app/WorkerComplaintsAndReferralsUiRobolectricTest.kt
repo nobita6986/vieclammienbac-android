@@ -540,10 +540,30 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
     @Test
     fun workerReferralsUi_codeCopyShareFormErrorAndSuccess() {
         var postAttempt = 0
+        val createdBodies = CopyOnWriteArrayList<JSONObject>()
         val server = startLoopbackServer(object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 return when {
+                    path == "/api/worker/profile" -> MockResponse().setResponseCode(200).setBody(
+                        """
+                        {
+                          "profile": {
+                            "worker_account_id": "wa-100",
+                            "app_user_id": "w-100",
+                            "display_name": "Nguyễn Văn An",
+                            "cccd_masked": "********0123",
+                            "cccd_last4": "0123",
+                            "account_state": "ACTIVE",
+                            "activated_at": "2026-12-01T08:00:00Z",
+                            "must_change_password": false,
+                            "password_changed_at": null,
+                            "verified_episode_count": 1,
+                            "version": 1
+                          }
+                        }
+                        """.trimIndent()
+                    )
                     path.startsWith("/api/worker/referrals") && request.method == "GET" -> {
                         val itemsJson = if (postAttempt >= 2) {
                             """
@@ -592,6 +612,7 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
                         )
                     }
                     path == "/api/worker/referrals" && request.method == "POST" -> {
+                        createdBodies.add(JSONObject(request.body.readUtf8()))
                         postAttempt++
                         if (postAttempt == 1) {
                             MockResponse().setResponseCode(409).setBody(
@@ -644,6 +665,15 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
             composeTestRule.onAllNodes(hasTestTag("worker_referral_code_value")).fetchSemanticsNodes().isNotEmpty()
         }
         composeTestRule.onNodeWithText("GT-7K9M2P4Q", useUnmergedTree = true).assertIsDisplayed()
+        // Opened as main bottom tab -> NO back arrow in header
+        composeTestRule.onNodeWithTag("worker_referrals_back_button").assertDoesNotExist()
+        // Simplified referral form: job dropdown removed, helpful placeholder in note field
+        composeTestRule.onNodeWithTag("referral_job_selector").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Để công ty tự tư vấn việc phù hợp", useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Ghi chú thêm (không bắt buộc)", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("referral_note_input").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("VD: Công việc muốn làm, khu vực, ca ngày/đêm...", useUnmergedTree = true).assertIsDisplayed()
 
         // Copy code -> clipboard + notice
         composeTestRule.onNodeWithTag("worker_referral_copy_button").performClick()
@@ -679,6 +709,21 @@ class WorkerComplaintsAndReferralsUiRobolectricTest {
         composeTestRule.onNodeWithText("09****5678", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Gửi trực tiếp", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Đã gửi", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue("Expected brief_id to be null in API payload", createdBodies.last().isNull("brief_id"))
+
+        // Navigating to Referrals FROM Profile shows back arrow and returns to Profile
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
+        waitUntilOrFail("worker_profile_referrals_button_visible") {
+            composeTestRule.onAllNodes(hasTestTag("worker_profile_referrals_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_profile_referrals_button").performClick()
+        waitUntilOrFail("worker_referrals_back_button_visible") {
+            composeTestRule.onAllNodes(hasTestTag("worker_referrals_back_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("worker_referrals_back_button").performClick()
+        waitUntilOrFail("returned_to_worker_profile") {
+            composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

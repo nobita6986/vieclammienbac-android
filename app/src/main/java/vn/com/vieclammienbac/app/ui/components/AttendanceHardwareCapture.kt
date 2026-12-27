@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import androidx.core.content.FileProvider
+import androidx.core.location.LocationManagerCompat
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationServices
@@ -95,7 +96,8 @@ object DefaultAttendanceLocationProvider : AttendanceLocationProvider {
 
     override fun isLocationEnabled(context: Context): Boolean {
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-        return enabledProvidersInHighAccuracyOrder(manager).isNotEmpty()
+        return LocationManagerCompat.isLocationEnabled(manager) &&
+            enabledProvidersInHighAccuracyOrder(manager).isNotEmpty()
     }
 
     override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> =

@@ -63,7 +63,7 @@ enum class PortalAppTab(val route: String, val label: String) {
     // Worker ("NLĐ")
     WORKER_ATTENDANCE("worker_attendance", "Chấm công"),
     WORKER_EPISODES("worker_history", "Lịch sử"),
-    WORKER_PAYROLL("worker_payroll", "Bảng lương"),
+    WORKER_PAYROLL("worker_payroll", "Ứng lương"),
     WORKER_PROFILE("worker_profile", "Hồ sơ"),
     WORKER_COMPLAINTS("worker_complaints", "Khiếu nại"),
     WORKER_REFERRALS("worker_referrals", "Giới thiệu"),
@@ -100,7 +100,7 @@ object PortalRouteGuard {
             PortalAppTab.JOBS,
             PortalAppTab.WORKER_PAYROLL,
             PortalAppTab.WORKER_ATTENDANCE,
-            PortalAppTab.WORKER_EPISODES,
+            PortalAppTab.WORKER_REFERRALS,
             PortalAppTab.WORKER_PROFILE
         )
         actor.isVendor -> listOf(
@@ -122,7 +122,7 @@ object PortalRouteGuard {
 
     fun defaultLandingTab(actor: PortalActor?): PortalAppTab = when {
         actor == null -> PortalAppTab.JOBS
-        actor.isWorker -> PortalAppTab.WORKER_ATTENDANCE
+        actor.isWorker -> PortalAppTab.JOBS
         actor.isVendor -> PortalAppTab.PARTNER_RECRUITMENT
         actor.isCollaborator -> PortalAppTab.PARTNER_PROFILE
         else -> PortalAppTab.JOBS
@@ -130,13 +130,18 @@ object PortalRouteGuard {
 
     fun isTabAllowedForRole(tab: PortalAppTab, actor: PortalActor?): Boolean {
         if (tab in tabsForRole(actor)) return true
-        return actor?.isWorker == true &&
-            (tab == PortalAppTab.WORKER_COMPLAINTS || tab == PortalAppTab.WORKER_REFERRALS)
+        return actor?.isWorker == true && (
+            tab == PortalAppTab.WORKER_COMPLAINTS ||
+                tab == PortalAppTab.WORKER_EPISODES ||
+                tab == PortalAppTab.WORKER_ATTENDANCE
+            )
     }
 
     fun bottomNavHighlightTab(activeTab: PortalAppTab, actor: PortalActor?): PortalAppTab =
-        if (actor?.isWorker == true &&
-            (activeTab == PortalAppTab.WORKER_COMPLAINTS || activeTab == PortalAppTab.WORKER_REFERRALS)
+        if (actor?.isWorker == true && (
+                activeTab == PortalAppTab.WORKER_COMPLAINTS ||
+                    activeTab == PortalAppTab.WORKER_EPISODES
+                )
         ) {
             PortalAppTab.WORKER_PROFILE
         } else {

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -307,25 +308,28 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("hrp12345")
         composeTestRule.onNodeWithTag("login_submit_button").performClick()
 
-        // Worker lands on Chấm công (middle tab) right after login
-        waitUntilOrFail("vlmb_attendance_screen") {
-            composeTestRule.onAllNodes(hasTestTag("vlmb_attendance_screen")).fetchSemanticsNodes().isNotEmpty()
+        // Worker lands on Việc làm (Jobs) default tab right after login
+        waitUntilOrFail("public_jobs_screen") {
+            composeTestRule.onAllNodes(hasTestTag("public_jobs_screen")).fetchSemanticsNodes().isNotEmpty()
         }
         val jobsLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_jobs").fetchSemanticsNode().boundsInRoot.left
         val payrollLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").fetchSemanticsNode().boundsInRoot.left
         val attendanceLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_attendance").fetchSemanticsNode().boundsInRoot.left
-        val historyLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").fetchSemanticsNode().boundsInRoot.left
+        val referralsLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_referrals").fetchSemanticsNode().boundsInRoot.left
         val profileLeft = composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").fetchSemanticsNode().boundsInRoot.left
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").assertDoesNotExist()
         assertTrue(
-            "Expected worker nav order Việc làm -> Bảng lương -> Chấm công -> Lịch sử -> Hồ sơ",
-            jobsLeft < payrollLeft && payrollLeft < attendanceLeft && attendanceLeft < historyLeft && historyLeft < profileLeft
+            "Expected worker nav order Việc làm -> Ứng lương -> Chấm công -> Giới thiệu -> Hồ sơ",
+            jobsLeft < payrollLeft && payrollLeft < attendanceLeft && attendanceLeft < referralsLeft && referralsLeft < profileLeft
         )
 
-        // Profile tab -> displays worker identity + voluntary password notice
+        // Profile tab -> displays worker identity + History/Attendance entries + voluntary password notice
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
         waitUntilOrFail("worker_profile_screen") {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
+        composeTestRule.onNodeWithTag("worker_profile_episodes_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_profile_attendance_button").assertIsDisplayed()
         composeTestRule.onAllNodesWithText("Nguyễn Văn An", useUnmergedTree = true).onFirst().assertIsDisplayed()
         composeTestRule.onNodeWithText("001199000123", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("Đang hoạt động", useUnmergedTree = true).assertIsDisplayed()
@@ -335,11 +339,16 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("public_contact_hotline_02112216999").assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_contact_hotline_0366060116").assertIsDisplayed()
 
-        // Payroll tab -> Chờ triển khai
+        // Payroll / Salary Advance tab -> shows graceful feature-pending state when API returns 404
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").performClick()
-        composeTestRule.waitForIdle()
+        waitUntilOrFail("salary_advances_feature_unavailable") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advances_feature_unavailable")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
-        composeTestRule.onAllNodesWithText("Chờ triển khai", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onAllNodesWithText(
+            vn.com.vieclammienbac.app.data.WorkerPortalService.SALARY_ADVANCE_FEATURE_PENDING_MSG,
+            useUnmergedTree = true
+        ).onFirst().assertIsDisplayed()
 
         // Account menu puts "Việc đang tuyển" BEFORE "Công việc của tôi"
         composeTestRule.onNodeWithTag("topbar_account_menu_button").performClick()
@@ -2114,8 +2123,8 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithText("NLD-0001234", useUnmergedTree = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("0 đợt làm việc", useUnmergedTree = true).assertIsDisplayed()
 
-        // Episodes tab -> 0 episodes empty message
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").performClick()
+        // Episodes entry inside Profile -> 0 episodes empty message
+        composeTestRule.onNodeWithTag("worker_profile_episodes_button").performClick()
         waitUntilOrFail("worker_zero_episodes_empty_shown") {
             episodesCallCount >= 1 &&
                 composeTestRule.onAllNodesWithText(
@@ -2127,11 +2136,11 @@ class PortalRoleFlowsRobolectricTest {
             .assertIsDisplayed()
 
         // Subsequent 401 UNAUTHENTICATED on /api/worker/episodes -> wipes session cookies & returns to Login
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
+        composeTestRule.onNodeWithTag("worker_episodes_back_button").performClick()
         waitUntilOrFail("back_on_worker_profile") {
             composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_history").performClick()
+        composeTestRule.onNodeWithTag("worker_profile_episodes_button").performClick()
         waitUntilOrFail("worker_episodes_401_to_login") {
             episodesCallCount >= 2 &&
                 composeTestRule.onAllNodes(hasTestTag("portal_login_screen")).fetchSemanticsNodes().isNotEmpty()
@@ -2807,5 +2816,364 @@ class PortalRoleFlowsRobolectricTest {
         }
         composeTestRule.onNodeWithTag("partner_finance_monthly_legacy_header").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithText("Sổ chưa phân bổ dự án", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun workerSalaryAdvances_populatedList_monthSwitch_lightboxZoomRotateReset_and401Redirect() {
+        val bmp = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(234, 88, 12))
+        val photoOut = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, photoOut)
+        val samplePngBytes = photoOut.toByteArray()
+        bmp.recycle()
+
+        var return401OnSalaryAdvances = false
+        val requestedPaths = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer().apply {
+            dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    requestedPaths.add(path)
+                    return when {
+                        path == "/api/worker/salary-advances/req-12-1/evidence/2/preview" -> MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "image/png")
+                            .setBody(okio.Buffer().write(samplePngBytes))
+                        path.startsWith("/api/worker/salary-advances") -> {
+                            if (return401OnSalaryAdvances) {
+                                MockResponse().setResponseCode(401).setBody("""{"code":"UNAUTHENTICATED"}""")
+                            } else if (path.contains("month=2026-11")) {
+                                MockResponse().setResponseCode(200).setBody(
+                                    """
+                                    {
+                                      "ok": true,
+                                      "worker_account_id": "wa-1",
+                                      "page": 1,
+                                      "page_size": 25,
+                                      "total": 1,
+                                      "month": "2026-11",
+                                      "available_months": ["2026-12", "2026-11"],
+                                      "summary": {
+                                        "total_count": 1,
+                                        "approved_count": 1,
+                                        "approved_amount_vnd": "900000",
+                                        "disbursed_count": 1,
+                                        "disbursed_amount_vnd": "900000",
+                                        "pending_count": 0,
+                                        "this_month_amount_vnd": "900000"
+                                      },
+                                      "items": [
+                                        {
+                                          "request_id": "req-11-1",
+                                          "voucher_code": "UL-NOV0001",
+                                          "employee_code": "NV001",
+                                          "project_id": "PROJ_B",
+                                          "project_name": "Dự án B",
+                                          "requested_amount_vnd": "900000",
+                                          "payment_method": "BANK_TRANSFER",
+                                          "request_state": "APPROVED",
+                                          "is_disbursed": true,
+                                          "disbursed_at": "2026-11-15T09:00:00Z",
+                                          "created_at": "2026-11-15T08:00:00Z",
+                                          "effective_date": "2026-11-15",
+                                          "evidence_photos": []
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent()
+                                )
+                            } else {
+                                MockResponse().setResponseCode(200).setBody(
+                                    """
+                                    {
+                                      "ok": true,
+                                      "worker_account_id": "wa-1",
+                                      "page": 1,
+                                      "page_size": 25,
+                                      "total": 1,
+                                      "month": null,
+                                      "available_months": ["2026-12", "2026-11"],
+                                      "summary": {
+                                        "total_count": 1,
+                                        "approved_count": 1,
+                                        "approved_amount_vnd": "1500000",
+                                        "disbursed_count": 1,
+                                        "disbursed_amount_vnd": "1500000",
+                                        "pending_count": 0,
+                                        "this_month_amount_vnd": "1500000"
+                                      },
+                                      "items": [
+                                        {
+                                          "request_id": "req-12-1",
+                                          "voucher_code": "UL-DEC0001",
+                                          "employee_code": "NV001",
+                                          "project_id": "PROJ_A",
+                                          "project_name": "Dự án A",
+                                          "requested_amount_vnd": "1500000",
+                                          "payment_method": "CASH",
+                                          "request_state": "APPROVED",
+                                          "is_disbursed": true,
+                                          "disbursed_at": "2026-12-20T09:30:00Z",
+                                          "created_at": "2026-12-20T07:15:00Z",
+                                          "effective_date": "2026-12-20",
+                                          "evidence_photos": [
+                                            {
+                                              "version": 2,
+                                              "evidence_kind": "CASH_HANDOVER_PHOTO",
+                                              "mime_type": "image/png",
+                                              "size_bytes": ${samplePngBytes.size},
+                                              "uploaded_at": "2026-12-20T09:20:00Z",
+                                              "preview_url": "/api/worker/salary-advances/req-12-1/evidence/2/preview"
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent()
+                                )
+                            }
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            start(InetAddress.getByName("127.0.0.1"), 0)
+            serversToClose.add(this)
+        }
+
+        val client = trackClient(
+            PortalHttpClient(
+                baseUrl = server.url("/").toString().trimEnd('/'),
+                cookieJar = HostScopedCookieJar(cipher = testCipher())
+            )
+        )
+        val worker = PortalActor(
+            appUserId = "w-sa-1",
+            displayName = "Nguyễn Văn An",
+            workerAccount = WorkerAccountInfo("********0123", "0123", "ACTIVE", false, 1)
+        )
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialActor = worker,
+                    initialTab = PortalAppTab.WORKER_PAYROLL
+                )
+            }
+        }
+
+        // Wait for populated list and evidence photo (defaults to current/latest month 2026-12)
+        waitUntilOrFail("salary_advance_card_req-12-1") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advance_card_req-12-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(
+            "Initial load should request month filter (2026-12)",
+            requestedPaths.any { it.contains("month=2026-12") }
+        )
+        // Month chips appear FIRST, "Tất cả" LAST
+        val decLeft = composeTestRule.onNodeWithTag("salary_advances_month_chip_2026-12").fetchSemanticsNode().boundsInRoot.left
+        val novLeft = composeTestRule.onNodeWithTag("salary_advances_month_chip_2026-11").fetchSemanticsNode().boundsInRoot.left
+        val allLeft = composeTestRule.onNodeWithTag("salary_advances_month_chip_ALL").fetchSemanticsNode().boundsInRoot.left
+        assertTrue("Expected chip order Tháng 12 -> Tháng 11 -> Tất cả", decLeft < novLeft && novLeft < allLeft)
+
+        // Non-overlapping summary cards: Đã nhận tiền, Đang chờ nhận, Tổng phiếu
+        composeTestRule.onNodeWithTag("salary_advances_kpi_disbursed").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("salary_advances_kpi_waiting").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("salary_advances_kpi_total").assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("Đã nhận tiền", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Đang chờ nhận", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tổng phiếu", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("UL-DEC0001", useUnmergedTree = true).assertIsDisplayed()
+        // Only 2 occurrences of 1.500.000 ₫ total (1 hero summary card + 1 slip card), never 3 summary cards!
+        assertEquals(
+            2,
+            composeTestRule.onAllNodesWithText("1.500.000 ₫", useUnmergedTree = true).fetchSemanticsNodes().size
+        )
+        // Plain Vietnamese date label: "Ngày ứng", never "Ngày hiệu lực"
+        composeTestRule.onNodeWithText("Ngày ứng: 20/12/2026", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("Ngày hiệu lực", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("Đã chi lúc:", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // Tap evidence photo -> opens zoom/rotate lightbox
+        composeTestRule.onNodeWithTag("salary_advance_photo_req-12-1_v2").performScrollTo().performClick()
+        waitUntilOrFail("vlmb_lightbox_zoom_label") {
+            composeTestRule.onAllNodes(hasTestTag("vlmb_lightbox_zoom_label")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Bottom control bar fits comfortably inside even a 360dp-wide phone viewport
+        val controlsBounds = composeTestRule.onNodeWithTag("vlmb_lightbox_bottom_controls").fetchSemanticsNode().boundsInRoot
+        val dialogBounds = composeTestRule.onNodeWithTag("salary_advance_photo_viewer_dialog").fetchSemanticsNode().boundsInRoot
+        val density = composeTestRule.density.density
+        assertTrue(
+            "Expected lightbox controls inside dialog bounds ($controlsBounds vs $dialogBounds)",
+            controlsBounds.left >= dialogBounds.left &&
+                controlsBounds.right <= dialogBounds.right &&
+                controlsBounds.bottom <= dialogBounds.bottom
+        )
+        assertTrue(
+            "Expected lightbox controls width <= 336dp for 360dp phones (got ${controlsBounds.width / density}dp)",
+            controlsBounds.width / density <= 336f
+        )
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("100%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_in_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("150%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_rotate_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_reset_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("vlmb_lightbox_zoom_label", useUnmergedTree = true).assertTextEquals("100%")
+        composeTestRule.onNodeWithTag("vlmb_lightbox_close_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Month switch chip filters list and updates summary KPI
+        composeTestRule.onNodeWithTag("salary_advances_month_chip_2026-11").performClick()
+        waitUntilOrFail("salary_advance_card_req-11-1") {
+            composeTestRule.onAllNodes(hasTestTag("salary_advance_card_req-11-1")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("UL-NOV0001", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onAllNodesWithText("900.000 ₫", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        assertTrue(requestedPaths.any { it.contains("month=2026-11") })
+
+        // HTTP 401 on refresh redirects cleanly to Login
+        return401OnSalaryAdvances = true
+        composeTestRule.onNodeWithTag("salary_advances_refresh_button").performClick()
+        waitUntilOrFail("login_submit_button") {
+            composeTestRule.onAllNodes(hasTestTag("login_submit_button")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("login_submit_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun workerAttendance_proactivelyRequestsPermissionsOnce_andShowsRecoveryAndResumeRefresh() {
+        val launchedPermissionBatches = CopyOnWriteArrayList<List<String>>()
+        val gpsEnabledState = java.util.concurrent.atomic.AtomicBoolean(false)
+        var gpsCaptureCalls = 0
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/worker/attendance/context" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "worker_account_id": "wa-perm-1",
+                              "server_now": "2026-12-27T02:00:00Z",
+                              "today_vn": "2026-12-27",
+                              "selection_required": false,
+                              "h_max_hours": 16,
+                              "photo_required": true,
+                              "gps_policy": {"max_radius_meters": 200, "max_accuracy_meters": 50, "max_gps_age_seconds": 60},
+                              "eligible_episodes": [{
+                                "entry_id": "99999999-9999-4999-8999-999999999999",
+                                "employee_code": "HRP-001",
+                                "first_work_date": "2026-12-01",
+                                "project_id": "PRJ_LUX",
+                                "project_display_name": "Luxshare ICT",
+                                "project_version": 1,
+                                "location": {"address": "KCN Quang Châu", "latitude": 21.3, "longitude": 105.6, "radius_meters": 200, "confirmed_at": "2026-12-01T00:00:00Z"}
+                              }],
+                              "ineligible_episodes": [],
+                              "open_shift": null,
+                              "stale_open_shift": null
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/attendance/history") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"has_more":false,"items":[]}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val workerService = vn.com.vieclammienbac.app.data.WorkerPortalService(client)
+        val fakeGps = object : AttendanceLocationProvider {
+            override fun isLocationEnabled(context: Context): Boolean = gpsEnabledState.get()
+            override suspend fun captureFreshFix(context: Context): Result<CapturedGpsFix> {
+                gpsCaptureCalls++
+                return Result.success(CapturedGpsFix(21.3001, 105.6001, 10.0, "2026-12-27T02:00:30.000Z"))
+            }
+        }
+        val testRegistry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: androidx.activity.result.contract.ActivityResultContract<I, O>,
+                input: I,
+                options: androidx.core.app.ActivityOptionsCompat?
+            ) {
+                @Suppress("UNCHECKED_CAST")
+                val perms = (input as? Array<String>)?.toList().orEmpty()
+                launchedPermissionBatches.add(perms)
+                dispatchResult(
+                    requestCode,
+                    perms.associateWith { false }
+                )
+            }
+        }
+        val registryOwner = object : androidx.activity.result.ActivityResultRegistryOwner {
+            override val activityResultRegistry: androidx.activity.result.ActivityResultRegistry = testRegistry
+        }
+        val lifecycleOwner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry(this).apply {
+                currentState = androidx.lifecycle.Lifecycle.State.RESUMED
+            }
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+
+        // Start WITHOUT runtime permission bypass -> proactively requests Location + Camera once on enter
+        composeTestRule.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.activity.compose.LocalActivityResultRegistryOwner provides registryOwner,
+                androidx.lifecycle.compose.LocalLifecycleOwner provides lifecycleOwner
+            ) {
+                VlmbTheme {
+                    vn.com.vieclammienbac.app.ui.screens.WorkerAttendanceScreen(
+                        workerService = workerService,
+                        locationProvider = fakeGps,
+                        bypassRuntimePermissionsInTest = false
+                    )
+                }
+            }
+        }
+
+        waitUntilOrFail("proactive_permission_prompt_and_recovery_card") {
+            launchedPermissionBatches.isNotEmpty() &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_permission_recovery_card")).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Prompt fired exactly ONCE (no loop after decline) with FINE, COARSE & CAMERA
+        assertEquals(1, launchedPermissionBatches.size)
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.ACCESS_FINE_LOCATION))
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        assertTrue(launchedPermissionBatches[0].contains(android.Manifest.permission.CAMERA))
+
+        // Recovery card displays "Bật GPS" because device GPS is off
+        composeTestRule.onNodeWithTag("attendance_permission_recovery_card").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("attendance_open_location_settings_button").assertIsDisplayed()
+
+        // Simulate user going to Settings -> granting permissions + turning GPS on -> returning (ON_PAUSE -> ON_RESUME)
+        composeTestRule.runOnUiThread {
+            lifecycleOwner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_PAUSE)
+            org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(
+                    android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    android.Manifest.permission.CAMERA
+                )
+            gpsEnabledState.set(true)
+            lifecycleOwner.registry.handleLifecycleEvent(androidx.lifecycle.Lifecycle.Event.ON_RESUME)
+        }
+
+        waitUntilOrFail("gps_ready_after_resume") {
+            gpsCaptureCalls >= 1 &&
+                composeTestRule.onAllNodes(hasTestTag("attendance_gps_ready_badge")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("attendance_permission_recovery_card").assertDoesNotExist()
+        composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
     }
 }

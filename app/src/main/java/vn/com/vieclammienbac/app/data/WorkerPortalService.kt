@@ -456,6 +456,69 @@ data class WorkerReferralCreateResult(
     val referral: WorkerReferralItem
 )
 
+enum class SalaryAdvanceBadgeTone {
+    SUCCESS,
+    INFO,
+    WARNING,
+    ERROR,
+    NEUTRAL
+}
+
+data class SalaryAdvanceStatusBadge(
+    val label: String,
+    val tone: SalaryAdvanceBadgeTone
+)
+
+data class WorkerSalaryAdvanceEvidencePhoto(
+    val version: Int,
+    val evidenceKind: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val uploadedAt: String?,
+    val previewUrl: String
+)
+
+data class WorkerSalaryAdvanceItem(
+    val requestId: String,
+    val voucherCode: String,
+    val workerEntryId: String,
+    val employeeCode: String,
+    val projectId: String,
+    val projectName: String,
+    val requestedAmountVnd: String,
+    val paymentMethod: String,
+    val requestState: String,
+    val evidenceReviewState: String?,
+    val isDisbursed: Boolean,
+    val disbursedAt: String?,
+    val decidedAt: String?,
+    val createdAt: String,
+    val effectiveDate: String?,
+    val evidencePhotos: List<WorkerSalaryAdvanceEvidencePhoto>
+)
+
+data class WorkerSalaryAdvanceSummary(
+    val totalCount: Int = 0,
+    val approvedCount: Int = 0,
+    val approvedAmountVnd: String = "0",
+    val disbursedCount: Int = 0,
+    val disbursedAmountVnd: String = "0",
+    val pendingCount: Int = 0,
+    val thisMonthAmountVnd: String = "0"
+)
+
+data class WorkerSalaryAdvancePage(
+    val workerAccountId: String,
+    val page: Int,
+    val pageSize: Int,
+    val total: Int,
+    val month: String?,
+    val availableMonths: List<String>,
+    val summary: WorkerSalaryAdvanceSummary,
+    val items: List<WorkerSalaryAdvanceItem>,
+    val featureUnavailable: Boolean = false
+)
+
 class WorkerPortalService(
     private val httpClient: PortalHttpClient
 ) {
@@ -711,6 +774,41 @@ class WorkerPortalService(
     suspend fun fetchAttendancePhoto(eventId: String): ByteArray =
         httpClient.getBytes("/api/worker/attendance/photos/$eventId")
 
+    suspend fun fetchSalaryAdvances(
+        month: String? = null,
+        page: Int = 1,
+        pageSize: Int = 25
+    ): WorkerSalaryAdvancePage {
+        val safePage = page.coerceIn(1, 1000)
+        val safeSize = pageSize.coerceIn(1, 100)
+        val path = buildSalaryAdvancesPath(month = month, page = safePage, pageSize = safeSize)
+        return try {
+            val json = httpClient.getJson(path)
+            parseSalaryAdvancesPage(json, defaultPage = safePage, defaultPageSize = safeSize)
+        } catch (e: PortalApiException) {
+            if (e.statusCode == 404) {
+                WorkerSalaryAdvancePage(
+                    workerAccountId = "",
+                    page = safePage,
+                    pageSize = safeSize,
+                    total = 0,
+                    month = normalizeSalaryAdvanceMonthParam(month),
+                    availableMonths = emptyList(),
+                    summary = WorkerSalaryAdvanceSummary(),
+                    items = emptyList(),
+                    featureUnavailable = true
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun fetchSalaryAdvanceEvidencePhoto(requestId: String, version: Int): ByteArray {
+        val path = buildSalaryAdvanceEvidencePhotoPath(requestId = requestId, version = version)
+        return httpClient.getBytes(path)
+    }
+
     suspend fun fetchComplaints(
         status: String? = null,
         limit: Int = 20,
@@ -863,6 +961,205 @@ class WorkerPortalService(
         const val COMPLAINT_APPEAL_REASON_MIN_LEN = 10
         const val COMPLAINT_APPEAL_REASON_MAX_LEN = 2000
         const val REFERRAL_NOTE_MAX_LEN = 1000
+        const val SALARY_ADVANCE_FEATURE_PENDING_MSG = "Tính năng đang được kích hoạt trên hệ thống"
+        private val SALARY_ADVANCE_MONTH_PATTERN = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+
+        private fun normalizeSalaryAdvanceMonthParam(month: String?): String? {
+            val clean = month?.trim().orEmpty()
+            if (clean.isEmpty() || clean.equals("ALL", ignoreCase = true)) return null
+            if (!SALARY_ADVANCE_MONTH_PATTERN.matches(clean)) {
+                throw PortalApiException(
+                    400,
+                    "INVALID_MONTH_FILTER",
+                    field = "month",
+                    message = "Tháng lọc không hợp lệ (định dạng YYYY-MM)."
+                )
+            }
+            return clean
+        }
+
+        fun buildSalaryAdvancesPath(
+            month: String? = null,
+            page: Int = 1,
+            pageSize: Int = 25
+        ): String {
+            val safePage = page.coerceIn(1, 1000)
+            val safeSize = pageSize.coerceIn(1, 100)
+            val normalizedMonth = normalizeSalaryAdvanceMonthParam(month)
+            return buildString {
+                append("/api/worker/salary-advances?page=")
+                append(safePage)
+                append("&page_size=")
+                append(safeSize)
+                if (normalizedMonth != null) {
+                    append("&month=")
+                    append(normalizedMonth)
+                }
+            }
+        }
+
+        fun buildSalaryAdvanceEvidencePhotoPath(requestId: String, version: Int): String {
+            val safeRequestId = requireSafePathSegment(requestId, "request_id")
+            if (version < 1) {
+                throw PortalApiException(
+                    400,
+                    "INVALID_EVIDENCE_VERSION",
+                    field = "version",
+                    message = "Phiên bản ảnh bằng chứng không hợp lệ."
+                )
+            }
+            return "/api/worker/salary-advances/$safeRequestId/evidence/$version/preview"
+        }
+
+        fun formatSalaryAdvanceMonthLabel(yearMonth: String): String {
+            val clean = yearMonth.trim()
+            if (!SALARY_ADVANCE_MONTH_PATTERN.matches(clean)) return clean
+            val year = clean.substring(0, 4)
+            val month = clean.substring(5, 7)
+            return "Tháng $month/$year"
+        }
+
+        fun resolveSalaryAdvanceStatusBadge(item: WorkerSalaryAdvanceItem): SalaryAdvanceStatusBadge {
+            val state = item.requestState.trim().uppercase(Locale.ROOT)
+            return when {
+                item.isDisbursed -> SalaryAdvanceStatusBadge("Đã nhận tiền", SalaryAdvanceBadgeTone.SUCCESS)
+                state == "APPROVED" -> SalaryAdvanceStatusBadge("Đã duyệt · Chờ chi", SalaryAdvanceBadgeTone.INFO)
+                state == "OPEN" || state == "NEEDS_INFO" -> SalaryAdvanceStatusBadge("Đang xử lý", SalaryAdvanceBadgeTone.WARNING)
+                state == "REJECTED" -> SalaryAdvanceStatusBadge("Không được duyệt", SalaryAdvanceBadgeTone.ERROR)
+                state == "HANDLED_EXTERNALLY" -> SalaryAdvanceStatusBadge("Xử lý ngoài hệ thống", SalaryAdvanceBadgeTone.NEUTRAL)
+                else -> SalaryAdvanceStatusBadge("Đang cập nhật", SalaryAdvanceBadgeTone.NEUTRAL)
+            }
+        }
+
+        fun formatSalaryAdvancePaymentMethodVi(paymentMethod: String?): String =
+            if (paymentMethod?.trim()?.uppercase(Locale.ROOT) == "BANK_TRANSFER") {
+                "Chuyển khoản"
+            } else {
+                "Tiền mặt"
+            }
+
+        fun formatSalaryAdvanceEvidenceKindVi(evidenceKind: String?): String =
+            if (evidenceKind?.trim()?.uppercase(Locale.ROOT) == "BANK_TRANSFER_RECEIPT") {
+                "Bill chuyển khoản"
+            } else {
+                "Ảnh nhận tiền mặt"
+            }
+
+        fun formatVnd(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return "0 ₫"
+            val normalizedDecimal = runCatching {
+                java.math.BigDecimal(trimmed).setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+            }.getOrNull() ?: return "0 ₫"
+            val negative = normalizedDecimal.startsWith("-")
+            val unsigned = normalizedDecimal.removePrefix("-").removePrefix("+").trimStart('0').ifEmpty { "0" }
+            if (unsigned == "0") return "0 ₫"
+            val sb = StringBuilder()
+            val len = unsigned.length
+            for (i in 0 until len) {
+                if (i > 0 && (len - i) % 3 == 0) {
+                    sb.append('.')
+                }
+                sb.append(unsigned[i])
+            }
+            return if (negative) "-$sb ₫" else "$sb ₫"
+        }
+
+        fun parseSalaryAdvancesPage(
+            json: JSONObject,
+            defaultPage: Int = 1,
+            defaultPageSize: Int = 25
+        ): WorkerSalaryAdvancePage {
+            val root = if (json.optJSONObject("data") != null && !json.has("items") && !json.has("summary")) {
+                json.optJSONObject("data") ?: json
+            } else {
+                json
+            }
+            val monthsArr = root.optJSONArray("available_months") ?: JSONArray()
+            val availableMonths = buildList {
+                for (i in 0 until monthsArr.length()) {
+                    val raw = monthsArr.optString(i, "").trim()
+                    if (SALARY_ADVANCE_MONTH_PATTERN.matches(raw) && raw !in this) {
+                        add(raw)
+                    }
+                }
+            }
+            val summaryObj = root.optJSONObject("summary")
+            val summary = WorkerSalaryAdvanceSummary(
+                totalCount = summaryObj?.optInt("total_count", 0)?.coerceAtLeast(0) ?: 0,
+                approvedCount = summaryObj?.optInt("approved_count", 0)?.coerceAtLeast(0) ?: 0,
+                approvedAmountVnd = summaryObj.optAmountString("approved_amount_vnd"),
+                disbursedCount = summaryObj?.optInt("disbursed_count", 0)?.coerceAtLeast(0) ?: 0,
+                disbursedAmountVnd = summaryObj.optAmountString("disbursed_amount_vnd"),
+                pendingCount = summaryObj?.optInt("pending_count", 0)?.coerceAtLeast(0) ?: 0,
+                thisMonthAmountVnd = summaryObj.optAmountString("this_month_amount_vnd")
+            )
+            val itemsArr = root.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val obj = itemsArr.optJSONObject(i) ?: continue
+                    val requestId = obj.optString("request_id", "").trim()
+                    val photosArr = obj.optJSONArray("evidence_photos") ?: JSONArray()
+                    val photos = buildList {
+                        for (pIdx in 0 until photosArr.length()) {
+                            val p = photosArr.optJSONObject(pIdx) ?: continue
+                            val version = p.optInt("version", 0)
+                            if (version < 1) continue
+                            val defaultPreviewUrl = if (requestId.isNotEmpty() && SAFE_PATH_SEGMENT_PATTERN.matches(requestId)) {
+                                "/api/worker/salary-advances/$requestId/evidence/$version/preview"
+                            } else {
+                                ""
+                            }
+                            add(
+                                WorkerSalaryAdvanceEvidencePhoto(
+                                    version = version,
+                                    evidenceKind = p.optString("evidence_kind", "CASH_HANDOVER_PHOTO")
+                                        .trim().uppercase(Locale.ROOT),
+                                    mimeType = p.optString("mime_type", "image/jpeg").trim(),
+                                    sizeBytes = p.optLong("size_bytes", 0L).coerceAtLeast(0L),
+                                    uploadedAt = p.optNullableStr("uploaded_at"),
+                                    previewUrl = p.optNullableStr("preview_url") ?: defaultPreviewUrl
+                                )
+                            )
+                        }
+                    }.sortedBy { it.version }
+                    add(
+                        WorkerSalaryAdvanceItem(
+                            requestId = requestId,
+                            voucherCode = obj.optString("voucher_code", "").trim(),
+                            workerEntryId = obj.optString("worker_entry_id", "").trim(),
+                            employeeCode = obj.optString("employee_code", "").trim(),
+                            projectId = obj.optString("project_id", "").trim(),
+                            projectName = obj.optString("project_name", "").trim(),
+                            requestedAmountVnd = obj.optAmountString("requested_amount_vnd"),
+                            paymentMethod = obj.optString("payment_method", "CASH")
+                                .trim().uppercase(Locale.ROOT),
+                            requestState = obj.optString("request_state", "OPEN")
+                                .trim().uppercase(Locale.ROOT),
+                            evidenceReviewState = obj.optNullableStr("evidence_review_state")
+                                ?.uppercase(Locale.ROOT),
+                            isDisbursed = obj.optBoolean("is_disbursed", false),
+                            disbursedAt = obj.optNullableStr("disbursed_at"),
+                            decidedAt = obj.optNullableStr("decided_at"),
+                            createdAt = obj.optString("created_at", "").trim(),
+                            effectiveDate = obj.optNullableStr("effective_date"),
+                            evidencePhotos = photos
+                        )
+                    )
+                }
+            }
+            val parsedTotal = root.optInt("total", items.size).coerceAtLeast(0)
+            return WorkerSalaryAdvancePage(
+                workerAccountId = root.optString("worker_account_id", "").trim(),
+                page = root.optInt("page", defaultPage).coerceAtLeast(1),
+                pageSize = root.optInt("page_size", defaultPageSize).coerceAtLeast(1),
+                total = parsedTotal,
+                month = root.optNullableStr("month")?.takeIf { SALARY_ADVANCE_MONTH_PATTERN.matches(it) },
+                availableMonths = availableMonths,
+                summary = if (summaryObj != null) summary else summary.copy(totalCount = parsedTotal),
+                items = items
+            )
+        }
 
         private fun requireSafePathSegment(raw: String, field: String): String {
             val clean = raw.trim()
@@ -1337,4 +1634,15 @@ class WorkerPortalService(
 private fun JSONObject.optNullableStr(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return optString(key, "").trim().ifEmpty { null }
+}
+
+private fun JSONObject?.optAmountString(key: String): String {
+    if (this == null || !has(key) || isNull(key)) return "0"
+    return when (val raw = opt(key)) {
+        null, JSONObject.NULL -> "0"
+        is String -> raw.trim().ifEmpty { "0" }
+        is Number -> runCatching { java.math.BigDecimal(raw.toString()).toPlainString() }
+            .getOrDefault(raw.toString())
+        else -> raw.toString().trim().ifEmpty { "0" }
+    }
 }

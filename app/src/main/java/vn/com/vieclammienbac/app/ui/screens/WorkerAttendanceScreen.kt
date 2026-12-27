@@ -107,6 +107,7 @@ import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.VlmbZoomableImageLightboxDialog
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.components.vlmbMutedTile
 import vn.com.vieclammienbac.app.ui.components.vlmbPressableScale
@@ -409,7 +410,13 @@ fun WorkerAttendanceScreen(
     var prefetchedNeedsLocationSettings by remember { mutableStateOf(false) }
     var prefetchedNeedsAppSettings by remember { mutableStateOf(false) }
     var gpsRefreshNonce by remember { mutableIntStateOf(0) }
+    var hasAutoPromptedPermissions by rememberSaveable { mutableStateOf(false) }
     var askedLocationPermission by rememberSaveable { mutableStateOf(false) }
+    var askedCameraPermission by rememberSaveable { mutableStateOf(false) }
+    var locationPermanentlyDenied by rememberSaveable { mutableStateOf(false) }
+    var cameraPermanentlyDenied by rememberSaveable { mutableStateOf(false) }
+    var permissionStateRevision by remember { mutableIntStateOf(0) }
+    var pausedAtLeastOnce by remember { mutableStateOf(false) }
 
     var pendingPhotoFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingPunchTypeForCapture by rememberSaveable { mutableStateOf("CHECK_IN") }
@@ -448,6 +455,57 @@ fun WorkerAttendanceScreen(
 
     fun hasFineLocationPermission(): Boolean = bypassRuntimePermissionsInTest ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    fun hasCameraPermission(): Boolean = bypassRuntimePermissionsInTest ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    val currentPhotoRequired = attContext?.photoRequired ?: true
+    val currentHasAnyLocation = remember(permissionStateRevision, bypassRuntimePermissionsInTest) {
+        hasAnyLocationPermission()
+    }
+    val currentHasFineLocation = remember(permissionStateRevision, bypassRuntimePermissionsInTest) {
+        hasFineLocationPermission()
+    }
+    val currentHasCamera = remember(permissionStateRevision, bypassRuntimePermissionsInTest) {
+        hasCameraPermission()
+    }
+    val currentIsLocationEnabled = remember(permissionStateRevision, gpsRefreshNonce, attContext) {
+        locationProvider.isLocationEnabled(context)
+    }
+
+    LaunchedEffect(currentHasFineLocation, currentHasCamera) {
+        if (currentHasFineLocation && locationPermanentlyDenied) {
+            locationPermanentlyDenied = false
+        }
+        if (currentHasCamera && cameraPermanentlyDenied) {
+            cameraPermanentlyDenied = false
+        }
+    }
+
+    val permissionCardState = remember(
+        attContext,
+        currentHasAnyLocation,
+        currentHasFineLocation,
+        currentHasCamera,
+        currentPhotoRequired,
+        currentIsLocationEnabled,
+        locationPermanentlyDenied,
+        cameraPermanentlyDenied
+    ) {
+        if (attContext == null) {
+            null
+        } else {
+            resolveAttendancePermissionCardState(
+                hasAnyLocation = currentHasAnyLocation,
+                hasFineLocation = currentHasFineLocation,
+                hasCamera = currentHasCamera,
+                photoRequired = currentPhotoRequired,
+                isLocationEnabled = currentIsLocationEnabled,
+                locationPermanentlyDenied = locationPermanentlyDenied,
+                cameraPermanentlyDenied = cameraPermanentlyDenied
+            )
+        }
+    }
 
     LaunchedEffect(workerService, refreshNonce) {
         if (workerService == null) {
@@ -538,17 +596,39 @@ fun WorkerAttendanceScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, isRobolectric) {
-        if (isRobolectric) {
-            return@DisposableEffect onDispose {}
-        }
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (contextError != null) {
-                    refreshNonce++
-                } else if (historyError != null) {
-                    historyRefreshNonce++
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    pausedAtLeastOnce = true
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!pausedAtLeastOnce) return@LifecycleEventObserver
+                    pausedAtLeastOnce = false
+                    permissionStateRevision++
+                    val locGrantedNow = hasAnyLocationPermission()
+                    val camGrantedNow = hasCameraPermission()
+                    val gpsEnabledNow = locationProvider.isLocationEnabled(context)
+                    if (locGrantedNow && gpsEnabledNow &&
+                        (prefetchedGps == null || prefetchedGpsError != null || prefetchedNeedsLocationSettings || prefetchedNeedsAppSettings)
+                    ) {
+                        showEnableLocationButton = false
+                        if (camGrantedNow) {
+                            showOpenAppSettingsButton = false
+                        }
+                        gpsRefreshNonce++
+                    }
+                    if (camGrantedNow && punchError?.contains("Camera", ignoreCase = true) == true) {
+                        punchError = null
+                        showOpenAppSettingsButton = false
+                    }
+                    if (contextError != null) {
+                        refreshNonce++
+                    } else if (historyError != null) {
+                        historyRefreshNonce++
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -808,19 +888,34 @@ fun WorkerAttendanceScreen(
             grants[Manifest.permission.CAMERA] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val activity = context.findActivity()
-        if (!fineOk && !coarseOk) {
-            val permanentlyDenied = activity != null &&
+        if (!fineOk) {
+            val permanentlyDenied = askedLocationPermission && activity != null &&
                 !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION) &&
-                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)
+                (!coarseOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
+                    coarseOk && !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION))
+            locationPermanentlyDenied = permanentlyDenied
+        } else {
+            locationPermanentlyDenied = false
+        }
+        if (photoRequired && !camOk) {
+            val camPermDenied = askedCameraPermission && activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+            cameraPermanentlyDenied = camPermDenied
+        } else {
+            cameraPermanentlyDenied = false
+        }
+        permissionStateRevision++
+
+        if (!fineOk && !coarseOk) {
             if (shouldProceedPunch) {
-                showOpenAppSettingsButton = true
-                punchError = if (permanentlyDenied) {
+                showOpenAppSettingsButton = locationPermanentlyDenied
+                punchError = if (locationPermanentlyDenied) {
                     "Cho phép dùng vị trí chính xác trong Cài đặt ứng dụng rồi thử lại."
                 } else {
                     "Cho phép dùng vị trí chính xác để chấm công."
                 }
             } else {
-                prefetchedNeedsAppSettings = permanentlyDenied
+                prefetchedNeedsAppSettings = locationPermanentlyDenied
                 prefetchedGpsError = "Cho phép dùng vị trí chính xác để chấm công."
             }
             return@rememberLauncherForActivityResult
@@ -828,8 +923,12 @@ fun WorkerAttendanceScreen(
         gpsRefreshNonce++
         if (!shouldProceedPunch) return@rememberLauncherForActivityResult
         if (!camOk) {
-            showOpenAppSettingsButton = true
-            punchError = "Cho phép dùng Camera trong Cài đặt ứng dụng để chụp ảnh chấm công."
+            showOpenAppSettingsButton = cameraPermanentlyDenied
+            punchError = if (cameraPermanentlyDenied) {
+                "Cho phép dùng Camera trong Cài đặt ứng dụng để chụp ảnh chấm công."
+            } else {
+                "Cho phép dùng Camera để chụp ảnh chấm công."
+            }
             return@rememberLauncherForActivityResult
         }
         proceedAfterPermissions(
@@ -838,6 +937,32 @@ fun WorkerAttendanceScreen(
             pendingPairedCheckinIdForCapture,
             photoRequired
         )
+    }
+
+    val launchPermissionPrompt: (Boolean, Array<String>) -> Unit = { proceedPunchAfter, needed ->
+        if (Manifest.permission.ACCESS_FINE_LOCATION in needed || Manifest.permission.ACCESS_COARSE_LOCATION in needed) {
+            askedLocationPermission = true
+        }
+        if (Manifest.permission.CAMERA in needed) {
+            askedCameraPermission = true
+        }
+        pendingStartPunchAfterPermission = proceedPunchAfter
+        permissionLauncher.launch(needed)
+    }
+
+    LaunchedEffect(attContext, bypassRuntimePermissionsInTest) {
+        val ctx = attContext ?: return@LaunchedEffect
+        if (bypassRuntimePermissionsInTest || hasAutoPromptedPermissions) return@LaunchedEffect
+        hasAutoPromptedPermissions = true
+        val needed = collectMissingAttendancePermissions(
+            hasAnyLocation = hasAnyLocationPermission(),
+            hasFineLocation = hasFineLocationPermission(),
+            hasCamera = hasCameraPermission(),
+            photoRequired = ctx.photoRequired
+        )
+        if (needed.isNotEmpty()) {
+            launchPermissionPrompt(false, needed)
+        }
     }
 
     val beginPunchFlow: (String, String?, String?) -> Unit = { punchType, entryId, pairedId ->
@@ -853,23 +978,17 @@ fun WorkerAttendanceScreen(
         punchError = null
         punchResult = null
 
-        val hasLocation = hasAnyLocationPermission()
-        val hasCamera = bypassRuntimePermissionsInTest || !photoRequired ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val needed = collectMissingAttendancePermissions(
+            hasAnyLocation = hasAnyLocationPermission(),
+            hasFineLocation = hasFineLocationPermission(),
+            hasCamera = hasCameraPermission(),
+            photoRequired = photoRequired
+        )
 
-        if (hasLocation && hasCamera) {
+        if (needed.isEmpty()) {
             proceedAfterPermissions(punchType, entryId, pairedId, photoRequired)
         } else {
-            val needed = buildList {
-                if (!hasLocation) {
-                    askedLocationPermission = true
-                    add(Manifest.permission.ACCESS_FINE_LOCATION)
-                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                }
-                if (photoRequired && !hasCamera) add(Manifest.permission.CAMERA)
-            }.toTypedArray()
-            pendingStartPunchAfterPermission = true
-            permissionLauncher.launch(needed)
+            launchPermissionPrompt(true, needed)
         }
     }
 
@@ -1069,6 +1188,118 @@ fun WorkerAttendanceScreen(
                             }
                         }
 
+                        // Proactive permission & device GPS recovery card when Location / Camera / GPS needs action
+                        permissionCardState?.let { card ->
+                            Surface(
+                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                                color = SemanticColors.WarningBg,
+                                border = BorderStroke(1.dp, SemanticColors.WarningBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("attendance_permission_recovery_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = SemanticColors.WarningText,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = card.title,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = SemanticColors.WarningText
+                                        )
+                                    }
+                                    Text(
+                                        text = card.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SemanticColors.WarningText
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (card.canPromptPermissions) {
+                                            Button(
+                                                onClick = {
+                                                    val needed = collectMissingAttendancePermissions(
+                                                        hasAnyLocation = hasAnyLocationPermission(),
+                                                        hasFineLocation = hasFineLocationPermission(),
+                                                        hasCamera = hasCameraPermission(),
+                                                        photoRequired = currentPhotoRequired
+                                                    )
+                                                    if (needed.isNotEmpty()) {
+                                                        launchPermissionPrompt(false, needed)
+                                                    } else {
+                                                        permissionStateRevision++
+                                                        gpsRefreshNonce++
+                                                    }
+                                                },
+                                                enabled = !punching,
+                                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("attendance_grant_permission_button")
+                                            ) {
+                                                Text(
+                                                    text = "Cấp quyền ngay",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        if (card.needsAppSettings) {
+                                            OutlinedButton(
+                                                onClick = openAppSettings,
+                                                enabled = !punching,
+                                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("attendance_open_app_settings_button")
+                                            ) {
+                                                Text(
+                                                    text = "Mở Cài đặt",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                        if (card.needsLocationSettings) {
+                                            OutlinedButton(
+                                                onClick = openLocationSettings,
+                                                enabled = !punching,
+                                                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("attendance_open_location_settings_button")
+                                            ) {
+                                                Text(
+                                                    text = "Bật GPS",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Compact quiet GPS indicator directly below the action button
                         when {
                             prefetchedGpsLoading -> {
@@ -1122,7 +1353,7 @@ fun WorkerAttendanceScreen(
                                     }
                                 }
                             }
-                            !prefetchedGpsError.isNullOrBlank() -> {
+                            !prefetchedGpsError.isNullOrBlank() && permissionCardState == null -> {
                                 Surface(
                                     shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
                                     color = SemanticColors.WarningBg,
@@ -1140,45 +1371,13 @@ fun WorkerAttendanceScreen(
                                             color = SemanticColors.WarningText,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        when {
-                                            prefetchedNeedsLocationSettings -> TextButton(
-                                                onClick = openLocationSettings,
-                                                enabled = !punching,
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Bật Vị trí", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                            prefetchedNeedsAppSettings -> TextButton(
-                                                onClick = openAppSettings,
-                                                enabled = !punching,
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Mở Cài đặt", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                            !hasAnyLocationPermission() -> TextButton(
-                                                onClick = {
-                                                    askedLocationPermission = true
-                                                    pendingStartPunchAfterPermission = false
-                                                    permissionLauncher.launch(
-                                                        arrayOf(
-                                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                                        )
-                                                    )
-                                                },
-                                                enabled = !punching,
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("Cho phép vị trí", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                            else -> TextButton(
-                                                onClick = { gpsRefreshNonce++ },
-                                                enabled = !punching,
-                                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                                modifier = Modifier.testTag("attendance_refresh_gps_button")
-                                            ) {
-                                                Text("Thử lại", style = MaterialTheme.typography.labelSmall)
-                                            }
+                                        TextButton(
+                                            onClick = { gpsRefreshNonce++ },
+                                            enabled = !punching,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                            modifier = Modifier.testTag("attendance_refresh_gps_button")
+                                        ) {
+                                            Text("Thử lại", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -1240,16 +1439,16 @@ fun WorkerAttendanceScreen(
                                             Text("Lấy lại GPS & gửi")
                                         }
                                     }
-                                    if (showEnableLocationButton) {
+                                    if (showEnableLocationButton && permissionCardState == null) {
                                         OutlinedButton(
                                             onClick = openLocationSettings,
                                             enabled = !punching,
                                             modifier = Modifier.testTag("attendance_open_location_settings_button")
                                         ) {
-                                            Text("Bật Vị trí")
+                                            Text("Bật GPS")
                                         }
                                     }
-                                    if (showOpenAppSettingsButton) {
+                                    if (showOpenAppSettingsButton && permissionCardState == null) {
                                         OutlinedButton(
                                             onClick = openAppSettings,
                                             enabled = !punching,
@@ -1641,10 +1840,14 @@ fun WorkerAttendanceScreen(
                         previewPhotoLoading = true
                         scope.launch {
                             try {
-                                previewPhotoBytes = svc.fetchAttendancePhoto(targetEventId)
+                                val bytes = svc.fetchAttendancePhoto(targetEventId)
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoBytes = bytes
+                                }
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: PortalApiException) {
+                                if (previewPhotoEventId != targetEventId) return@launch
                                 if (e.isSessionExpired) {
                                     previewPhotoEventId = null
                                     onSessionExpired()
@@ -1657,9 +1860,13 @@ fun WorkerAttendanceScreen(
                                     previewPhotoError = e.message
                                 }
                             } catch (_: Exception) {
-                                previewPhotoError = "Không tải được ảnh chấm công."
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoError = "Không tải được ảnh chấm công."
+                                }
                             } finally {
-                                previewPhotoLoading = false
+                                if (previewPhotoEventId == targetEventId) {
+                                    previewPhotoLoading = false
+                                }
                             }
                         }
                     }
@@ -1699,56 +1906,16 @@ fun WorkerAttendanceScreen(
     }
 
     previewPhotoEventId?.let {
-        VlmbSafeDialogShell(
+        VlmbZoomableImageLightboxDialog(
             title = "Ảnh xác thực chấm công",
+            imageBytes = if (!previewPhotoExpired && previewPhotoError.isNullOrBlank()) previewPhotoBytes else null,
+            loading = previewPhotoLoading,
+            errorMessage = previewPhotoError?.takeIf { it.isNotBlank() },
+            isWarningMessage = previewPhotoExpired,
             onDismiss = { previewPhotoEventId = null },
             dialogTestTag = "attendance_photo_dialog",
-            footer = {
-                OutlinedButton(
-                    onClick = { previewPhotoEventId = null },
-                    modifier = Modifier.weight(1f).height(44.dp)
-                ) {
-                    Text("Đóng")
-                }
-            }
-        ) {
-            when {
-                previewPhotoLoading -> CircularProgressIndicator()
-                previewPhotoExpired || !previewPhotoError.isNullOrBlank() -> {
-                    Surface(
-                        shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
-                        color = if (previewPhotoExpired) SemanticColors.WarningBg else SemanticColors.ErrorBg,
-                        border = BorderStroke(
-                            1.dp,
-                            if (previewPhotoExpired) SemanticColors.WarningBorder else SemanticColors.ErrorBorder
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("attendance_photo_dialog_message")
-                    ) {
-                        Text(
-                            text = previewPhotoError.orEmpty(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (previewPhotoExpired) SemanticColors.WarningText else SemanticColors.ErrorText,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-                previewPhotoBytes != null -> {
-                    val bmp = remember(previewPhotoBytes) {
-                        previewPhotoBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-                    }
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = "Ảnh chấm công",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
-                        )
-                    } else {
-                        Text("Không hiển thị được ảnh.", color = SemanticColors.ErrorText)
-                    }
-                }
-            }
-        }
+            messageTestTag = "attendance_photo_dialog_message"
+        )
     }
 }
 
@@ -2466,3 +2633,87 @@ private fun formatIneligibleReason(ep: AttendanceIneligibleEpisode): String =
         "PROJECT_INACTIVE" -> "Dự án hiện không còn hoạt động"
         else -> "Chưa đủ điều kiện chấm công"
     }
+
+internal data class AttendancePermissionCardState(
+    val title: String,
+    val message: String,
+    val canPromptPermissions: Boolean,
+    val needsAppSettings: Boolean,
+    val needsLocationSettings: Boolean
+)
+
+internal fun collectMissingAttendancePermissions(
+    hasAnyLocation: Boolean,
+    hasFineLocation: Boolean,
+    hasCamera: Boolean,
+    photoRequired: Boolean
+): Array<String> = buildList {
+    if (!hasAnyLocation || !hasFineLocation) {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+    }
+    if (photoRequired && !hasCamera) {
+        add(Manifest.permission.CAMERA)
+    }
+}.toTypedArray()
+
+internal fun resolveAttendancePermissionCardState(
+    hasAnyLocation: Boolean,
+    hasFineLocation: Boolean,
+    hasCamera: Boolean,
+    photoRequired: Boolean,
+    isLocationEnabled: Boolean,
+    locationPermanentlyDenied: Boolean,
+    cameraPermanentlyDenied: Boolean
+): AttendancePermissionCardState? {
+    val missingLocation = !hasAnyLocation
+    val approxOnly = hasAnyLocation && !hasFineLocation
+    val missingCamera = photoRequired && !hasCamera
+    val gpsOff = !isLocationEnabled
+
+    if (!missingLocation && !approxOnly && !missingCamera && !gpsOff) return null
+
+    val locationIssue = missingLocation || approxOnly
+    val canPromptLocation = locationIssue && !locationPermanentlyDenied
+    val canPromptCamera = missingCamera && !cameraPermanentlyDenied
+    val needsAppSettings = (locationIssue && locationPermanentlyDenied) ||
+        (missingCamera && cameraPermanentlyDenied)
+
+    val title = when {
+        missingLocation && missingCamera -> "Cần quyền Vị trí & Camera"
+        missingLocation -> "Chưa có quyền Vị trí"
+        approxOnly -> "Chỉ đang cấp Vị trí gần đúng"
+        missingCamera -> "Chưa có quyền Camera"
+        else -> "Vị trí (GPS) đang tắt"
+    }
+
+    val message = buildList {
+        when {
+            missingLocation && locationPermanentlyDenied ->
+                add("Mở Cài đặt ứng dụng để bật Vị trí chính xác khi chấm công.")
+            missingLocation ->
+                add("Cần quyền Vị trí chính xác để xác nhận đúng nơi làm việc.")
+            approxOnly && locationPermanentlyDenied ->
+                add("Mở Cài đặt ứng dụng và bật \"Vị trí chính xác\" để chấm công.")
+            approxOnly ->
+                add("Bạn đang chỉ cấp Vị trí gần đúng. Hãy bật Vị trí chính xác để chấm công.")
+        }
+        when {
+            missingCamera && cameraPermanentlyDenied ->
+                add("Mở Cài đặt ứng dụng để cho phép Camera chụp ảnh chấm công.")
+            missingCamera ->
+                add("Cần quyền Camera để chụp ảnh xác thực khi chấm công.")
+        }
+        if (gpsOff) {
+            add("GPS trên điện thoại đang tắt. Hãy bật GPS rồi quay lại chấm công.")
+        }
+    }.joinToString(" ")
+
+    return AttendancePermissionCardState(
+        title = title,
+        message = message,
+        canPromptPermissions = canPromptLocation || canPromptCamera,
+        needsAppSettings = needsAppSettings,
+        needsLocationSettings = gpsOff
+    )
+}
