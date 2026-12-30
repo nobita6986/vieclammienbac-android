@@ -339,12 +339,19 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("public_contact_hotline_02112216999").assertIsDisplayed()
         composeTestRule.onNodeWithTag("public_contact_hotline_0366060116").assertIsDisplayed()
 
-        // Payroll / Salary Advance tab -> shows graceful feature-pending state when API returns 404
+        // Payroll hub -> defaults to Check công and shows graceful feature-pending state when API returns 404;
+        // switching to Ứng lương also shows graceful feature-pending state on 404.
         composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_payroll").performClick()
+        waitUntilOrFail("workday_check_feature_unavailable") {
+            composeTestRule.onAllNodes(hasTestTag("workday_check_feature_unavailable")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_payroll_tab_check").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_payroll_tab_payslips").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("worker_payroll_tab_advances").performClick()
         waitUntilOrFail("salary_advances_feature_unavailable") {
             composeTestRule.onAllNodes(hasTestTag("salary_advances_feature_unavailable")).fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithTag("vlmb_payroll_screen").assertIsDisplayed()
         composeTestRule.onAllNodesWithText(
             vn.com.vieclammienbac.app.data.WorkerPortalService.SALARY_ADVANCE_FEATURE_PENDING_MSG,
             useUnmergedTree = true

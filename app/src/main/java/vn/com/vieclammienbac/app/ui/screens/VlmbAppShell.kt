@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
@@ -48,6 +50,7 @@ import androidx.compose.material.icons.outlined.GroupAdd
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.Button
@@ -74,18 +77,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import vn.com.vieclammienbac.app.R
 import vn.com.vieclammienbac.app.data.ComplaintPhotoUpload
 import vn.com.vieclammienbac.app.data.DeepLinkDecision
+import vn.com.vieclammienbac.app.data.NotificationInboxTab
 import vn.com.vieclammienbac.app.data.PartnerPortalService
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalAppTab
@@ -93,6 +99,13 @@ import vn.com.vieclammienbac.app.data.PortalAuthService
 import vn.com.vieclammienbac.app.data.PortalHttpClient
 import vn.com.vieclammienbac.app.data.PortalRouteGuard
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
+import vn.com.vieclammienbac.app.data.VlmbNotificationPreferences
+import vn.com.vieclammienbac.app.data.VlmbNotificationPrefsState
+import vn.com.vieclammienbac.app.data.VlmbPushNotificationManager
+import vn.com.vieclammienbac.app.data.VlmbPushRuntimeBridge
+import vn.com.vieclammienbac.app.data.VlmbPushRuntimeEvent
+import vn.com.vieclammienbac.app.data.WorkerNotificationsService
+import vn.com.vieclammienbac.app.data.WorkerPayrollSubTab
 import vn.com.vieclammienbac.app.data.WorkerPortalService
 import vn.com.vieclammienbac.app.ui.components.AttendanceLocationProvider
 import vn.com.vieclammienbac.app.ui.components.DefaultAttendanceLocationProvider
@@ -113,6 +126,7 @@ private fun PortalAppTab.toNavItem(): VlmbShellNavItem<PortalAppTab> = when (thi
     PortalAppTab.INTRO -> VlmbShellNavItem(this, route, label, Icons.Filled.Info, Icons.Outlined.Info)
     PortalAppTab.CONTACT -> VlmbShellNavItem(this, route, label, Icons.Filled.Phone, Icons.Outlined.Phone)
     PortalAppTab.LOGIN -> VlmbShellNavItem(this, route, label, Icons.AutoMirrored.Filled.Login, Icons.AutoMirrored.Outlined.Login)
+    PortalAppTab.NOTIFICATIONS -> VlmbShellNavItem(this, route, label, Icons.Filled.Notifications, Icons.Outlined.Notifications)
     PortalAppTab.WORKER_ATTENDANCE -> VlmbShellNavItem(this, route, label, Icons.Filled.EventAvailable, Icons.Outlined.EventAvailable)
     PortalAppTab.WORKER_EPISODES -> VlmbShellNavItem(this, route, label, Icons.Filled.History, Icons.Outlined.History)
     PortalAppTab.WORKER_PAYROLL -> VlmbShellNavItem(this, route, label, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet)
@@ -140,14 +154,21 @@ fun VlmbAppShell(
     locationProvider: AttendanceLocationProvider = DefaultAttendanceLocationProvider,
     bypassRuntimePermissionsInTest: Boolean = false,
     directPhotoBytesForTest: ByteArray? = null,
-    directComplaintPhotoForTest: ComplaintPhotoUpload? = null
+    directComplaintPhotoForTest: ComplaintPhotoUpload? = null,
+    pushTokenOverrideForTest: String? = null
 ) {
+    val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
 
     val authService = remember(httpClient) { PortalAuthService(httpClient) }
     val workerService = remember(httpClient) { WorkerPortalService(httpClient) }
     val partnerService = remember(httpClient) { PartnerPortalService(httpClient) }
+    val notificationsService = remember(httpClient) { WorkerNotificationsService(httpClient) }
+
+    val notifPrefs by remember(context) {
+        VlmbNotificationPreferences.stateFlow(context)
+    }.collectAsStateWithLifecycle(initialValue = VlmbNotificationPrefsState())
 
     val portalHost = remember(httpClient.normalizedBaseUrl) {
         httpClient.normalizedBaseUrl.toHttpUrlOrNull()?.host ?: "hrpartner.vn"
@@ -161,6 +182,13 @@ fun VlmbAppShell(
     var activeTab by rememberSaveable {
         mutableStateOf(initialTab ?: PortalRouteGuard.defaultLandingTab(initialActor))
     }
+    var tabBeforeNotifications by rememberSaveable {
+        mutableStateOf(initialTab ?: PortalRouteGuard.defaultLandingTab(initialActor))
+    }
+    var resolvedDeviceId by remember { mutableStateOf("") }
+    var resolvedPushToken by remember(pushTokenOverrideForTest) { mutableStateOf(pushTokenOverrideForTest) }
+    var unreadNotificationCount by remember { mutableIntStateOf(0) }
+    var pushSyncTrigger by remember { mutableIntStateOf(0) }
     var themePickerOpen by remember { mutableStateOf(false) }
     var accountMenuOpen by remember { mutableStateOf(false) }
     var changePasswordOpen by remember { mutableStateOf(false) }
@@ -169,7 +197,11 @@ fun VlmbAppShell(
     var pendingPostLoginDeepLink by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingJobSlug by rememberSaveable { mutableStateOf<String?>(null) }
     var activeReferralCode by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeCampaignId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingComplaintId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPayrollSubTab by rememberSaveable { mutableStateOf<WorkerPayrollSubTab?>(null) }
+    var pendingSalaryAdvanceMonth by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingNotificationTab by rememberSaveable { mutableStateOf<NotificationInboxTab?>(null) }
     var referralsOpenedFromProfile by rememberSaveable { mutableStateOf(false) }
     var cachedWorkerReferralCode by remember(sessionEpoch) {
         mutableStateOf(currentActor?.workerAccount?.referralCode)
@@ -205,17 +237,31 @@ fun VlmbAppShell(
         }
     }
 
-    LaunchedEffect(deepLinkPath, bootstrappingSession, currentActor) {
-        if (bootstrappingSession) return@LaunchedEffect
-        val rawPath = deepLinkPath?.trim().orEmpty()
-        if (rawPath.isEmpty()) return@LaunchedEffect
+    val applyDeepLinkDecision: (String, Boolean) -> Unit = { rawPath, trackCampaignOpen ->
         when (val decision = PortalRouteGuard.resolveDeepLink(rawPath, currentActor)) {
             is DeepLinkDecision.OpenTab -> {
                 referralsOpenedFromProfile = false
+                if (decision.tab == PortalAppTab.NOTIFICATIONS && activeTab != PortalAppTab.NOTIFICATIONS) {
+                    tabBeforeNotifications = activeTab
+                }
                 activeTab = decision.tab
                 decision.jobSlug?.let { pendingJobSlug = it }
                 decision.referralCode?.let { activeReferralCode = it }
+                decision.campaignId?.let { cid ->
+                    activeCampaignId = cid
+                    if (trackCampaignOpen) {
+                        val devId = resolvedDeviceId.ifBlank { notifPrefs.deviceId }
+                        if (devId.isNotBlank()) {
+                            scope.launch {
+                                notificationsService.trackCampaignOpen(cid, devId)
+                            }
+                        }
+                    }
+                }
                 decision.complaintId?.let { pendingComplaintId = it }
+                decision.payrollSubTab?.let { pendingPayrollSubTab = it }
+                decision.salaryAdvanceMonth?.let { pendingSalaryAdvanceMonth = it }
+                decision.notificationTab?.let { pendingNotificationTab = it }
             }
             is DeepLinkDecision.Denied -> {
                 if (currentActor == null && decision.fallbackTab == PortalAppTab.LOGIN) {
@@ -225,6 +271,90 @@ fun VlmbAppShell(
                 activeTab = decision.fallbackTab
             }
         }
+    }
+
+    LaunchedEffect(context, pushTokenOverrideForTest) {
+        val devId = runCatching { VlmbNotificationPreferences.getOrCreateDeviceId(context) }.getOrDefault("")
+        if (devId.isNotBlank()) {
+            resolvedDeviceId = devId
+        }
+        val token = pushTokenOverrideForTest?.trim()?.takeIf { it.isNotEmpty() }
+            ?: VlmbPushNotificationManager.tryFetchFcmToken(context)
+            ?: notifPrefs.lastPushToken
+        if (!token.isNullOrBlank()) {
+            resolvedPushToken = token
+            runCatching { VlmbNotificationPreferences.savePushToken(context, token) }
+        }
+    }
+
+    LaunchedEffect(context) {
+        VlmbPushRuntimeBridge.events.collect { event ->
+            when (event) {
+                is VlmbPushRuntimeEvent.TokenRefreshed -> {
+                    resolvedPushToken = event.token
+                    pushSyncTrigger++
+                }
+                is VlmbPushRuntimeEvent.MessageReceived -> {
+                    event.payload.unreadCount?.let { count ->
+                        unreadNotificationCount = count
+                    } ?: run {
+                        if (currentActor?.isWorker == true) {
+                            runCatching {
+                                val res = notificationsService.fetchWorkerNotifications(unreadOnly = true, limit = 1, offset = 0)
+                                if (!res.featureUnavailable) unreadNotificationCount = res.unreadCount
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(
+        bootstrappingSession,
+        resolvedDeviceId,
+        resolvedPushToken,
+        sessionEpoch,
+        notifPrefs.optInPromo,
+        notifPrefs.optInPersonal,
+        notifPrefs.preferredProvinceCode,
+        pushSyncTrigger
+    ) {
+        if (bootstrappingSession) return@LaunchedEffect
+        val devId = resolvedDeviceId.ifBlank { notifPrefs.deviceId }
+        val token = resolvedPushToken?.takeIf { it.isNotBlank() } ?: notifPrefs.lastPushToken
+        if (devId.length in 8..128 && !token.isNullOrBlank()) {
+            runCatching {
+                notificationsService.syncPushDevice(
+                    deviceId = devId,
+                    pushToken = token,
+                    preferredProvinceCode = notifPrefs.preferredProvinceCode,
+                    optInPromo = notifPrefs.optInPromo,
+                    optInPersonal = notifPrefs.optInPersonal
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(bootstrappingSession, currentActor?.appUserId, currentActor?.isWorker, sessionEpoch) {
+        if (bootstrappingSession) return@LaunchedEffect
+        if (currentActor?.isWorker != true) {
+            unreadNotificationCount = 0
+            return@LaunchedEffect
+        }
+        runCatching {
+            val page = notificationsService.fetchWorkerNotifications(unreadOnly = true, limit = 1, offset = 0)
+            if (!page.featureUnavailable) {
+                unreadNotificationCount = page.unreadCount
+            }
+        }
+    }
+
+    LaunchedEffect(deepLinkPath, bootstrappingSession, currentActor) {
+        if (bootstrappingSession) return@LaunchedEffect
+        val rawPath = deepLinkPath?.trim().orEmpty()
+        if (rawPath.isEmpty()) return@LaunchedEffect
+        applyDeepLinkDecision(rawPath, true)
         onConsumeDeepLink()
     }
 
@@ -244,8 +374,13 @@ fun VlmbAppShell(
 
     val handleLogout: () -> Unit = {
         scope.launch {
+            val devId = resolvedDeviceId.ifBlank { notifPrefs.deviceId }
             runCatching { authService.logout() }
+            if (devId.length in 8..128) {
+                runCatching { notificationsService.unlinkWorkerKeepGuest(devId) }
+            }
             currentActor = null
+            unreadNotificationCount = 0
             sessionEpoch++
             pendingPostLoginDeepLink = null
             pendingComplaintId = null
@@ -350,6 +485,74 @@ fun VlmbAppShell(
                             }
                         )
 
+                        // Header Notification Bell button with unread badge/dot (Guest, Worker, Partner)
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    VlmbHaptics.tick(hapticFeedback)
+                                    statusBannerError = null
+                                    if (activeTab != PortalAppTab.NOTIFICATIONS) {
+                                        tabBeforeNotifications = activeTab
+                                    }
+                                    pendingNotificationTab = if (actorSnapshot?.isWorker == true && unreadNotificationCount > 0) {
+                                        NotificationInboxTab.PERSONAL
+                                    } else {
+                                        null
+                                    }
+                                    activeTab = PortalAppTab.NOTIFICATIONS
+                                }
+                                .testTag("topbar_notifications_bell_button")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (activeTab == PortalAppTab.NOTIFICATIONS) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    SemanticColors.SurfaceSubtle
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (activeTab == PortalAppTab.NOTIFICATIONS) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                    } else {
+                                        SemanticColors.SurfaceBorder
+                                    }
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (unreadNotificationCount > 0) Icons.Filled.Notifications else Icons.Outlined.Notifications,
+                                    contentDescription = "Hộp thư thông báo",
+                                    tint = if (activeTab == PortalAppTab.NOTIFICATIONS || unreadNotificationCount > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.padding(8.dp).size(18.dp)
+                                )
+                            }
+                            if (unreadNotificationCount > 0) {
+                                val badgeLabel = if (unreadNotificationCount > 99) "99+" else unreadNotificationCount.toString()
+                                Surface(
+                                    shape = CircleShape,
+                                    color = SemanticColors.ErrorText,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
+                                        .testTag("topbar_notifications_badge")
+                                ) {
+                                    Text(
+                                        text = badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         if (actorSnapshot != null) {
                             Surface(
                                 shape = CircleShape,
@@ -437,22 +640,33 @@ fun VlmbAppShell(
                             initialDetailSlug = pendingJobSlug,
                             onConsumeInitialDetailSlug = { pendingJobSlug = null },
                             referralCodeFromLink = activeReferralCode,
+                            campaignIdFromLink = activeCampaignId,
                             workerReferralCode = cachedWorkerReferralCode ?: actorSnapshot?.workerAccount?.referralCode,
                             shareBaseUrl = cachedShareBaseUrl,
                             onWorkerReferralCodeLoaded = { code, baseUrl ->
                                 cachedWorkerReferralCode = code
                                 if (baseUrl.isNotBlank()) cachedShareBaseUrl = baseUrl
                             },
+                            onProvinceFilterChanged = { nextProvinceCode ->
+                                scope.launch {
+                                    runCatching {
+                                        VlmbNotificationPreferences.savePreferredProvinceCode(context, nextProvinceCode)
+                                    }
+                                    pushSyncTrigger++
+                                }
+                            },
                             onSessionExpired = handleSessionExpired
                         )
                         PortalAppTab.INTRO -> PublicIntroScreen(
                             selectedThemeId = selectedThemeId,
-                            onSelectTheme = onSelectTheme
+                            onSelectTheme = onSelectTheme,
+                            websiteUrl = httpClient.origin
                         )
                         PortalAppTab.CONTACT -> PublicContactScreen(websiteUrl = httpClient.origin)
                         PortalAppTab.LOGIN -> PortalLoginScreen(
                             authService = authService,
                             sessionExpiredNotice = sessionExpiredNotice,
+                            portalBaseUrl = httpClient.origin,
                             onLoginSuccess = { loggedActor ->
                                 currentActor = loggedActor
                                 sessionEpoch++
@@ -466,7 +680,11 @@ fun VlmbAppShell(
                                             activeTab = decision.tab
                                             decision.jobSlug?.let { pendingJobSlug = it }
                                             decision.referralCode?.let { activeReferralCode = it }
+                                            decision.campaignId?.let { activeCampaignId = it }
                                             decision.complaintId?.let { pendingComplaintId = it }
+                                            decision.payrollSubTab?.let { pendingPayrollSubTab = it }
+                                            decision.salaryAdvanceMonth?.let { pendingSalaryAdvanceMonth = it }
+                                            decision.notificationTab?.let { pendingNotificationTab = it }
                                         }
                                         is DeepLinkDecision.Denied -> {
                                             statusBannerError = decision.message
@@ -481,6 +699,62 @@ fun VlmbAppShell(
                             onBrowseJobs = {
                                 statusBannerError = null
                                 activeTab = PortalAppTab.JOBS
+                            }
+                        )
+                        PortalAppTab.NOTIFICATIONS -> NotificationsInboxScreen(
+                            notificationsService = notificationsService,
+                            actor = actorSnapshot,
+                            deviceId = resolvedDeviceId.ifBlank { notifPrefs.deviceId },
+                            preferredProvinceCode = notifPrefs.preferredProvinceCode,
+                            requestedTab = pendingNotificationTab,
+                            onConsumeRequestedTab = { pendingNotificationTab = null },
+                            onUnreadCountChanged = { count -> unreadNotificationCount = count },
+                            onNavigateDeepLink = { targetPath, campaignId ->
+                                val resolved = if (!campaignId.isNullOrBlank() && !targetPath.contains("campaign_id=")) {
+                                    val sep = if (targetPath.contains('?')) '&' else '?'
+                                    "$targetPath${sep}campaign_id=$campaignId"
+                                } else {
+                                    targetPath
+                                }
+                                applyDeepLinkDecision(resolved, false)
+                            },
+                            onOpenLogin = {
+                                statusBannerError = null
+                                activeTab = PortalAppTab.LOGIN
+                            },
+                            onBack = {
+                                statusBannerError = null
+                                activeTab = if (
+                                    tabBeforeNotifications != PortalAppTab.NOTIFICATIONS &&
+                                    PortalRouteGuard.isTabAllowedForRole(tabBeforeNotifications, actorSnapshot)
+                                ) {
+                                    tabBeforeNotifications
+                                } else {
+                                    PortalRouteGuard.defaultLandingTab(actorSnapshot)
+                                }
+                            },
+                            showPermissionRationaleOverride = if (bypassRuntimePermissionsInTest) {
+                                false
+                            } else if (notifPrefs.permissionRationaleDismissed) {
+                                false
+                            } else {
+                                null
+                            },
+                            onDismissPermissionRationale = {
+                                scope.launch {
+                                    VlmbNotificationPreferences.setPermissionRationaleDismissed(context, true)
+                                }
+                            },
+                            onPermissionGranted = {
+                                scope.launch {
+                                    VlmbNotificationPreferences.setPermissionRationaleDismissed(context, false)
+                                    val token = VlmbPushNotificationManager.tryFetchFcmToken(context)
+                                    if (!token.isNullOrBlank()) {
+                                        resolvedPushToken = token
+                                        VlmbNotificationPreferences.savePushToken(context, token)
+                                    }
+                                    pushSyncTrigger++
+                                }
                             }
                         )
                         PortalAppTab.WORKER_ATTENDANCE -> if (actorSnapshot?.isWorker == true) {
@@ -504,10 +778,20 @@ fun VlmbAppShell(
                             )
                         }
                         PortalAppTab.WORKER_PAYROLL -> if (actorSnapshot?.isWorker == true) {
-                            WorkerSalaryAdvancesScreen(
+                            WorkerPayrollHubScreen(
                                 workerService = workerService,
                                 onSessionExpired = handleSessionExpired,
-                                onBrowseJobs = { activeTab = PortalAppTab.JOBS }
+                                onBrowseJobs = { activeTab = PortalAppTab.JOBS },
+                                onOpenComplaints = {
+                                    statusBannerError = null
+                                    activeTab = PortalAppTab.WORKER_COMPLAINTS
+                                },
+                                requestedSubTab = pendingPayrollSubTab,
+                                requestedAdvanceMonth = pendingSalaryAdvanceMonth,
+                                onConsumeRequestedNavigation = {
+                                    pendingPayrollSubTab = null
+                                    pendingSalaryAdvanceMonth = null
+                                }
                             )
                         }
                         PortalAppTab.WORKER_PROFILE -> if (actorSnapshot?.isWorker == true) {
@@ -530,6 +814,7 @@ fun VlmbAppShell(
                                 },
                                 onOpenSalaryAdvances = {
                                     statusBannerError = null
+                                    pendingPayrollSubTab = WorkerPayrollSubTab.SALARY_ADVANCES
                                     activeTab = PortalAppTab.WORKER_PAYROLL
                                 },
                                 onOpenEpisodes = {
@@ -539,6 +824,20 @@ fun VlmbAppShell(
                                 onOpenAttendance = {
                                     statusBannerError = null
                                     activeTab = PortalAppTab.WORKER_ATTENDANCE
+                                },
+                                optInPromo = notifPrefs.optInPromo,
+                                optInPersonal = notifPrefs.optInPersonal,
+                                onTogglePromo = { enabled ->
+                                    scope.launch {
+                                        VlmbNotificationPreferences.updateOptIn(context, optInPromo = enabled)
+                                        pushSyncTrigger++
+                                    }
+                                },
+                                onTogglePersonal = { enabled ->
+                                    scope.launch {
+                                        VlmbNotificationPreferences.updateOptIn(context, optInPersonal = enabled)
+                                        pushSyncTrigger++
+                                    }
                                 },
                                 websiteUrl = httpClient.origin
                             )
@@ -597,7 +896,22 @@ fun VlmbAppShell(
                                 },
                                 onOpenChangePassword = { changePasswordOpen = true },
                                 onSessionExpired = handleSessionExpired,
-                                onLogout = handleLogout
+                                onLogout = handleLogout,
+                                optInPromo = notifPrefs.optInPromo,
+                                optInPersonal = notifPrefs.optInPersonal,
+                                onTogglePromo = { enabled ->
+                                    scope.launch {
+                                        VlmbNotificationPreferences.updateOptIn(context, optInPromo = enabled)
+                                        pushSyncTrigger++
+                                    }
+                                },
+                                onTogglePersonal = { enabled ->
+                                    scope.launch {
+                                        VlmbNotificationPreferences.updateOptIn(context, optInPersonal = enabled)
+                                        pushSyncTrigger++
+                                    }
+                                },
+                                portalBaseUrl = httpClient.origin
                             )
                         }
                     }

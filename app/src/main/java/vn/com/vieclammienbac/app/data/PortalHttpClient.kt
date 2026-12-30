@@ -518,6 +518,40 @@ class PortalHttpClient(
         return executeJson(request = builder.build(), isWrite = true).second
     }
 
+    suspend fun putJson(
+        path: String,
+        bodyJson: JSONObject,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Pair<Int, JSONObject> {
+        val builder = Request.Builder()
+            .url(resolveUrl(path))
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .header("Origin", origin)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        builder.put(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+        return executeJson(request = builder.build(), allowEmptySuccess = true, isWrite = true)
+    }
+
+    suspend fun deleteJson(
+        path: String,
+        bodyJson: JSONObject? = null,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): Pair<Int, JSONObject> {
+        val builder = Request.Builder()
+            .url(resolveUrl(path))
+            .header("Accept", "application/json")
+            .header("Origin", origin)
+        extraHeaders.forEach { (k, v) -> builder.header(k, v) }
+        if (bodyJson != null) {
+            builder.header("Content-Type", "application/json")
+            builder.delete(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
+        } else {
+            builder.delete()
+        }
+        return executeJson(request = builder.build(), allowEmptySuccess = true, isWrite = true)
+    }
+
     suspend fun postMultipart(
         path: String,
         multipartBody: RequestBody,
@@ -933,6 +967,20 @@ class PortalHttpClient(
                     "Thông tin giới thiệu chưa hợp lệ. Vui lòng kiểm tra họ tên và số điện thoại."
                 code == "WORKER_REFERRAL_BRIEF_INVALID" ->
                     "Tin tuyển dụng đã chọn không còn mở hoặc không hợp lệ."
+                code == "WORKDAY_ROW_NOT_FOUND" ->
+                    "Không tìm thấy bảng công tương ứng."
+                code == "WORKDAY_ROW_DISPUTED" ->
+                    "Dòng công này đang có phiếu báo sai công nên không thể xác nhận đúng công."
+                code == "WORKDAY_CHECK_FINALIZED" ->
+                    "Kế toán đã chốt công cho kỳ này nên không thể thay đổi xác nhận."
+                code == "WORKDAY_PAYSLIP_ROW_NOT_FOUND" ->
+                    "Không tìm thấy phiếu lương tương ứng."
+                code == "WORKDAY_PAYSLIP_ROW_DISPUTED" ->
+                    "Phiếu lương này đang có phiếu báo sai lương chờ kế toán kiểm tra."
+                code == "APPROVAL_INPUT_INVALID" ->
+                    backendMessage ?: "Thông tin báo sai công chưa hợp lệ. Vui lòng kiểm tra lại."
+                code == "APPROVAL_DUPLICATE_OPEN" || code == "APPROVAL_CONFLICT" ->
+                    backendMessage ?: "Bạn đã gửi báo sai công cho kỳ này và đang chờ xử lý."
                 statusCode == 503 ->
                     backendMessage ?: "Hệ thống đang bảo trì hoặc tạm thời không khả dụng. Vui lòng thử lại sau."
                 statusCode == 429 ->

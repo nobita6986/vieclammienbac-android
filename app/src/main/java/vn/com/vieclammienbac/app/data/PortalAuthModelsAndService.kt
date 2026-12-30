@@ -54,16 +54,45 @@ data class PortalActor(
             partnerAccount?.mustChangePassword == true
 }
 
+enum class WorkerPayrollSubTab(val queryValue: String, val label: String) {
+    WORKDAY_CHECK("check", "Check công"),
+    PAYSLIPS("payslips", "Phiếu lương"),
+    SALARY_ADVANCES("advances", "Ứng lương");
+
+    companion object {
+        fun fromQueryParam(raw: String?): WorkerPayrollSubTab? = when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "check", "workday", "workday-check", "workdays" -> WORKDAY_CHECK
+            "payslips", "payslip", "salary" -> PAYSLIPS
+            "advances", "salary-advances", "advance" -> SALARY_ADVANCES
+            else -> null
+        }
+    }
+}
+
+enum class NotificationInboxTab(val queryValue: String, val label: String) {
+    PROMO("promo", "Việc hot & Tin mới"),
+    PERSONAL("personal", "Của tôi");
+
+    companion object {
+        fun fromQueryParam(raw: String?): NotificationInboxTab? = when (raw?.trim()?.lowercase(Locale.ROOT)) {
+            "promo", "hot", "jobs" -> PROMO
+            "personal", "my", "worker" -> PERSONAL
+            else -> null
+        }
+    }
+}
+
 enum class PortalAppTab(val route: String, val label: String) {
     JOBS("jobs", "Việc làm"),
     INTRO("intro", "Giới thiệu"),
     CONTACT("contact", "Liên hệ"),
     LOGIN("login", "Đăng nhập"),
+    NOTIFICATIONS("notifications", "Thông báo"),
 
     // Worker ("NLĐ")
     WORKER_ATTENDANCE("worker_attendance", "Chấm công"),
     WORKER_EPISODES("worker_history", "Lịch sử"),
-    WORKER_PAYROLL("worker_payroll", "Ứng lương"),
+    WORKER_PAYROLL("worker_payroll", "Bảng lương"),
     WORKER_PROFILE("worker_profile", "Hồ sơ"),
     WORKER_COMPLAINTS("worker_complaints", "Khiếu nại"),
     WORKER_REFERRALS("worker_referrals", "Giới thiệu"),
@@ -82,7 +111,11 @@ sealed interface DeepLinkDecision {
         val tab: PortalAppTab,
         val jobSlug: String? = null,
         val referralCode: String? = null,
-        val complaintId: String? = null
+        val complaintId: String? = null,
+        val payrollSubTab: WorkerPayrollSubTab? = null,
+        val salaryAdvanceMonth: String? = null,
+        val campaignId: String? = null,
+        val notificationTab: NotificationInboxTab? = null
     ) : DeepLinkDecision
     data class Denied(val fallbackTab: PortalAppTab, val message: String) : DeepLinkDecision
 }
@@ -129,6 +162,7 @@ object PortalRouteGuard {
     }
 
     fun isTabAllowedForRole(tab: PortalAppTab, actor: PortalActor?): Boolean {
+        if (tab == PortalAppTab.NOTIFICATIONS) return true
         if (tab in tabsForRole(actor)) return true
         return actor?.isWorker == true && (
             tab == PortalAppTab.WORKER_COMPLAINTS ||
@@ -138,14 +172,13 @@ object PortalRouteGuard {
     }
 
     fun bottomNavHighlightTab(activeTab: PortalAppTab, actor: PortalActor?): PortalAppTab =
-        if (actor?.isWorker == true && (
+        when {
+            activeTab == PortalAppTab.NOTIFICATIONS -> defaultLandingTab(actor)
+            actor?.isWorker == true && (
                 activeTab == PortalAppTab.WORKER_COMPLAINTS ||
                     activeTab == PortalAppTab.WORKER_EPISODES
-                )
-        ) {
-            PortalAppTab.WORKER_PROFILE
-        } else {
-            activeTab
+                ) -> PortalAppTab.WORKER_PROFILE
+            else -> activeTab
         }
 
     private fun extractQueryParam(rawPath: String, key: String): String? {
@@ -167,18 +200,39 @@ object PortalRouteGuard {
         val trimmedRaw = rawPath?.trim().orEmpty()
         val parsedRef = extractQueryParam(trimmedRaw, "ref")
             ?.let { PublicJobsContract.normalizeReferralCode(it) }
+        val parsedCampaignId = extractQueryParam(trimmedRaw, "campaign_id")
+            ?.let { PublicJobsContract.normalizeCampaignId(it) }
+        val parsedTabParam = extractQueryParam(trimmedRaw, "tab")
+        val parsedMonthParam = extractQueryParam(trimmedRaw, "month")
+            ?.trim()
+            ?.takeIf { Regex("^\\d{4}-(0[1-9]|1[0-2])$").matches(it) }
         val pathNoQuery = trimmedRaw.substringBefore('?').substringBefore('#').trimEnd('/')
         val clean = pathNoQuery.lowercase(Locale.ROOT)
-        if (clean.isEmpty() || clean == "/" || clean == "/viec-lam") {
-            return DeepLinkDecision.OpenTab(PortalAppTab.JOBS, referralCode = parsedRef)
+        if (clean.isEmpty() || clean == "/" || clean == "/viec-lam" || clean == "/jobs") {
+            return DeepLinkDecision.OpenTab(
+                tab = PortalAppTab.JOBS,
+                referralCode = parsedRef,
+                campaignId = parsedCampaignId
+            )
         }
-        if (clean.startsWith("/viec-lam/")) {
-            val rawSlug = pathNoQuery.substring("/viec-lam/".length).trim().lowercase(Locale.ROOT)
+        if (clean.startsWith("/viec-lam/") || clean.startsWith("/jobs/")) {
+            val prefix = if (clean.startsWith("/viec-lam/")) "/viec-lam/" else "/jobs/"
+            val rawSlug = pathNoQuery.substring(prefix.length).trim().lowercase(Locale.ROOT)
             val validSlug = rawSlug.takeIf { !it.contains('/') && PublicJobsContract.isValidJobSlug(it) }
             return DeepLinkDecision.OpenTab(
                 tab = PortalAppTab.JOBS,
                 jobSlug = validSlug,
-                referralCode = parsedRef
+                referralCode = parsedRef,
+                campaignId = parsedCampaignId
+            )
+        }
+        if (clean == "/notifications" || clean == "/thong-bao") {
+            val notifTab = NotificationInboxTab.fromQueryParam(parsedTabParam)
+                ?: NotificationInboxTab.PROMO
+            return DeepLinkDecision.OpenTab(
+                tab = PortalAppTab.NOTIFICATIONS,
+                campaignId = parsedCampaignId,
+                notificationTab = notifTab
             )
         }
         if (clean == "/gioi-thieu") return DeepLinkDecision.OpenTab(PortalAppTab.INTRO)
@@ -190,6 +244,29 @@ object PortalRouteGuard {
         }
 
         if (clean.startsWith("/worker")) {
+            if (clean == "/worker/notifications" || clean.startsWith("/worker/notifications/")) {
+                if (actor == null) {
+                    return DeepLinkDecision.OpenTab(
+                        tab = PortalAppTab.NOTIFICATIONS,
+                        campaignId = parsedCampaignId,
+                        notificationTab = NotificationInboxTab.PROMO
+                    )
+                }
+                if (!actor.isWorker) {
+                    return DeepLinkDecision.OpenTab(
+                        tab = PortalAppTab.NOTIFICATIONS,
+                        campaignId = parsedCampaignId,
+                        notificationTab = NotificationInboxTab.PROMO
+                    )
+                }
+                val notifTab = NotificationInboxTab.fromQueryParam(parsedTabParam)
+                    ?: NotificationInboxTab.PERSONAL
+                return DeepLinkDecision.OpenTab(
+                    tab = PortalAppTab.NOTIFICATIONS,
+                    campaignId = parsedCampaignId,
+                    notificationTab = notifTab
+                )
+            }
             if (actor == null) {
                 return DeepLinkDecision.Denied(PortalAppTab.LOGIN, "Vui lòng đăng nhập tài khoản NLĐ để tiếp tục.")
             }
@@ -217,10 +294,25 @@ object PortalRouteGuard {
             if (clean == "/worker/referrals" || clean.startsWith("/worker/referrals/")) {
                 return DeepLinkDecision.OpenTab(PortalAppTab.WORKER_REFERRALS)
             }
+            if (clean == "/worker/salary-advances" || clean.startsWith("/worker/salary-advances/")) {
+                return DeepLinkDecision.OpenTab(
+                    tab = PortalAppTab.WORKER_PAYROLL,
+                    payrollSubTab = WorkerPayrollSubTab.SALARY_ADVANCES,
+                    salaryAdvanceMonth = parsedMonthParam
+                )
+            }
+            if (clean == "/worker/payroll" || clean.startsWith("/worker/payroll/")) {
+                val subTab = WorkerPayrollSubTab.fromQueryParam(parsedTabParam)
+                    ?: WorkerPayrollSubTab.WORKDAY_CHECK
+                return DeepLinkDecision.OpenTab(
+                    tab = PortalAppTab.WORKER_PAYROLL,
+                    payrollSubTab = subTab,
+                    salaryAdvanceMonth = parsedMonthParam
+                )
+            }
             val target = when {
                 clean.startsWith("/worker/attendance") -> PortalAppTab.WORKER_ATTENDANCE
                 clean.startsWith("/worker/history") || clean.startsWith("/worker/episodes") -> PortalAppTab.WORKER_EPISODES
-                clean.startsWith("/worker/payroll") || clean.startsWith("/worker/salary-advances") -> PortalAppTab.WORKER_PAYROLL
                 else -> PortalAppTab.WORKER_PROFILE
             }
             return DeepLinkDecision.OpenTab(target)

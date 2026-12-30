@@ -366,6 +366,7 @@ fun VlmbSafeDialogShell(
     dismissible: Boolean = true,
     @Suppress("UNUSED_PARAMETER") constrainHeight: Boolean = true,
     closeButtonTestTag: String = "${dialogTestTag}_close",
+    footerSubtext: (@Composable () -> Unit)? = null,
     footer: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -458,14 +459,20 @@ fun VlmbSafeDialogShell(
                     HorizontalDivider(color = SemanticColors.SurfaceBorder)
 
                     Surface(color = SemanticColors.SurfaceLight) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            content = footer
-                        )
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                content = footer
+                            )
+                            footerSubtext?.invoke()
+                        }
                     }
                 }
             }

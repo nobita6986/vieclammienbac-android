@@ -84,11 +84,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.R
+import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.PortalAppTab
 import vn.com.vieclammienbac.app.data.PortalAuthContract
 import vn.com.vieclammienbac.app.data.PortalAuthService
+import vn.com.vieclammienbac.app.ui.components.PortalLegalLinksCard
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
@@ -105,6 +107,7 @@ enum class PortalLoginMode(val label: String) {
 fun PortalLoginScreen(
     authService: PortalAuthService,
     sessionExpiredNotice: String? = null,
+    portalBaseUrl: String = HrpCompanyProfileData.profile.website,
     onLoginSuccess: (PortalActor) -> Unit,
     onBrowseJobs: () -> Unit,
     modifier: Modifier = Modifier
@@ -409,6 +412,11 @@ fun PortalLoginScreen(
                 )
             }
         }
+
+        PortalLegalLinksCard(
+            portalBaseUrl = portalBaseUrl,
+            sectionTestTag = "login_legal_section"
+        )
     }
 }
 

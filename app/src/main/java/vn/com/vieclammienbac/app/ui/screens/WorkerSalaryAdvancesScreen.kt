@@ -280,14 +280,20 @@ fun WorkerSalaryAdvancesScreen(
     workerService: WorkerPortalService,
     onSessionExpired: () -> Unit,
     onBrowseJobs: () -> Unit,
+    initialMonthOverride: String? = null,
+    embeddedInHub: Boolean = false,
+    onJumpToPayslips: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val loaderScope = rememberCoroutineScope()
     val photoStore = remember(workerService) { SalaryAdvancePhotoStore(workerService) }
 
     val currentVnMonth = remember { VlmbAttendanceDateUtils.todayIsoVietnam().substring(0, 7) }
-    var selectedMonth by rememberSaveable { mutableStateOf<String?>(currentVnMonth) }
-    var hasAutoResolvedInitialMonth by rememberSaveable { mutableStateOf(false) }
+    val normalizedOverride = remember(initialMonthOverride) {
+        initialMonthOverride?.trim()?.takeIf { SALARY_ADVANCE_MONTH_SORT_REGEX.matches(it) }
+    }
+    var selectedMonth by rememberSaveable { mutableStateOf<String?>(normalizedOverride ?: currentVnMonth) }
+    var hasAutoResolvedInitialMonth by rememberSaveable { mutableStateOf(normalizedOverride != null) }
     var availableMonths by remember { mutableStateOf<List<String>>(emptyList()) }
     var items by remember { mutableStateOf<List<WorkerSalaryAdvanceItem>>(emptyList()) }
     var summary by remember { mutableStateOf<WorkerSalaryAdvanceSummary?>(null) }
@@ -323,6 +329,13 @@ fun WorkerSalaryAdvancesScreen(
             page = page,
             isPullRefresh = isPullRefresh
         )
+    }
+
+    LaunchedEffect(normalizedOverride) {
+        if (normalizedOverride != null && normalizedOverride != selectedMonth) {
+            hasAutoResolvedInitialMonth = true
+            dispatchLoad(month = normalizedOverride, page = 1, isPullRefresh = false)
+        }
     }
 
     LaunchedEffect(workerService, loadTrigger) {
@@ -444,7 +457,7 @@ fun WorkerSalaryAdvancesScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .testTag("vlmb_payroll_screen")
+            .testTag(if (embeddedInHub) "worker_salary_advances_tab_content" else "vlmb_payroll_screen")
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -745,7 +758,7 @@ fun WorkerSalaryAdvancesScreen(
                 }
             }
 
-            // Subtle bottom notice about future periodic payslips
+            // Helpful shortcut to Payslips when embedded in Payroll Hub
             item(key = "payslip_notice") {
                 Surface(
                     shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
@@ -753,6 +766,14 @@ fun WorkerSalaryAdvancesScreen(
                     border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .let { base ->
+                            if (onJumpToPayslips != null) {
+                                base.clip(RoundedCornerShape(VlmbDesignTokens.RadiusMD))
+                                    .clickable(onClick = onJumpToPayslips)
+                            } else {
+                                base
+                            }
+                        }
                         .testTag("salary_advances_payslip_notice")
                 ) {
                     Row(
@@ -763,7 +784,7 @@ fun WorkerSalaryAdvancesScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
                             contentDescription = null,
-                            tint = SemanticColors.TextSecondary,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Column(
@@ -771,13 +792,13 @@ fun WorkerSalaryAdvancesScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Bảng lương theo kỳ",
+                                text = "Đối chiếu Phiếu lương hàng tháng",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SemanticColors.TextPrimary
                             )
                             Text(
-                                text = "Phiếu lương hàng tháng sẽ hiển thị song song tại mục này khi được phát hành.",
+                                text = "Các khoản đã ứng lương sẽ được khấu trừ minh bạch trên mục Phiếu lương theo từng kỳ.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SemanticColors.TextSecondary
                             )
