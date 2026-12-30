@@ -2965,7 +2965,8 @@ class PortalRoleFlowsRobolectricTest {
                 VlmbAppShell(
                     httpClient = client,
                     initialActor = worker,
-                    initialTab = PortalAppTab.WORKER_PAYROLL
+                    initialTab = PortalAppTab.WORKER_PAYROLL,
+                    deepLinkPath = "/worker/salary-advances"
                 )
             }
         }

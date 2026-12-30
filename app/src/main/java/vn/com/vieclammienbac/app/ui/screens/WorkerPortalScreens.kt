@@ -431,16 +431,16 @@ fun WorkerProfileScreen(
             }
         }
 
+        CompanyContactChannelsCard(
+            websiteUrl = websiteUrl,
+            sectionTestTag = "worker_profile_contact_section"
+        )
+
         NotificationPreferencesCard(
             optInPromo = optInPromo,
             optInPersonal = optInPersonal,
             onTogglePromo = onTogglePromo,
             onTogglePersonal = onTogglePersonal
-        )
-
-        CompanyContactChannelsCard(
-            websiteUrl = websiteUrl,
-            sectionTestTag = "worker_profile_contact_section"
         )
 
         PortalLegalLinksCard(

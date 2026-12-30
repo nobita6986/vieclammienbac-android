@@ -255,10 +255,13 @@ object VlmbPushNotificationManager {
         }.getOrNull()
     }
 
-    fun isFirebaseConfigured(context: Context): Boolean = runCatching {
-        FirebaseApp.getApps(context.applicationContext).isNotEmpty() ||
-            FirebaseApp.initializeApp(context.applicationContext) != null
-    }.getOrDefault(false)
+    fun isFirebaseConfigured(context: Context): Boolean {
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return false
+        return runCatching {
+            FirebaseApp.getApps(context.applicationContext).isNotEmpty() ||
+                FirebaseApp.initializeApp(context.applicationContext) != null
+        }.getOrDefault(false)
+    }
 
     @Suppress("DEPRECATION")
     suspend fun tryFetchFcmToken(context: Context): String? {

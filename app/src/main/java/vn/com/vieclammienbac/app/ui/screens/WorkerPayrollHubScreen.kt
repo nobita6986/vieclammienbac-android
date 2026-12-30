@@ -304,7 +304,7 @@ private fun WorkerWorkdayCheckTab(
 
     LaunchedEffect(workerService, selectedPeriodId, reloadNonce) {
         val isPull = refreshing && items.isNotEmpty()
-        if (!isPull) {
+        if (!isPull && items.isEmpty()) {
             loading = true
         }
         errorMsg = null
@@ -1064,7 +1064,7 @@ private fun WorkerPayslipsTab(
 
     LaunchedEffect(workerService, selectedPeriodId, reloadNonce) {
         val isPull = refreshing && items.isNotEmpty()
-        if (!isPull) {
+        if (!isPull && items.isEmpty()) {
             loading = true
         }
         errorMsg = null

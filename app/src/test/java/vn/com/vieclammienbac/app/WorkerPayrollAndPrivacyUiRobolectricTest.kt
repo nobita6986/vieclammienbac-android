@@ -316,6 +316,9 @@ class WorkerPayrollAndPrivacyUiRobolectricTest {
         }
 
         // 3. Jump from Khấu trừ ứng lương directly to Ứng lương sub-tab with month=2026-12
+        waitUntilOrFail("payslip_jump_advances_visible") {
+            composeTestRule.onAllNodes(hasTestTag("payslip_jump_advances_$payslipRowId")).fetchSemanticsNodes().isNotEmpty()
+        }
         composeTestRule.onNodeWithTag("payslip_jump_advances_$payslipRowId").performClick()
         waitUntilOrFail("salary_advances_tab_loaded") {
             composeTestRule.onAllNodes(hasTestTag("worker_salary_advances_tab_content")).fetchSemanticsNodes().isNotEmpty() &&

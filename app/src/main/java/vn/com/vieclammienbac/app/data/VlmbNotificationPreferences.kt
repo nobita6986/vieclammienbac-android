@@ -1,20 +1,11 @@
 package vn.com.vieclammienbac.app.data
 
 import android.content.Context
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
-
-private val Context.vlmbNotifDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "vlmb_notification_prefs"
-)
 
 data class VlmbNotificationPrefsState(
     val deviceId: String = "",
@@ -26,75 +17,102 @@ data class VlmbNotificationPrefsState(
 )
 
 object VlmbNotificationPreferences {
-    private val KEY_DEVICE_ID = stringPreferencesKey("vlmb_push_device_id")
-    private val KEY_OPT_IN_PROMO = booleanPreferencesKey("vlmb_opt_in_promo")
-    private val KEY_OPT_IN_PERSONAL = booleanPreferencesKey("vlmb_opt_in_personal")
-    private val KEY_LAST_PUSH_TOKEN = stringPreferencesKey("vlmb_last_push_token")
-    private val KEY_PREFERRED_PROVINCE_CODE = stringPreferencesKey("vlmb_preferred_province_code")
-    private val KEY_RATIONALE_DISMISSED = booleanPreferencesKey("vlmb_notif_rationale_dismissed")
+    private const val PREFS_NAME = "vlmb_notification_prefs"
+    private const val KEY_DEVICE_ID = "vlmb_push_device_id"
+    private const val KEY_OPT_IN_PROMO = "vlmb_opt_in_promo"
+    private const val KEY_OPT_IN_PERSONAL = "vlmb_opt_in_personal"
+    private const val KEY_LAST_PUSH_TOKEN = "vlmb_last_push_token"
+    private const val KEY_PREFERRED_PROVINCE_CODE = "vlmb_preferred_province_code"
+    private const val KEY_RATIONALE_DISMISSED = "vlmb_notif_rationale_dismissed"
 
-    fun stateFlow(context: Context): Flow<VlmbNotificationPrefsState> =
-        context.applicationContext.vlmbNotifDataStore.data.map { prefs ->
-            VlmbNotificationPrefsState(
-                deviceId = prefs[KEY_DEVICE_ID].orEmpty(),
-                optInPromo = prefs[KEY_OPT_IN_PROMO] ?: true,
-                optInPersonal = prefs[KEY_OPT_IN_PERSONAL] ?: true,
-                lastPushToken = prefs[KEY_LAST_PUSH_TOKEN]?.takeIf { it.isNotBlank() },
-                preferredProvinceCode = prefs[KEY_PREFERRED_PROVINCE_CODE]?.takeIf { it.isNotBlank() },
-                permissionRationaleDismissed = prefs[KEY_RATIONALE_DISMISSED] ?: false
-            )
-        }
+    private val lock = Any()
+    private val state = MutableStateFlow(VlmbNotificationPrefsState())
 
-    suspend fun getOrCreateDeviceId(context: Context): String {
-        val store = context.applicationContext.vlmbNotifDataStore
-        val existing = store.data.first()[KEY_DEVICE_ID]?.trim().orEmpty()
-        if (existing.length in 8..128) return existing
-        val created = "and-${UUID.randomUUID()}"
-        store.edit { prefs ->
-            val current = prefs[KEY_DEVICE_ID]?.trim().orEmpty()
-            if (current.length !in 8..128) {
-                prefs[KEY_DEVICE_ID] = created
-            }
+    private fun prefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun readSnapshot(p: SharedPreferences): VlmbNotificationPrefsState =
+        VlmbNotificationPrefsState(
+            deviceId = p.getString(KEY_DEVICE_ID, "").orEmpty(),
+            optInPromo = p.getBoolean(KEY_OPT_IN_PROMO, true),
+            optInPersonal = p.getBoolean(KEY_OPT_IN_PERSONAL, true),
+            lastPushToken = p.getString(KEY_LAST_PUSH_TOKEN, null)?.takeIf { it.isNotBlank() },
+            preferredProvinceCode = p.getString(KEY_PREFERRED_PROVINCE_CODE, null)?.takeIf { it.isNotBlank() },
+            permissionRationaleDismissed = p.getBoolean(KEY_RATIONALE_DISMISSED, false)
+        )
+
+    fun stateFlow(context: Context): Flow<VlmbNotificationPrefsState> {
+        synchronized(lock) {
+            state.value = readSnapshot(prefs(context))
         }
-        return store.data.first()[KEY_DEVICE_ID]?.trim().takeIf { !it.isNullOrBlank() } ?: created
+        return state.asStateFlow()
     }
 
-    suspend fun updateOptIn(
+    fun getOrCreateDeviceId(context: Context): String {
+        synchronized(lock) {
+            val p = prefs(context)
+            val existing = p.getString(KEY_DEVICE_ID, "").orEmpty().trim()
+            if (existing.length in 8..128) {
+                state.value = readSnapshot(p)
+                return existing
+            }
+            val created = "and-${UUID.randomUUID()}"
+            p.edit().putString(KEY_DEVICE_ID, created).apply()
+            state.value = readSnapshot(p)
+            return created
+        }
+    }
+
+    fun updateOptIn(
         context: Context,
         optInPromo: Boolean? = null,
         optInPersonal: Boolean? = null
     ) {
-        context.applicationContext.vlmbNotifDataStore.edit { prefs ->
-            if (optInPromo != null) prefs[KEY_OPT_IN_PROMO] = optInPromo
-            if (optInPersonal != null) prefs[KEY_OPT_IN_PERSONAL] = optInPersonal
+        synchronized(lock) {
+            val p = prefs(context)
+            val editor = p.edit()
+            if (optInPromo != null) editor.putBoolean(KEY_OPT_IN_PROMO, optInPromo)
+            if (optInPersonal != null) editor.putBoolean(KEY_OPT_IN_PERSONAL, optInPersonal)
+            editor.apply()
+            state.value = readSnapshot(p)
         }
     }
 
-    suspend fun savePushToken(context: Context, token: String?) {
+    fun savePushToken(context: Context, token: String?) {
         val clean = token?.trim().orEmpty()
-        context.applicationContext.vlmbNotifDataStore.edit { prefs ->
+        synchronized(lock) {
+            val p = prefs(context)
+            val editor = p.edit()
             if (clean.isEmpty()) {
-                prefs.remove(KEY_LAST_PUSH_TOKEN)
+                editor.remove(KEY_LAST_PUSH_TOKEN)
             } else {
-                prefs[KEY_LAST_PUSH_TOKEN] = clean
+                editor.putString(KEY_LAST_PUSH_TOKEN, clean)
             }
+            editor.apply()
+            state.value = readSnapshot(p)
         }
     }
 
-    suspend fun savePreferredProvinceCode(context: Context, provinceCode: String?) {
+    fun savePreferredProvinceCode(context: Context, provinceCode: String?) {
         val clean = provinceCode?.trim().orEmpty()
-        context.applicationContext.vlmbNotifDataStore.edit { prefs ->
+        synchronized(lock) {
+            val p = prefs(context)
+            val editor = p.edit()
             if (clean.isEmpty()) {
-                prefs.remove(KEY_PREFERRED_PROVINCE_CODE)
+                editor.remove(KEY_PREFERRED_PROVINCE_CODE)
             } else {
-                prefs[KEY_PREFERRED_PROVINCE_CODE] = clean
+                editor.putString(KEY_PREFERRED_PROVINCE_CODE, clean)
             }
+            editor.apply()
+            state.value = readSnapshot(p)
         }
     }
 
-    suspend fun setPermissionRationaleDismissed(context: Context, dismissed: Boolean) {
-        context.applicationContext.vlmbNotifDataStore.edit { prefs ->
-            prefs[KEY_RATIONALE_DISMISSED] = dismissed
+    fun setPermissionRationaleDismissed(context: Context, dismissed: Boolean) {
+        synchronized(lock) {
+            val p = prefs(context)
+            p.edit().putBoolean(KEY_RATIONALE_DISMISSED, dismissed).apply()
+            state.value = readSnapshot(p)
         }
     }
 }
