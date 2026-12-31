@@ -356,6 +356,7 @@ object PublicJobsContract {
     private val SLUG_PATTERN = Regex("^[a-z0-9]+(?:-[a-z0-9]+)*$")
     private val IDEMPOTENCY_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{16,128}$")
     private val REFERRAL_CODE_CAPTURE_PATTERN = Regex("^GT-[A-Z0-9]{4,24}$")
+    private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     private val CONTROL_CHAR_PATTERN = Regex("[\\x00-\\x1F\\x7F]")
     private val MULTI_SPACE_PATTERN = Regex(" {2,}")
     private val PHONE_SEPARATORS_PATTERN = Regex("[\\s.-]+")
@@ -563,6 +564,11 @@ object PublicJobsContract {
         return clean.takeIf { REFERRAL_CODE_CAPTURE_PATTERN.matches(it) }
     }
 
+    fun normalizeCampaignId(raw: String?): String? {
+        val clean = raw?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+        return clean.takeIf { UUID_PATTERN.matches(it) }
+    }
+
     fun buildReferralJobShareUrl(
         shareBaseUrl: String,
         publicSlug: String,
@@ -578,7 +584,8 @@ object PublicJobsContract {
         applicantName: String,
         applicantPhone: String,
         idempotencyKey: String,
-        refCode: String? = null
+        refCode: String? = null,
+        campaignId: String? = null
     ): JSONObject {
         val normalizedName = normalizeApplicantName(applicantName)
             ?: throw PublicJobsApiException(
@@ -605,6 +612,7 @@ object PublicJobsContract {
             ?.trim()
             ?.takeIf { it.isNotEmpty() && !CONTROL_CHAR_PATTERN.containsMatchIn(it) }
             ?.uppercase(Locale.ROOT)
+        val cleanCampaignId = normalizeCampaignId(campaignId)
         return JSONObject().apply {
             put("applicant_name", normalizedName)
             put("applicant_phone", normalizedPhone)
@@ -612,13 +620,17 @@ object PublicJobsContract {
             if (cleanRefCode != null) {
                 put("ref_code", cleanRefCode)
             }
+            if (cleanCampaignId != null) {
+                put("campaign_id", cleanCampaignId)
+            }
         }
     }
 
     fun buildWorkerProfileApplyPayload(
         supplementalPhone: String? = null,
         idempotencyKey: String,
-        refCode: String? = null
+        refCode: String? = null,
+        campaignId: String? = null
     ): JSONObject {
         if (!isValidIdempotencyKey(idempotencyKey)) {
             throw PublicJobsApiException(
@@ -642,6 +654,7 @@ object PublicJobsContract {
             ?.trim()
             ?.takeIf { it.isNotEmpty() && !CONTROL_CHAR_PATTERN.containsMatchIn(it) }
             ?.uppercase(Locale.ROOT)
+        val cleanCampaignId = normalizeCampaignId(campaignId)
         return JSONObject().apply {
             put("use_worker_profile", true)
             if (normalizedPhone != null) {
@@ -650,6 +663,9 @@ object PublicJobsContract {
             put("idempotency_key", idempotencyKey)
             if (cleanRefCode != null) {
                 put("ref_code", cleanRefCode)
+            }
+            if (cleanCampaignId != null) {
+                put("campaign_id", cleanCampaignId)
             }
         }
     }
@@ -1311,14 +1327,16 @@ class PublicJobsPortalService(
         applicantName: String,
         applicantPhone: String,
         idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
-        refCode: String? = null
+        refCode: String? = null,
+        campaignId: String? = null
     ): QuickApplySubmitResult {
         val path = PublicJobsContract.buildApplyPath(slug)
         val payload = PublicJobsContract.buildQuickApplyPayload(
             applicantName = applicantName,
             applicantPhone = applicantPhone,
             idempotencyKey = idempotencyKey,
-            refCode = refCode
+            refCode = refCode,
+            campaignId = campaignId
         )
         return executeApply(path, payload, idempotencyKey)
     }
@@ -1327,13 +1345,15 @@ class PublicJobsPortalService(
         slug: String,
         supplementalPhone: String? = null,
         idempotencyKey: String = PublicJobsContract.newIdempotencyKey(),
-        refCode: String? = null
+        refCode: String? = null,
+        campaignId: String? = null
     ): QuickApplySubmitResult {
         val path = PublicJobsContract.buildApplyPath(slug)
         val payload = PublicJobsContract.buildWorkerProfileApplyPayload(
             supplementalPhone = supplementalPhone,
             idempotencyKey = idempotencyKey,
-            refCode = refCode
+            refCode = refCode,
+            campaignId = campaignId
         )
         return executeApply(path, payload, idempotencyKey)
     }

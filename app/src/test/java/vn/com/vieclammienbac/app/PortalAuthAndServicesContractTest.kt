@@ -188,6 +188,89 @@ class PortalAuthAndServicesContractTest {
     }
 
     @Test
+    fun workerIdentifierValidation_acceptsCccdWorkerCodeAndUid_andRejectsSpacesOrDiacritics() {
+        assertEquals("001199000123", PortalAuthContract.normalizeWorkerIdentifier("001199000123"))
+        assertEquals("036198001234", PortalAuthContract.normalizeWorkerIdentifier("  036198001234  "))
+        assertEquals("hrp-2026-005362", PortalAuthContract.normalizeWorkerIdentifier("HRP-2026-005362"))
+        assertEquals("hrp-2026-005362", PortalAuthContract.normalizeWorkerIdentifier("  HRP-2026-005362 "))
+        assertEquals("an.nguyen", PortalAuthContract.normalizeWorkerIdentifier("an.nguyen"))
+        assertEquals("an_nguyen-01", PortalAuthContract.normalizeWorkerIdentifier("An_Nguyen-01"))
+
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier(""))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("   "))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("an nguyen"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("0361 9800 1234"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("nguyễn.an"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("ân.nguyễn"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("ab"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier(".an.nguyen"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("an@nguyen"))
+        assertNull(PortalAuthContract.normalizeWorkerIdentifier("a".repeat(49)))
+    }
+
+    @Test
+    fun workerLogin_supportsWorkerCodeAndCustomUid_normalizesLowercase_andRejectsInvalidIdentifiers() = runBlocking {
+        val server = MockWebServer()
+        val loginBodyJson = """
+            {
+              "ok": true,
+              "actor": {
+                "app_user_id": "22222222-2222-4222-8222-222222222222",
+                "display_name": "Nguyễn Văn An",
+                "worker_account": {
+                  "cccd_masked": "********0123",
+                  "cccd_last4": "0123",
+                  "account_state": "ACTIVE",
+                  "must_change_password": false,
+                  "verified_episode_count": 1
+                }
+              }
+            }
+        """.trimIndent()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(loginBodyJson))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(loginBodyJson))
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val jar = HostScopedCookieJar(cipher = testCipher())
+        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = jar)
+        val authService = PortalAuthService(client)
+
+        // 1. Mã NLĐ (uppercase input normalized to lowercase)
+        val actorByCode = authService.loginWorker("  HRP-2026-005362  ", "hrp12345")
+        assertTrue(actorByCode.isWorker)
+        assertNull("Non-CCCD login must not overwrite cccdPlain", actorByCode.workerAccount?.cccdPlain)
+        assertEquals("********0123", actorByCode.workerAccount?.cccdDisplay)
+        val codeReq = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("hrp-2026-005362", codeReq.getString("email"))
+        assertEquals("worker", codeReq.getString("login_mode"))
+
+        // 2. Custom UID username
+        val actorByUid = authService.loginWorker("an.nguyen", "hrp12345")
+        assertTrue(actorByUid.isWorker)
+        assertNull("Non-CCCD login must not overwrite cccdPlain", actorByUid.workerAccount?.cccdPlain)
+        val uidReq = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("an.nguyen", uidReq.getString("email"))
+        assertEquals("worker", uidReq.getString("login_mode"))
+
+        // 3. Rejects spaces & Vietnamese diacritics client-side without hitting server
+        listOf("an nguyen", "0361 9800 1234", "nguyễn.an", "hồ.văn.an").forEach { bad ->
+            val ex = try {
+                authService.loginWorker(bad, "hrp12345")
+                null
+            } catch (e: PortalApiException) {
+                e
+            }
+            assertNotNull("Expected rejection for '$bad'", ex)
+            assertEquals(400, ex!!.statusCode)
+            assertEquals("WORKER_IDENTIFIER_INVALID", ex.backendCode)
+            assertEquals(PortalAuthContract.WORKER_IDENTIFIER_ERROR_MESSAGE, ex.message)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun authLogin_rejectsHrpInternalActorOnPortalSurface() {
         val json = JSONObject(
             """

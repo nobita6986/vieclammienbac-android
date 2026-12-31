@@ -63,6 +63,7 @@ import vn.com.vieclammienbac.app.data.WorkerEpisodeSummary
 import vn.com.vieclammienbac.app.data.WorkerEpisodesPage
 import vn.com.vieclammienbac.app.data.WorkerPortalProfile
 import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.PortalLegalLinksCard
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
@@ -86,6 +87,10 @@ fun WorkerProfileScreen(
     onOpenSalaryAdvances: () -> Unit = {},
     onOpenEpisodes: () -> Unit = {},
     onOpenAttendance: () -> Unit = {},
+    optInPromo: Boolean = true,
+    optInPersonal: Boolean = true,
+    onTogglePromo: (Boolean) -> Unit = {},
+    onTogglePersonal: (Boolean) -> Unit = {},
     websiteUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
@@ -429,6 +434,18 @@ fun WorkerProfileScreen(
         CompanyContactChannelsCard(
             websiteUrl = websiteUrl,
             sectionTestTag = "worker_profile_contact_section"
+        )
+
+        NotificationPreferencesCard(
+            optInPromo = optInPromo,
+            optInPersonal = optInPersonal,
+            onTogglePromo = onTogglePromo,
+            onTogglePersonal = onTogglePersonal
+        )
+
+        PortalLegalLinksCard(
+            portalBaseUrl = websiteUrl,
+            sectionTestTag = "worker_profile_legal_section"
         )
 
         Column(

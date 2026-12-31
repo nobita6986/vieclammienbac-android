@@ -519,6 +519,140 @@ data class WorkerSalaryAdvancePage(
     val featureUnavailable: Boolean = false
 )
 
+data class WorkerPayrollPeriod(
+    val periodId: String,
+    val periodCode: String,
+    val label: String,
+    val defaultStartDate: String,
+    val defaultEndDate: String,
+    val status: String
+)
+
+data class WorkerPayrollIdentity(
+    val workerAccountId: String,
+    val workerId: String? = null,
+    val workerCode: String? = null,
+    val displayName: String
+)
+
+data class WorkerWorkdayCheckItem(
+    val rowId: String,
+    val batchId: String,
+    val periodId: String,
+    val periodCode: String,
+    val periodLabel: String,
+    val projectId: String,
+    val projectName: String,
+    val entryId: String,
+    val employeeCode: String,
+    val totalWorkdays: Double?,
+    val hcWorkdays: Double?,
+    val cnWorkdays: Double?,
+    val holidayWorkdays: Double?,
+    val prevMonthWorkdays: Double?,
+    val totalHours: Double?,
+    val matchTier: String,
+    val publishedAt: String?,
+    val checkOpenedAt: String?,
+    val checkDeadlineAt: String?,
+    val workdayFinalizedAt: String?,
+    val checkWindowDays: Int,
+    val checkWindowStatus: String,
+    val confirmationState: String?,
+    val confirmedAt: String?,
+    val workerNote: String?,
+    val disputeRequestId: String?,
+    val disputeRequestCode: String?,
+    val disputeStatus: String?,
+    val canConfirm: Boolean,
+    val canDispute: Boolean
+)
+
+data class WorkerWorkdayCheckList(
+    val worker: WorkerPayrollIdentity?,
+    val periods: List<WorkerPayrollPeriod>,
+    val items: List<WorkerWorkdayCheckItem>,
+    val featureUnavailable: Boolean = false
+)
+
+data class WorkerWorkdayConfirmResult(
+    val confirmationId: String,
+    val rowId: String,
+    val periodId: String,
+    val projectId: String,
+    val confirmationState: String,
+    val confirmedAt: String,
+    val workerNote: String?,
+    val alreadyConfirmed: Boolean
+)
+
+data class WorkerDisputeSubmitResult(
+    val requestId: String,
+    val requestCode: String,
+    val status: String,
+    val projectId: String?,
+    val periodId: String?
+)
+
+data class WorkerPayslipItem(
+    val payslipRowId: String,
+    val payslipBatchId: String,
+    val periodId: String,
+    val periodCode: String,
+    val periodLabel: String,
+    val projectId: String,
+    val projectName: String,
+    val entryId: String,
+    val employeeCode: String,
+    val totalWorkdays: Double?,
+    val baseSalaryVnd: String,
+    val overtimeSalaryVnd: String,
+    val allowanceBonusVnd: String,
+    val grossIncomeVnd: String,
+    val advanceDeductionVnd: String,
+    val systemAdvanceDeductionVnd: String,
+    val otherDeductionVnd: String,
+    val netPayVnd: String,
+    val paymentStatus: String,
+    val publishedAt: String?,
+    val paidAt: String?,
+    val confirmationState: String?,
+    val confirmedAt: String?,
+    val workerNote: String?,
+    val disputeRequestId: String?,
+    val disputeRequestCode: String?,
+    val disputeStatus: String?,
+    val canConfirm: Boolean,
+    val canDispute: Boolean
+)
+
+data class WorkerPayslipList(
+    val worker: WorkerPayrollIdentity?,
+    val periods: List<WorkerPayrollPeriod>,
+    val items: List<WorkerPayslipItem>,
+    val featureUnavailable: Boolean = false
+)
+
+data class WorkerPayslipConfirmResult(
+    val confirmationId: String,
+    val payslipRowId: String,
+    val periodId: String,
+    val projectId: String,
+    val confirmationState: String,
+    val confirmedAt: String,
+    val disputeRequestId: String?,
+    val workerNote: String?,
+    val alreadyConfirmed: Boolean,
+    val dispute: WorkerDisputeSubmitResult?
+)
+
+enum class WorkerWorkdayDisputeReason(val wireCode: String, val labelVi: String) {
+    MISSING_WORKDAYS("MISSING_WORKDAYS", "Thiếu ngày công so với thực tế đi làm"),
+    WRONG_HOURS("WRONG_HOURS", "Sai số giờ thực tế / tăng ca"),
+    MISSING_OVERTIME("MISSING_OVERTIME", "Thiếu công Chủ nhật / ngày lễ"),
+    OTHER("OTHER", "Khiếu nại công / lương khác")
+}
+
 class WorkerPortalService(
     private val httpClient: PortalHttpClient
 ) {
@@ -809,6 +943,157 @@ class WorkerPortalService(
         return httpClient.getBytes(path)
     }
 
+    suspend fun fetchWorkdayChecks(periodId: String? = null): WorkerWorkdayCheckList {
+        val path = buildWorkdayCheckPath(periodId)
+        return try {
+            val json = httpClient.getJson(path)
+            parseWorkdayCheckList(json)
+        } catch (e: PortalApiException) {
+            if (e.statusCode == 404) {
+                WorkerWorkdayCheckList(
+                    worker = null,
+                    periods = emptyList(),
+                    items = emptyList(),
+                    featureUnavailable = true
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun confirmWorkdayCheck(
+        rowId: String,
+        workerNote: String? = null
+    ): WorkerWorkdayConfirmResult {
+        val safeRowId = requireSafeUuid(rowId, "row_id")
+        val payload = JSONObject().apply {
+            put("row_id", safeRowId)
+            val cleanNote = workerNote?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanNote != null) {
+                put("worker_note", cleanNote.take(1000))
+            }
+        }
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/workday-check/confirm",
+            bodyJson = payload
+        )
+        return parseWorkdayConfirmResult(json)
+    }
+
+    suspend fun submitWorkdayDispute(
+        entryId: String,
+        periodId: String,
+        reasonCode: String,
+        reasonText: String,
+        expectedWorkdays: Double? = null,
+        note: String? = null,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerDisputeSubmitResult {
+        val safeEntryId = requireSafeUuid(entryId, "entry_id")
+        val safePeriodId = requireSafeUuid(periodId, "period_id")
+        val cleanReasonText = reasonText.trim()
+        if (cleanReasonText.length < 5 || cleanReasonText.length > 1000) {
+            throw PortalApiException(
+                422,
+                "APPROVAL_INPUT_INVALID",
+                field = "reason_text",
+                message = "Vui lòng mô tả cụ thể sai lệch ngày công (từ 5 đến 1000 ký tự)."
+            )
+        }
+        if (expectedWorkdays != null && (!expectedWorkdays.isFinite() || expectedWorkdays < 0.0 || expectedWorkdays > 60.0)) {
+            throw PortalApiException(
+                422,
+                "APPROVAL_INPUT_INVALID",
+                field = "expected_workdays",
+                message = "Số ngày công thực tế cần nằm trong khoảng 0 đến 60."
+            )
+        }
+        val cleanIdemKey = requireSafeUuid(idempotencyKey, "idempotency_key")
+        val payload = JSONObject().apply {
+            put("entry_id", safeEntryId)
+            put("period_id", safePeriodId)
+            put("reason_code", reasonCode.trim().uppercase(Locale.ROOT).ifEmpty { "MISSING_WORKDAYS" })
+            put("reason_text", cleanReasonText)
+            put("expected_workdays", expectedWorkdays ?: JSONObject.NULL)
+            put("note", note?.trim()?.takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
+            put("idempotency_key", cleanIdemKey)
+        }
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/disputes",
+            bodyJson = payload,
+            extraHeaders = mapOf("Idempotency-Key" to cleanIdemKey)
+        )
+        return parseWorkdayDisputeResult(json)
+    }
+
+    suspend fun fetchPayslips(periodId: String? = null): WorkerPayslipList {
+        val path = buildPayslipsPath(periodId)
+        return try {
+            val json = httpClient.getJson(path)
+            parsePayslipList(json)
+        } catch (e: PortalApiException) {
+            if (e.statusCode == 404) {
+                WorkerPayslipList(
+                    worker = null,
+                    periods = emptyList(),
+                    items = emptyList(),
+                    featureUnavailable = true
+                )
+            } else {
+                throw e
+            }
+        }
+    }
+
+    suspend fun confirmPayslip(
+        payslipRowId: String,
+        workerNote: String? = null
+    ): WorkerPayslipConfirmResult {
+        val safeRowId = requireSafeUuid(payslipRowId, "payslip_row_id")
+        val payload = JSONObject().apply {
+            put("action", "CONFIRM")
+            val cleanNote = workerNote?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanNote != null) {
+                put("worker_note", cleanNote.take(1000))
+            }
+        }
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/payslips/$safeRowId/confirm",
+            bodyJson = payload
+        )
+        return parsePayslipConfirmResult(json)
+    }
+
+    suspend fun disputePayslip(
+        payslipRowId: String,
+        reasonText: String,
+        idempotencyKey: String = UUID.randomUUID().toString()
+    ): WorkerPayslipConfirmResult {
+        val safeRowId = requireSafeUuid(payslipRowId, "payslip_row_id")
+        val cleanReason = reasonText.trim()
+        if (cleanReason.length < 5 || cleanReason.length > 1000) {
+            throw PortalApiException(
+                422,
+                "WORKER_INVALID",
+                field = "reason_text",
+                message = "Vui lòng mô tả cụ thể khoản lương / khấu trừ chưa đúng (từ 5 đến 1000 ký tự)."
+            )
+        }
+        val cleanKey = requireValidIdempotencyKey(idempotencyKey)
+        val payload = JSONObject().apply {
+            put("action", "DISPUTE")
+            put("reason_text", cleanReason)
+            put("idempotency_key", cleanKey)
+        }
+        val (_, json) = httpClient.postJson(
+            path = "/api/worker/payslips/$safeRowId/confirm",
+            bodyJson = payload,
+            extraHeaders = mapOf("Idempotency-Key" to cleanKey)
+        )
+        return parsePayslipConfirmResult(json)
+    }
+
     suspend fun fetchComplaints(
         status: String? = null,
         limit: Int = 20,
@@ -963,6 +1248,251 @@ class WorkerPortalService(
         const val REFERRAL_NOTE_MAX_LEN = 1000
         const val SALARY_ADVANCE_FEATURE_PENDING_MSG = "Tính năng đang được kích hoạt trên hệ thống"
         private val SALARY_ADVANCE_MONTH_PATTERN = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+        private val UUID_PATTERN = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+        private fun requireSafeUuid(raw: String, field: String): String {
+            val clean = raw.trim().lowercase(Locale.ROOT)
+            if (!UUID_PATTERN.matches(clean)) {
+                throw PortalApiException(
+                    400,
+                    "INVALID_UUID_PARAM",
+                    field = field,
+                    message = "Mã định danh không hợp lệ."
+                )
+            }
+            return clean
+        }
+
+        fun buildWorkdayCheckPath(periodId: String? = null): String {
+            val cleanPeriod = periodId?.trim()?.takeIf { it.isNotEmpty() } ?: return "/api/worker/workday-check"
+            return "/api/worker/workday-check?period_id=${requireSafeUuid(cleanPeriod, "period_id")}"
+        }
+
+        fun buildPayslipsPath(periodId: String? = null): String {
+            val cleanPeriod = periodId?.trim()?.takeIf { it.isNotEmpty() } ?: return "/api/worker/payslips"
+            return "/api/worker/payslips?period_id=${requireSafeUuid(cleanPeriod, "period_id")}"
+        }
+
+        fun formatWorkdayNumber(value: Double?): String {
+            if (value == null || !value.isFinite()) return "—"
+            val rounded = kotlin.math.round(value)
+            return if (kotlin.math.abs(value - rounded) < 0.0001) {
+                rounded.toLong().toString()
+            } else {
+                String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+            }
+        }
+
+        private fun parsePayrollIdentity(obj: JSONObject?): WorkerPayrollIdentity? {
+            if (obj == null) return null
+            val accountId = obj.optString("worker_account_id", "").trim()
+            val displayName = obj.optString("display_name", "").trim()
+            if (accountId.isEmpty() && displayName.isEmpty()) return null
+            return WorkerPayrollIdentity(
+                workerAccountId = accountId,
+                workerId = obj.optNullableStr("worker_id"),
+                workerCode = obj.optNullableStr("worker_code"),
+                displayName = displayName
+            )
+        }
+
+        private fun parsePayrollPeriods(arr: JSONArray?): List<WorkerPayrollPeriod> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    val periodId = p.optString("period_id", "").trim()
+                    if (periodId.isEmpty()) continue
+                    add(
+                        WorkerPayrollPeriod(
+                            periodId = periodId,
+                            periodCode = p.optString("period_code", "").trim(),
+                            label = p.optString("label", "").trim().ifEmpty { p.optString("period_code", "").trim() },
+                            defaultStartDate = p.optString("default_start_date", "").trim(),
+                            defaultEndDate = p.optString("default_end_date", "").trim(),
+                            status = p.optString("status", "OPEN").trim().uppercase(Locale.ROOT)
+                        )
+                    )
+                }
+            }
+        }
+
+        fun parseWorkdayCheckList(json: JSONObject): WorkerWorkdayCheckList {
+            val root = if (json.optJSONObject("data") != null && !json.has("items")) {
+                json.optJSONObject("data") ?: json
+            } else {
+                json
+            }
+            val worker = parsePayrollIdentity(root.optJSONObject("worker"))
+            val periods = parsePayrollPeriods(root.optJSONArray("periods"))
+            val itemsArr = root.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val it = itemsArr.optJSONObject(i) ?: continue
+                    val rowId = it.optString("row_id", "").trim()
+                    if (rowId.isEmpty()) continue
+                    add(
+                        WorkerWorkdayCheckItem(
+                            rowId = rowId,
+                            batchId = it.optString("batch_id", "").trim(),
+                            periodId = it.optString("period_id", "").trim(),
+                            periodCode = it.optString("period_code", "").trim(),
+                            periodLabel = it.optString("period_label", "").trim().ifEmpty { it.optString("period_code", "").trim() },
+                            projectId = it.optString("project_id", "").trim(),
+                            projectName = it.optString("project_name", "").trim(),
+                            entryId = it.optString("entry_id", "").trim(),
+                            employeeCode = it.optString("employee_code", "").trim(),
+                            totalWorkdays = it.optNullableDouble("total_workdays"),
+                            hcWorkdays = it.optNullableDouble("hc_workdays"),
+                            cnWorkdays = it.optNullableDouble("cn_workdays"),
+                            holidayWorkdays = it.optNullableDouble("holiday_workdays"),
+                            prevMonthWorkdays = it.optNullableDouble("prev_month_workdays"),
+                            totalHours = it.optNullableDouble("total_hours"),
+                            matchTier = it.optString("match_tier", "AUTO_DETERMINISTIC").trim().uppercase(Locale.ROOT),
+                            publishedAt = it.optNullableStr("published_at"),
+                            checkOpenedAt = it.optNullableStr("check_opened_at"),
+                            checkDeadlineAt = it.optNullableStr("check_deadline_at"),
+                            workdayFinalizedAt = it.optNullableStr("workday_finalized_at"),
+                            checkWindowDays = it.optInt("check_window_days", 0).coerceAtLeast(0),
+                            checkWindowStatus = it.optString("check_window_status", "OPEN").trim().uppercase(Locale.ROOT),
+                            confirmationState = it.optNullableStr("confirmation_state")?.uppercase(Locale.ROOT),
+                            confirmedAt = it.optNullableStr("confirmed_at"),
+                            workerNote = it.optNullableStr("worker_note"),
+                            disputeRequestId = it.optNullableStr("dispute_request_id"),
+                            disputeRequestCode = it.optNullableStr("dispute_request_code"),
+                            disputeStatus = it.optNullableStr("dispute_status")?.uppercase(Locale.ROOT),
+                            canConfirm = it.optBoolean("can_confirm", false),
+                            canDispute = it.optBoolean("can_dispute", false)
+                        )
+                    )
+                }
+            }
+            return WorkerWorkdayCheckList(
+                worker = worker,
+                periods = periods,
+                items = items
+            )
+        }
+
+        fun parseWorkdayConfirmResult(json: JSONObject): WorkerWorkdayConfirmResult {
+            val root = if (json.optJSONObject("data") != null && !json.has("confirmation")) {
+                json.optJSONObject("data") ?: json
+            } else {
+                json
+            }
+            val conf = root.optJSONObject("confirmation")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu kết quả xác nhận công.")
+            return WorkerWorkdayConfirmResult(
+                confirmationId = conf.optString("confirmation_id", "").trim(),
+                rowId = conf.optString("row_id", "").trim(),
+                periodId = conf.optString("period_id", "").trim(),
+                projectId = conf.optString("project_id", "").trim(),
+                confirmationState = conf.optString("confirmation_state", "CONFIRMED_BY_WORKER").trim().uppercase(Locale.ROOT),
+                confirmedAt = conf.optString("confirmed_at", "").trim(),
+                workerNote = conf.optNullableStr("worker_note"),
+                alreadyConfirmed = root.optBoolean("already_confirmed", false)
+            )
+        }
+
+        fun parseWorkdayDisputeResult(json: JSONObject): WorkerDisputeSubmitResult {
+            val dataObj = json.optJSONObject("data") ?: json
+            val disputeObj = dataObj.optJSONObject("dispute") ?: dataObj
+            return WorkerDisputeSubmitResult(
+                requestId = disputeObj.optString("request_id", "").trim(),
+                requestCode = disputeObj.optString("request_code", "").trim(),
+                status = disputeObj.optString("status", "OPEN").trim().uppercase(Locale.ROOT),
+                projectId = disputeObj.optNullableStr("project_id"),
+                periodId = disputeObj.optNullableStr("period_id")
+            )
+        }
+
+        fun parsePayslipList(json: JSONObject): WorkerPayslipList {
+            val root = if (json.optJSONObject("data") != null && !json.has("items")) {
+                json.optJSONObject("data") ?: json
+            } else {
+                json
+            }
+            val worker = parsePayrollIdentity(root.optJSONObject("worker"))
+            val periods = parsePayrollPeriods(root.optJSONArray("periods"))
+            val itemsArr = root.optJSONArray("items") ?: JSONArray()
+            val items = buildList {
+                for (i in 0 until itemsArr.length()) {
+                    val it = itemsArr.optJSONObject(i) ?: continue
+                    val rowId = it.optString("payslip_row_id", "").trim()
+                    if (rowId.isEmpty()) continue
+                    add(
+                        WorkerPayslipItem(
+                            payslipRowId = rowId,
+                            payslipBatchId = it.optString("payslip_batch_id", "").trim(),
+                            periodId = it.optString("period_id", "").trim(),
+                            periodCode = it.optString("period_code", "").trim(),
+                            periodLabel = it.optString("period_label", "").trim().ifEmpty { it.optString("period_code", "").trim() },
+                            projectId = it.optString("project_id", "").trim(),
+                            projectName = it.optString("project_name", "").trim(),
+                            entryId = it.optString("entry_id", "").trim(),
+                            employeeCode = it.optString("employee_code", "").trim(),
+                            totalWorkdays = it.optNullableDouble("total_workdays"),
+                            baseSalaryVnd = it.optAmountString("base_salary_vnd"),
+                            overtimeSalaryVnd = it.optAmountString("overtime_salary_vnd"),
+                            allowanceBonusVnd = it.optAmountString("allowance_bonus_vnd"),
+                            grossIncomeVnd = it.optAmountString("gross_income_vnd"),
+                            advanceDeductionVnd = it.optAmountString("advance_deduction_vnd"),
+                            systemAdvanceDeductionVnd = it.optAmountString("system_advance_deduction_vnd"),
+                            otherDeductionVnd = it.optAmountString("other_deduction_vnd"),
+                            netPayVnd = it.optAmountString("net_pay_vnd"),
+                            paymentStatus = it.optString("payment_status", "UNPAID").trim().uppercase(Locale.ROOT),
+                            publishedAt = it.optNullableStr("published_at"),
+                            paidAt = it.optNullableStr("paid_at"),
+                            confirmationState = it.optNullableStr("confirmation_state")?.uppercase(Locale.ROOT),
+                            confirmedAt = it.optNullableStr("confirmed_at"),
+                            workerNote = it.optNullableStr("worker_note"),
+                            disputeRequestId = it.optNullableStr("dispute_request_id"),
+                            disputeRequestCode = it.optNullableStr("dispute_request_code"),
+                            disputeStatus = it.optNullableStr("dispute_status")?.uppercase(Locale.ROOT),
+                            canConfirm = it.optBoolean("can_confirm", false),
+                            canDispute = it.optBoolean("can_dispute", false)
+                        )
+                    )
+                }
+            }
+            return WorkerPayslipList(
+                worker = worker,
+                periods = periods,
+                items = items
+            )
+        }
+
+        fun parsePayslipConfirmResult(json: JSONObject): WorkerPayslipConfirmResult {
+            val root = if (json.optJSONObject("data") != null && !json.has("confirmation")) {
+                json.optJSONObject("data") ?: json
+            } else {
+                json
+            }
+            val conf = root.optJSONObject("confirmation")
+                ?: throw PortalApiException(200, "CONTRACT_INVALID", message = "Thiếu kết quả xác nhận phiếu lương.")
+            val disputeObj = root.optJSONObject("dispute")
+            val dispute = disputeObj?.let { d ->
+                WorkerDisputeSubmitResult(
+                    requestId = d.optString("request_id", "").trim(),
+                    requestCode = d.optString("request_code", "").trim(),
+                    status = d.optString("status", "OPEN").trim().uppercase(Locale.ROOT),
+                    projectId = d.optNullableStr("project_id"),
+                    periodId = d.optNullableStr("period_id")
+                )
+            }
+            return WorkerPayslipConfirmResult(
+                confirmationId = conf.optString("confirmation_id", "").trim(),
+                payslipRowId = conf.optString("payslip_row_id", "").trim(),
+                periodId = conf.optString("period_id", "").trim(),
+                projectId = conf.optString("project_id", "").trim(),
+                confirmationState = conf.optString("confirmation_state", "CONFIRMED_BY_WORKER").trim().uppercase(Locale.ROOT),
+                confirmedAt = conf.optString("confirmed_at", "").trim(),
+                disputeRequestId = conf.optNullableStr("dispute_request_id"),
+                workerNote = conf.optNullableStr("worker_note"),
+                alreadyConfirmed = root.optBoolean("already_confirmed", false),
+                dispute = dispute
+            )
+        }
 
         private fun normalizeSalaryAdvanceMonthParam(month: String?): String? {
             val clean = month?.trim().orEmpty()
@@ -1634,6 +2164,15 @@ class WorkerPortalService(
 private fun JSONObject.optNullableStr(key: String): String? {
     if (!has(key) || isNull(key)) return null
     return optString(key, "").trim().ifEmpty { null }
+}
+
+private fun JSONObject.optNullableDouble(key: String): Double? {
+    if (!has(key) || isNull(key)) return null
+    return when (val raw = opt(key)) {
+        is Number -> raw.toDouble().takeIf { it.isFinite() }
+        is String -> raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+        else -> null
+    }
 }
 
 private fun JSONObject?.optAmountString(key: String): String {

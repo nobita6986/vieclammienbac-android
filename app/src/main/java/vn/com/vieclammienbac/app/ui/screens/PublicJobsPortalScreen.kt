@@ -122,6 +122,8 @@ import vn.com.vieclammienbac.app.data.PublicJobsPortalService
 import vn.com.vieclammienbac.app.data.PublicJobsQuery
 import vn.com.vieclammienbac.app.data.QuickApplySubmitResult
 import vn.com.vieclammienbac.app.data.WorkerPortalService
+import vn.com.vieclammienbac.app.ui.components.PortalLegalLinksCard
+import vn.com.vieclammienbac.app.ui.components.QuickApplyPassiveConsentNotice
 import vn.com.vieclammienbac.app.ui.components.VlmbCompactFilterChip
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbFilterChipItem
@@ -153,9 +155,11 @@ fun PublicJobsPortalContent(
     initialDetailSlug: String? = null,
     onConsumeInitialDetailSlug: () -> Unit = {},
     referralCodeFromLink: String? = null,
+    campaignIdFromLink: String? = null,
     workerReferralCode: String? = null,
     shareBaseUrl: String = service.origin,
     onWorkerReferralCodeLoaded: (String, String) -> Unit = { _, _ -> },
+    onProvinceFilterChanged: ((String?) -> Unit)? = null,
     onSessionExpired: () -> Unit = {}
 ) {
     val canApply = actor?.isPartner != true
@@ -228,8 +232,12 @@ fun PublicJobsPortalContent(
 
     val onClearAllFilters: () -> Unit = {
         VlmbHaptics.tick(haptic)
+        val prevProvince = query.provinceCode
         searchInput = ""
         query = PublicJobsQuery(sort = query.sort, pageSize = query.pageSize)
+        if (prevProvince != null) {
+            onProvinceFilterChanged?.invoke(null)
+        }
     }
 
     Column(
@@ -415,8 +423,12 @@ fun PublicJobsPortalContent(
             currentQuery = query,
             facets = currentResult?.facets,
             onApply = { updatedQuery ->
+                val provinceChanged = updatedQuery.provinceCode != query.provinceCode
                 query = updatedQuery.copy(page = 1)
                 filterDialogOpen = false
+                if (provinceChanged) {
+                    onProvinceFilterChanged?.invoke(updatedQuery.provinceCode)
+                }
             },
             onDismiss = { filterDialogOpen = false }
         )
@@ -454,6 +466,7 @@ fun PublicJobsPortalContent(
             service = service,
             workerActor = actor?.takeIf { it.isWorker },
             refCode = referralCodeFromLink,
+            campaignId = campaignIdFromLink,
             onSessionExpired = {
                 quickApplyTarget = null
                 onSessionExpired()
@@ -2167,6 +2180,7 @@ private fun QuickApplyDialog(
     service: PublicJobsPortalService,
     workerActor: PortalActor? = null,
     refCode: String? = null,
+    campaignId: String? = null,
     onSessionExpired: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -2237,7 +2251,8 @@ private fun QuickApplyDialog(
                         slug = target.slug,
                         supplementalPhone = supplemental,
                         idempotencyKey = keyForRequest,
-                        refCode = refCode
+                        refCode = refCode,
+                        campaignId = campaignId
                     )
                     submitResult = result
                     lastCompletedFingerprint = currentFingerprint
@@ -2292,7 +2307,8 @@ private fun QuickApplyDialog(
                     applicantName = normalizedName,
                     applicantPhone = normalizedPhone,
                     idempotencyKey = keyForRequest,
-                    refCode = refCode
+                    refCode = refCode,
+                    campaignId = campaignId
                 )
                 submitResult = result
                 lastCompletedFingerprint = currentFingerprint
@@ -2316,6 +2332,9 @@ private fun QuickApplyDialog(
         dialogTestTag = "quick_apply_dialog",
         dismissible = !submitting,
         constrainHeight = false,
+        footerSubtext = {
+            QuickApplyPassiveConsentNotice(portalBaseUrl = service.origin)
+        },
         footer = {
             OutlinedButton(
                 onClick = onDismiss,
@@ -2560,7 +2579,8 @@ private fun QuickApplyDialog(
 fun PublicIntroScreen(
     modifier: Modifier = Modifier,
     selectedThemeId: String = DEFAULT_VLMB_THEME_ID,
-    onSelectTheme: ((String) -> Unit)? = null
+    onSelectTheme: ((String) -> Unit)? = null,
+    websiteUrl: String = HrpCompanyProfileData.profile.website
 ) {
     Column(
         modifier = modifier
@@ -2573,6 +2593,10 @@ fun PublicIntroScreen(
     ) {
         CompanyBrandHeaderCard()
         CompanyAboutSectionsContent()
+        PortalLegalLinksCard(
+            portalBaseUrl = websiteUrl,
+            sectionTestTag = "public_intro_legal_section"
+        )
         if (onSelectTheme != null) {
             Column(
                 modifier = Modifier
@@ -2611,6 +2635,10 @@ fun PublicContactScreen(
     ) {
         CompanyBrandHeaderCard()
         CompanyContactChannelsCard(websiteUrl = websiteUrl)
+        PortalLegalLinksCard(
+            portalBaseUrl = websiteUrl,
+            sectionTestTag = "public_contact_legal_section"
+        )
     }
 }
 

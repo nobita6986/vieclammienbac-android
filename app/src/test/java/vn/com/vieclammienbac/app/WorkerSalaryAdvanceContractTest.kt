@@ -469,7 +469,13 @@ class WorkerSalaryAdvanceContractTest {
         )
 
         val workerDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", worker)
-        assertEquals(DeepLinkDecision.OpenTab(PortalAppTab.WORKER_PAYROLL), workerDecision)
+        assertEquals(
+            DeepLinkDecision.OpenTab(
+                tab = PortalAppTab.WORKER_PAYROLL,
+                payrollSubTab = vn.com.vieclammienbac.app.data.WorkerPayrollSubTab.SALARY_ADVANCES
+            ),
+            workerDecision
+        )
 
         val guestDecision = PortalRouteGuard.resolveDeepLink("/worker/salary-advances", null)
         assertTrue(guestDecision is DeepLinkDecision.Denied)

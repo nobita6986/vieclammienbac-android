@@ -12,8 +12,11 @@
 1:vn.com.vieclammienbac.app.PortalAuthAndServicesContractTest
 1:vn.com.vieclammienbac.app.WorkerComplaintsAndReferralsContractTest
 1:vn.com.vieclammienbac.app.WorkerSalaryAdvanceContractTest
+1:vn.com.vieclammienbac.app.WorkerPayrollAndPrivacyContractTest
+1:vn.com.vieclammienbac.app.WorkerNotificationsContractTest
 
 # Shard 2: Compose UI Robolectric Guest, Worker, Attendance, CTV & Vendor End-to-End Flows
 2:vn.com.vieclammienbac.app.VlmbAppRobolectricTest
 2:vn.com.vieclammienbac.app.PortalRoleFlowsRobolectricTest
 2:vn.com.vieclammienbac.app.WorkerComplaintsAndReferralsUiRobolectricTest
+2:vn.com.vieclammienbac.app.WorkerPayrollAndPrivacyUiRobolectricTest

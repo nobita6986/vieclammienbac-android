@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PartnerFinanceBalanceFilter
 import vn.com.vieclammienbac.app.data.PartnerFinanceFormatters
 import vn.com.vieclammienbac.app.data.PartnerFinanceMonthlyLegacyRow
@@ -88,6 +89,7 @@ import vn.com.vieclammienbac.app.data.PartnerWorkersPage
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.PublicJobsContract
+import vn.com.vieclammienbac.app.ui.components.PortalLegalLinksCard
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
 import vn.com.vieclammienbac.app.ui.components.VlmbThemeColorDotsRow
@@ -108,6 +110,11 @@ fun PartnerProfileScreen(
     onOpenChangePassword: () -> Unit,
     onSessionExpired: () -> Unit,
     onLogout: () -> Unit,
+    optInPromo: Boolean = true,
+    optInPersonal: Boolean = true,
+    onTogglePromo: (Boolean) -> Unit = {},
+    onTogglePersonal: (Boolean) -> Unit = {},
+    portalBaseUrl: String = HrpCompanyProfileData.profile.website,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -329,6 +336,18 @@ fun PartnerProfileScreen(
             )
             Text("Đang dùng: ${activePalette.name}", style = MaterialTheme.typography.bodySmall, color = SemanticColors.TextSecondary)
         }
+
+        NotificationPreferencesCard(
+            optInPromo = optInPromo,
+            optInPersonal = optInPersonal,
+            onTogglePromo = onTogglePromo,
+            onTogglePersonal = onTogglePersonal
+        )
+
+        PortalLegalLinksCard(
+            portalBaseUrl = portalBaseUrl,
+            sectionTestTag = "partner_profile_legal_section"
+        )
 
         OutlinedButton(
             onClick = onLogout,

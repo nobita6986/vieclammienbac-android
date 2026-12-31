@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.data.HostScopedCookieJar
 import vn.com.vieclammienbac.app.data.PortalHttpClient
 import vn.com.vieclammienbac.app.data.PublicJobsPortalService
+import vn.com.vieclammienbac.app.data.VlmbPushContract
+import vn.com.vieclammienbac.app.data.VlmbPushNotificationManager
 import vn.com.vieclammienbac.app.data.VlmbThemePreferences
 import vn.com.vieclammienbac.app.ui.screens.VlmbAppShell
 import vn.com.vieclammienbac.app.ui.theme.DEFAULT_VLMB_THEME_ID
@@ -27,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        VlmbPushNotificationManager.ensureNotificationChannels(applicationContext)
         pendingDeepLinkPath.value = extractDeepLinkPath(intent)
         setContent {
             val appContext = applicationContext
@@ -75,7 +78,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractDeepLinkPath(intent: Intent?): String? =
-        extractPortalDeepLinkPath(intent?.data)
+        extractPortalDeepLinkFromIntent(intent)
+}
+
+internal fun extractPortalDeepLinkFromIntent(intent: Intent?): String? {
+    if (intent == null) return null
+    val extraPath = intent.getStringExtra(VlmbPushContract.EXTRA_DEEP_LINK_PATH)?.trim()
+    val extraCampaign = intent.getStringExtra(VlmbPushContract.EXTRA_CAMPAIGN_ID)?.trim()
+    if (!extraPath.isNullOrBlank()) {
+        return VlmbPushContract.buildDeepLinkWithCampaign(extraPath, extraCampaign)
+    }
+    return extractPortalDeepLinkPath(intent.data)
 }
 
 internal fun extractPortalDeepLinkPath(data: Uri?): String? {

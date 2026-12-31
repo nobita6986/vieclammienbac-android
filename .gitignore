@@ -21,3 +21,7 @@ debug.keystore
 .aistudio/
 .codegraph/
 releases/
+uat-builds/
+*.apk
+app/google-services.json
+google-services.json

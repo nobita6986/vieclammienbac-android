@@ -84,11 +84,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import vn.com.vieclammienbac.app.R
+import vn.com.vieclammienbac.app.data.HrpCompanyProfileData
 import vn.com.vieclammienbac.app.data.PortalActor
 import vn.com.vieclammienbac.app.data.PortalApiException
 import vn.com.vieclammienbac.app.data.PortalAppTab
 import vn.com.vieclammienbac.app.data.PortalAuthContract
 import vn.com.vieclammienbac.app.data.PortalAuthService
+import vn.com.vieclammienbac.app.ui.components.PortalLegalLinksCard
 import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
@@ -105,6 +107,7 @@ enum class PortalLoginMode(val label: String) {
 fun PortalLoginScreen(
     authService: PortalAuthService,
     sessionExpiredNotice: String? = null,
+    portalBaseUrl: String = HrpCompanyProfileData.profile.website,
     onLoginSuccess: (PortalActor) -> Unit,
     onBrowseJobs: () -> Unit,
     modifier: Modifier = Modifier
@@ -130,9 +133,9 @@ fun PortalLoginScreen(
         serverError = null
 
         if (loginMode == PortalLoginMode.WORKER) {
-            val cccd = PortalAuthContract.normalizeWorkerCccd(identifier)
-            if (cccd == null) {
-                identifierError = "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+            val workerIdentifier = PortalAuthContract.normalizeWorkerIdentifier(identifier)
+            if (workerIdentifier == null) {
+                identifierError = PortalAuthContract.WORKER_IDENTIFIER_ERROR_MESSAGE
                 return@submit
             }
             if (password.isEmpty()) {
@@ -142,7 +145,7 @@ fun PortalLoginScreen(
             busy = true
             scope.launch {
                 try {
-                    val actor = authService.loginWorker(cccd, password)
+                    val actor = authService.loginWorker(workerIdentifier, password)
                     onLoginSuccess(actor)
                 } catch (e: CancellationException) {
                     throw e
@@ -225,7 +228,7 @@ fun PortalLoginScreen(
                         color = SemanticColors.TextPrimary
                     )
                     Text(
-                        text = "Dành cho Người lao động (CCCD) và Đối tác Vendor / CTV",
+                        text = "Dành cho Người lao động (CCCD / mã NLĐ / username) và Đối tác Vendor / CTV",
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.TextSecondary
                     )
@@ -271,17 +274,14 @@ fun PortalLoginScreen(
             OutlinedTextField(
                 value = identifier,
                 onValueChange = { updated ->
-                    identifier = if (loginMode == PortalLoginMode.WORKER) {
-                        updated.filter { it.isDigit() || it in ".- " }.take(16)
-                    } else {
-                        updated
-                    }
+                    identifier = updated
                     identifierError = null
+                    serverError = null
                 },
                 label = {
                     Text(
                         if (loginMode == PortalLoginMode.WORKER) {
-                            "Số CCCD (12 chữ số)"
+                            "CCCD, mã NLĐ hoặc username"
                         } else {
                             "Mã Vendor / CTV"
                         }
@@ -290,7 +290,7 @@ fun PortalLoginScreen(
                 placeholder = {
                     Text(
                         if (loginMode == PortalLoginMode.WORKER) {
-                            "VD: 036198001234"
+                            "VD: 036198001234, hrp-2026-005362 hoặc an.nguyen"
                         } else {
                             "VD: dhr.vd hoặc ctv_01"
                         }
@@ -309,7 +309,7 @@ fun PortalLoginScreen(
                 enabled = !busy,
                 shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
                 keyboardOptions = KeyboardOptions(
-                    keyboardType = if (loginMode == PortalLoginMode.WORKER) KeyboardType.Number else KeyboardType.Ascii,
+                    keyboardType = KeyboardType.Ascii,
                     imeAction = ImeAction.Next
                 ),
                 modifier = Modifier
@@ -409,6 +409,11 @@ fun PortalLoginScreen(
                 )
             }
         }
+
+        PortalLegalLinksCard(
+            portalBaseUrl = portalBaseUrl,
+            sectionTestTag = "login_legal_section"
+        )
     }
 }
 
