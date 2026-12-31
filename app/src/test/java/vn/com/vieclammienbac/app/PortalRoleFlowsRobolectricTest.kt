@@ -3184,4 +3184,84 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("attendance_permission_recovery_card").assertDoesNotExist()
         composeTestRule.onNodeWithText("✓ Đã lấy được vị trí hiện tại", useUnmergedTree = true).assertIsDisplayed()
     }
+
+    @Test
+    fun workerLoginScreen_acceptsWorkerCodeAndCustomUid_andRejectsSpacesOrDiacritics() {
+        val capturedEmails = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/api/auth/login") {
+                    val body = org.json.JSONObject(request.body.readUtf8())
+                    capturedEmails.add(body.optString("email"))
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/json")
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "actor": {
+                                "app_user_id": "33333333-3333-4333-8333-333333333333",
+                                "display_name": "Nguyễn Văn An",
+                                "worker_account": {
+                                  "cccd_masked": "********0123",
+                                  "cccd_last4": "0123",
+                                  "account_state": "ACTIVE",
+                                  "must_change_password": false,
+                                  "verified_episode_count": 1
+                                }
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        serversToClose.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+        val authService = vn.com.vieclammienbac.app.data.PortalAuthService(client)
+        val loggedInActors = mutableListOf<vn.com.vieclammienbac.app.data.PortalActor>()
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                vn.com.vieclammienbac.app.ui.screens.PortalLoginScreen(
+                    authService = authService,
+                    onLoginSuccess = { loggedInActors.add(it) },
+                    onBrowseJobs = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Updated Worker label is displayed
+        composeTestRule.onNodeWithText("CCCD, mã NLĐ hoặc username", useUnmergedTree = true).assertIsDisplayed()
+
+        // 1. Rejects spaces and Vietnamese diacritics cleanly
+        composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("nguyễn văn an")
+        composeTestRule.onNodeWithTag("login_password_input").performTextReplacement("hrp12345")
+        composeTestRule.onNodeWithTag("login_submit_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText(
+            vn.com.vieclammienbac.app.data.PortalAuthContract.WORKER_IDENTIFIER_ERROR_MESSAGE,
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        assertTrue(capturedEmails.isEmpty())
+
+        // 2. Accepts Mã NLĐ with uppercase letters & dashes -> submits lowercase
+        composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("HRP-2026-005362")
+        composeTestRule.onNodeWithTag("login_submit_button").performClick()
+        waitUntilOrFail("worker_code_login_success") { loggedInActors.size == 1 }
+        assertEquals("hrp-2026-005362", capturedEmails[0])
+
+        // 3. Accepts custom UID username with dot
+        composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("an.nguyen")
+        composeTestRule.onNodeWithTag("login_submit_button").performClick()
+        waitUntilOrFail("worker_uid_login_success") { loggedInActors.size == 2 }
+        assertEquals("an.nguyen", capturedEmails[1])
+    }
 }

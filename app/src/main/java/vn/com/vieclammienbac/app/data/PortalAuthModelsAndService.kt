@@ -348,11 +348,27 @@ object PortalRouteGuard {
 
 object PortalAuthContract {
     private val CCCD_PATTERN = Regex("^[0-9]{12}$")
+    private val WORKER_UID_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,47}$")
     private val PARTNER_CODE_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
 
+    const val WORKER_IDENTIFIER_ERROR_MESSAGE =
+        "Nhập 12 số CCCD, mã NLĐ (VD: hrp-2026-005362) hoặc username không dấu, không khoảng trắng."
+
     fun normalizeWorkerCccd(raw: String): String? {
-        val cleaned = raw.replace(Regex("[\\s.-]+"), "")
-        return cleaned.takeIf { CCCD_PATTERN.matches(it) }
+        val trimmed = raw.trim()
+        return trimmed.takeIf { CCCD_PATTERN.matches(it) }
+    }
+
+    fun normalizeWorkerIdentifier(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        if (CCCD_PATTERN.matches(trimmed)) {
+            return trimmed
+        }
+        if (WORKER_UID_PATTERN.matches(trimmed)) {
+            return trimmed.lowercase(Locale.ROOT)
+        }
+        return null
     }
 
     fun isValidPartnerCode(raw: String): Boolean {
@@ -422,32 +438,35 @@ class PortalAuthService(
     fun hasStoredSessionCookies(): Boolean =
         httpClient.cookieJar.hasCookiesForBaseUrl(httpClient.normalizedBaseUrl)
 
-    suspend fun loginWorker(rawCccd: String, password: String): PortalActor {
-        val cccd = PortalAuthContract.normalizeWorkerCccd(rawCccd)
+    suspend fun loginWorker(rawIdentifier: String, password: String): PortalActor {
+        val identifier = PortalAuthContract.normalizeWorkerIdentifier(rawIdentifier)
             ?: throw PortalApiException(
                 400,
-                "WORKER_CCCD_INVALID",
-                message = "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu)."
+                "WORKER_IDENTIFIER_INVALID",
+                message = PortalAuthContract.WORKER_IDENTIFIER_ERROR_MESSAGE
             )
         if (password.isEmpty()) {
             throw PortalApiException(400, "AUTH_REQUEST_INVALID", message = "Vui lòng nhập mật khẩu.")
         }
         val payload = JSONObject().apply {
-            put("email", cccd)
+            put("email", identifier)
             put("password", password)
             put("login_mode", "worker")
         }
         val (_, json) = httpClient.postJson("/api/auth/login", payload)
         val actor = PortalAuthContract.parseActorEnvelope(json)
         val worker = actor.workerAccount ?: return actor
-        val resolvedPlain = worker.cccdPlain ?: cccd
-        httpClient.cookieJar.saveWorkerCccdForHost(
-            httpClient.normalizedBaseUrl,
-            actor.appUserId,
-            worker.cccdLast4,
-            resolvedPlain
-        )
-        return actor.copy(workerAccount = worker.copy(cccdPlain = resolvedPlain))
+        val resolvedPlain = worker.cccdPlain ?: PortalAuthContract.normalizeWorkerCccd(identifier)
+        if (!resolvedPlain.isNullOrBlank()) {
+            httpClient.cookieJar.saveWorkerCccdForHost(
+                httpClient.normalizedBaseUrl,
+                actor.appUserId,
+                worker.cccdLast4,
+                resolvedPlain
+            )
+            return actor.copy(workerAccount = worker.copy(cccdPlain = resolvedPlain))
+        }
+        return actor
     }
 
     suspend fun loginPartner(rawPartnerCode: String, password: String): PortalActor {
