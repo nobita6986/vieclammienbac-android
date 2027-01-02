@@ -191,6 +191,9 @@ class PortalAuthAndServicesContractTest {
     fun workerIdentifierValidation_acceptsCccdWorkerCodeAndUid_andRejectsSpacesOrDiacritics() {
         assertEquals("001199000123", PortalAuthContract.normalizeWorkerIdentifier("001199000123"))
         assertEquals("036198001234", PortalAuthContract.normalizeWorkerIdentifier("  036198001234  "))
+        assertEquals("0912345678", PortalAuthContract.normalizeWorkerIdentifier("0912345678"))
+        assertEquals("0912345678", PortalAuthContract.normalizeWorkerIdentifier("  +84912345678 "))
+        assertEquals("nld-2026-005362", PortalAuthContract.normalizeWorkerIdentifier("NLD-2026-005362"))
         assertEquals("hrp-2026-005362", PortalAuthContract.normalizeWorkerIdentifier("HRP-2026-005362"))
         assertEquals("hrp-2026-005362", PortalAuthContract.normalizeWorkerIdentifier("  HRP-2026-005362 "))
         assertEquals("an.nguyen", PortalAuthContract.normalizeWorkerIdentifier("an.nguyen"))
@@ -2092,5 +2095,183 @@ class PortalAuthAndServicesContractTest {
         assertNull(normalizeTelUri("0912XXX678"))
         assertNull(normalizeTelUri("٠٩١٢٣٤٥٦٧٨"))
         assertEquals("tel:+84912345678", normalizeTelUri("tel: +84 912 345 678"))
+    }
+
+    @Test
+    fun workerRegister_withAndWithoutCccd_omitsBlankCccdAndDecodesNullableFields() = runBlocking {
+        val server = MockWebServer()
+        val registerNoCccdJson = """
+            {
+              "ok": true,
+              "worker_account_id": "wa-reg-1",
+              "worker_code": "NLD-2027-000101",
+              "login_username": "minh.nguyen",
+              "registration_phone": "0912345678",
+              "referral_code": "GT-ABCD1234",
+              "account_origin": "SELF_REGISTERED",
+              "cccd_masked": null,
+              "cccd_last4": null,
+              "actor": {
+                "app_user_id": "u-reg-1",
+                "display_name": "Nguyễn Minh",
+                "worker_account": {
+                  "cccd_masked": null,
+                  "cccd_last4": null,
+                  "account_state": "ACTIVE",
+                  "must_change_password": false,
+                  "verified_episode_count": 0
+                }
+              }
+            }
+        """.trimIndent()
+        val registerWithCccdJson = """
+            {
+              "ok": true,
+              "worker_account_id": "wa-reg-2",
+              "worker_code": "NLD-2027-000102",
+              "login_username": "lan.tran",
+              "registration_phone": "0987654321",
+              "referral_code": "GT-EFGH5678",
+              "account_origin": "SELF_REGISTERED",
+              "cccd_masked": "********2345",
+              "cccd_last4": "2345",
+              "actor": {
+                "app_user_id": "u-reg-2",
+                "display_name": "Trần Lan",
+                "worker_account": {
+                  "cccd_masked": "********2345",
+                  "cccd_last4": "2345",
+                  "account_state": "ACTIVE",
+                  "must_change_password": false,
+                  "verified_episode_count": 0
+                }
+              }
+            }
+        """.trimIndent()
+        val profileNoCccdJson = """
+            {
+              "ok": true,
+              "profile": {
+                "worker_account_id": "wa-reg-1",
+                "app_user_id": "u-reg-1",
+                "display_name": "Nguyễn Minh",
+                "cccd_masked": null,
+                "cccd_last4": null,
+                "login_username": "minh.nguyen",
+                "registration_phone": "0912345678",
+                "account_origin": "SELF_REGISTERED",
+                "referral_code": "GT-ABCD1234",
+                "account_state": "ACTIVE",
+                "must_change_password": false,
+                "verified_episode_count": 0,
+                "version": 1
+              }
+            }
+        """.trimIndent()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .addHeader("Set-Cookie", "vlmb_sid=reg1; Path=/; HttpOnly")
+                .setBody(registerNoCccdJson)
+        )
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(201)
+                .addHeader("Set-Cookie", "vlmb_sid=reg2; Path=/; HttpOnly")
+                .setBody(registerWithCccdJson)
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody(profileNoCccdJson))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(registerNoCccdJson))
+        server.start()
+        servers.add(server)
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher()))
+        val authService = PortalAuthService(client)
+        val workerService = WorkerPortalService(client)
+
+        // 1. Register WITHOUT CCCD -> omits cccd key, nullable cccdMasked/cccdLast4 decoded cleanly as null
+        val actor1 = authService.registerWorker(
+            displayName = "Nguyễn Minh",
+            phone = "0912 345 678",
+            username = "Minh.Nguyen",
+            password = "Password123",
+            cccd = "   "
+        )
+        assertTrue(actor1.isWorker)
+        assertNull(actor1.workerAccount?.cccdMasked)
+        assertNull(actor1.workerAccount?.cccdLast4)
+        assertNull(actor1.workerAccount?.cccdDisplay)
+        assertEquals("minh.nguyen", actor1.workerAccount?.loginUsername)
+        assertEquals("0912345678", actor1.workerAccount?.registrationPhone)
+        assertEquals("SELF_REGISTERED", actor1.workerAccount?.accountOrigin)
+        assertEquals("GT-ABCD1234", actor1.workerAccount?.referralCode)
+        val req1 = server.takeRequest()
+        assertEquals("/api/public/worker-register", req1.path)
+        val body1 = JSONObject(req1.body.readUtf8())
+        assertFalse("cccd must be omitted when blank", body1.has("cccd"))
+        assertEquals("0912345678", body1.getString("phone"))
+        assertEquals("minh.nguyen", body1.getString("username"))
+
+        // 2. Register WITH CCCD -> sends cccd and caches plain CCCD
+        val actor2 = authService.registerWorker(
+            displayName = "Trần Lan",
+            phone = "0987654321",
+            username = "lan.tran",
+            password = "Password123",
+            cccd = "001200012345"
+        )
+        assertEquals("********2345", actor2.workerAccount?.cccdMasked)
+        assertEquals("2345", actor2.workerAccount?.cccdLast4)
+        assertEquals("001200012345", actor2.workerAccount?.cccdPlain)
+        assertEquals("GT-EFGH5678", actor2.workerAccount?.referralCode)
+        val req2 = server.takeRequest()
+        val body2 = JSONObject(req2.body.readUtf8())
+        assertEquals("001200012345", body2.getString("cccd"))
+
+        // 3. Profile endpoint decodes nullable cccd_masked/cccd_last4 cleanly
+        val profile = workerService.fetchProfile()
+        server.takeRequest()
+        assertNull(profile.cccdMasked)
+        assertNull(profile.cccdLast4)
+        assertEquals("minh.nguyen", profile.loginUsername)
+        assertEquals("0912345678", profile.registrationPhone)
+        assertEquals("SELF_REGISTERED", profile.accountOrigin)
+
+        // 4. 10-digit phone login works with nullable cccd envelope
+        val phoneActor = authService.loginWorker("0912345678", "Password123")
+        assertTrue(phoneActor.isWorker)
+        assertNull(phoneActor.workerAccount?.cccdMasked)
+        val phoneLoginReq = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals("0912345678", phoneLoginReq.getString("email"))
+        assertEquals("worker", phoneLoginReq.getString("login_mode"))
+    }
+
+    @Test
+    fun workerRegister_errorMapping_mapsContractCodesToVietnamese() {
+        val cases = listOf(
+            Triple(409, "WORKER_PHONE_TAKEN", "đã được đăng ký"),
+            Triple(409, "WORKER_USERNAME_TAKEN", "đã được sử dụng"),
+            Triple(409, "WORKER_CCCD_TAKEN", "đã tồn tại"),
+            Triple(400, "WORKER_DISPLAY_NAME_INVALID", "Họ và tên"),
+            Triple(400, "WORKER_PHONE_INVALID", "Số điện thoại"),
+            Triple(400, "WORKER_USERNAME_INVALID", "Username"),
+            Triple(400, "WORKER_PASSWORD_WEAK", "8 ký tự"),
+            Triple(400, "WORKER_CCCD_INVALID", "12 chữ số"),
+            Triple(429, "RATE_LIMITED", "quá nhanh"),
+            Triple(503, "REGISTRATION_UNAVAILABLE", "bảo trì")
+        )
+        cases.forEach { (status, code, snippet) ->
+            val ex = PortalHttpClient.mapPortalHttpError(status, """{"ok":false,"code":"$code"}""")
+            assertEquals(code, ex.backendCode)
+            assertTrue("Expected '$snippet' in '${ex.message}' for $code", ex.message.contains(snippet))
+            assertFalse("Raw code '$code' must not leak", ex.message.contains(code))
+        }
+        val rateLimitedWithRetry = PortalHttpClient.mapPortalHttpError(
+            429,
+            """{"ok":false,"code":"RATE_LIMITED"}""",
+            retryAfterHeader = "45"
+        )
+        assertTrue(rateLimitedWithRetry.message.contains("45 giây"))
     }
 }

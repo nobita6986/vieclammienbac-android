@@ -134,6 +134,7 @@ fun WorkerReferralsScreen(
     showBackButton: Boolean = true,
     onBackToProfile: () -> Unit = {},
     onReferralInfoLoaded: (String, String) -> Unit = { _, _ -> },
+    initialReferralCode: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -142,7 +143,7 @@ fun WorkerReferralsScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    var referralCode by remember { mutableStateOf("") }
+    var referralCode by remember { mutableStateOf(initialReferralCode.orEmpty().trim()) }
     var shareBaseUrl by remember { mutableStateOf(HrpCompanyProfileData.profile.website) }
     var counts by remember { mutableStateOf(WorkerReferralCounts(0, 0, 0, 0, 0)) }
     var items by remember { mutableStateOf<List<WorkerReferralItem>>(emptyList()) }
@@ -170,6 +171,13 @@ fun WorkerReferralsScreen(
     var lastFormFingerprint by rememberSaveable { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = showBackButton, onBack = onBackToProfile)
+
+    LaunchedEffect(initialReferralCode) {
+        val candidate = initialReferralCode?.trim().orEmpty()
+        if (referralCode.isBlank() && candidate.isNotEmpty()) {
+            referralCode = candidate
+        }
+    }
 
     LaunchedEffect(workerService, refreshNonce) {
         if (!refreshing) loading = true

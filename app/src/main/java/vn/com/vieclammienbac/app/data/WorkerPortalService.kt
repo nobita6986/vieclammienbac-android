@@ -13,8 +13,8 @@ data class WorkerPortalProfile(
     val workerAccountId: String,
     val appUserId: String,
     val displayName: String,
-    val cccdMasked: String,
-    val cccdLast4: String,
+    val cccdMasked: String? = null,
+    val cccdLast4: String? = null,
     val accountState: String,
     val activatedAt: String?,
     val mustChangePassword: Boolean,
@@ -24,7 +24,10 @@ data class WorkerPortalProfile(
     val cccdPlain: String? = null,
     val workerId: String? = null,
     val workerCode: String? = null,
-    val referralCode: String? = null
+    val referralCode: String? = null,
+    val loginUsername: String? = null,
+    val accountOrigin: String? = null,
+    val registrationPhone: String? = null
 )
 
 data class WorkerEpisodeSummary(
@@ -664,8 +667,8 @@ class WorkerPortalService(
             workerAccountId = p.optString("worker_account_id", ""),
             appUserId = p.optString("app_user_id", ""),
             displayName = p.optString("display_name", "").trim(),
-            cccdMasked = p.optString("cccd_masked", "************"),
-            cccdLast4 = p.optString("cccd_last4", ""),
+            cccdMasked = p.optNullableStr("cccd_masked"),
+            cccdLast4 = p.optNullableStr("cccd_last4"),
             accountState = p.optString("account_state", "ACTIVE"),
             activatedAt = p.optNullableStr("activated_at"),
             mustChangePassword = p.optBoolean("must_change_password", false),
@@ -675,7 +678,10 @@ class WorkerPortalService(
             cccdPlain = p.optNullableStr("cccd"),
             workerId = p.optNullableStr("worker_id"),
             workerCode = p.optNullableStr("worker_code"),
-            referralCode = p.optNullableStr("referral_code")
+            referralCode = p.optNullableStr("referral_code"),
+            loginUsername = p.optNullableStr("login_username"),
+            accountOrigin = p.optNullableStr("account_origin"),
+            registrationPhone = p.optNullableStr("registration_phone")
         )
     }
 

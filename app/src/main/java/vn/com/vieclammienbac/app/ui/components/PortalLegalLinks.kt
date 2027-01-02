@@ -121,6 +121,51 @@ fun QuickApplyPassiveConsentNotice(
 }
 
 /**
+ * Passive consent notice below the Worker Self-Registration submit CTA (no checkbox).
+ */
+@Composable
+fun WorkerRegisterPassiveConsentNotice(
+    portalBaseUrl: String,
+    modifier: Modifier = Modifier,
+    onOpenPrivacyPolicy: ((String) -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val privacyUrl = PortalLegalUrls.privacyPolicyUrl(portalBaseUrl)
+    val linkColor = MaterialTheme.colorScheme.primary
+    val annotated = buildAnnotatedString {
+        append("Bằng việc bấm Đăng ký, bạn đồng ý với ")
+        withStyle(
+            SpanStyle(
+                color = linkColor,
+                fontWeight = FontWeight.SemiBold,
+                textDecoration = TextDecoration.Underline
+            )
+        ) {
+            append("Chính sách bảo mật")
+        }
+        append(".")
+    }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.labelSmall,
+        color = SemanticColors.TextSecondary,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(VlmbDesignTokens.RadiusXS))
+            .clickable {
+                if (onOpenPrivacyPolicy != null) {
+                    onOpenPrivacyPolicy(privacyUrl)
+                } else {
+                    openPortalWebUrl(context, privacyUrl)
+                }
+            }
+            .padding(vertical = 4.dp)
+            .testTag("worker_register_privacy_notice")
+    )
+}
+
+/**
  * Legal & Privacy section required on Profile/Account and Login screens (Worker, Partner, Guest).
  */
 @Composable

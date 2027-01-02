@@ -696,6 +696,16 @@ fun VlmbAppShell(
                                     activeTab = PortalRouteGuard.defaultLandingTab(loggedActor)
                                 }
                             },
+                            onRegisterSuccess = { registeredActor ->
+                                currentActor = registeredActor
+                                sessionEpoch++
+                                pushSyncTrigger++
+                                sessionExpiredNotice = null
+                                pendingPostLoginDeepLink = null
+                                statusBannerError = null
+                                referralsOpenedFromProfile = false
+                                activeTab = PortalAppTab.WORKER_REFERRALS
+                            },
                             onBrowseJobs = {
                                 statusBannerError = null
                                 activeTab = PortalAppTab.JOBS
@@ -864,7 +874,8 @@ fun VlmbAppShell(
                                 onReferralInfoLoaded = { code, baseUrl ->
                                     cachedWorkerReferralCode = code
                                     if (baseUrl.isNotBlank()) cachedShareBaseUrl = baseUrl
-                                }
+                                },
+                                initialReferralCode = cachedWorkerReferralCode ?: actorSnapshot.workerAccount?.referralCode
                             )
                         }
                         PortalAppTab.PARTNER_RECRUITMENT -> if (actorSnapshot?.isVendor == true) {
