@@ -2430,7 +2430,7 @@ private fun QuickApplyDialog(
                     fontWeight = FontWeight.Bold,
                     color = SemanticColors.TextPrimary
                 )
-                workerActor.workerAccount?.cccdDisplay?.let { cccdText ->
+                workerActor.workerAccount?.cccdDisplay?.takeIf { it.isNotBlank() }?.let { cccdText ->
                     Text(
                         text = "CCCD: $cccdText",
                         style = MaterialTheme.typography.bodySmall.tabularNums(),

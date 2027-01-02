@@ -181,10 +181,19 @@ fun WorkerProfileScreen(
             p?.workerCode?.takeIf { it.isNotBlank() }?.let { code ->
                 WorkerProfileInfoRow("Mã NLĐ", code)
             }
-            WorkerProfileInfoRow(
-                "CCCD",
-                p?.cccdPlain ?: actor.workerAccount?.cccdDisplay ?: p?.cccdMasked ?: "************"
-            )
+            (p?.loginUsername?.takeIf { it.isNotBlank() }
+                ?: actor.workerAccount?.loginUsername?.takeIf { it.isNotBlank() })?.let { username ->
+                WorkerProfileInfoRow("Username", username)
+            }
+            (p?.registrationPhone?.takeIf { it.isNotBlank() }
+                ?: actor.workerAccount?.registrationPhone?.takeIf { it.isNotBlank() })?.let { regPhone ->
+                WorkerProfileInfoRow("SĐT đăng ký", regPhone)
+            }
+            val cccdValue = p?.cccdPlain?.takeIf { it.isNotBlank() }
+                ?: actor.workerAccount?.cccdDisplay?.takeIf { it.isNotBlank() }
+                ?: p?.cccdMasked?.takeIf { it.isNotBlank() }
+                ?: "Chưa cập nhật"
+            WorkerProfileInfoRow("CCCD", cccdValue)
             WorkerProfileInfoRow(
                 "Trạng thái",
                 formatWorkerAccountStateVi(p?.accountState ?: actor.workerAccount?.accountState)

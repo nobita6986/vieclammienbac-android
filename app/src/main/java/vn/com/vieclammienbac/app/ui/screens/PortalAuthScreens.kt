@@ -1,5 +1,6 @@
 package vn.com.vieclammienbac.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Work
@@ -95,6 +97,7 @@ import vn.com.vieclammienbac.app.ui.components.VlmbDesignTokens
 import vn.com.vieclammienbac.app.ui.components.VlmbHaptics
 import vn.com.vieclammienbac.app.ui.components.VlmbSafeDialogShell
 import vn.com.vieclammienbac.app.ui.components.VlmbStatusBadge
+import vn.com.vieclammienbac.app.ui.components.WorkerRegisterPassiveConsentNotice
 import vn.com.vieclammienbac.app.ui.components.vlmbCardSurface
 import vn.com.vieclammienbac.app.ui.theme.SemanticColors
 
@@ -109,6 +112,7 @@ fun PortalLoginScreen(
     sessionExpiredNotice: String? = null,
     portalBaseUrl: String = HrpCompanyProfileData.profile.website,
     onLoginSuccess: (PortalActor) -> Unit,
+    onRegisterSuccess: (PortalActor) -> Unit = onLoginSuccess,
     onBrowseJobs: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -117,6 +121,7 @@ fun PortalLoginScreen(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    var showRegisterForm by rememberSaveable { mutableStateOf(false) }
     var loginMode by rememberSaveable { mutableStateOf(PortalLoginMode.WORKER) }
     var identifier by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -124,6 +129,21 @@ fun PortalLoginScreen(
     var identifierError by remember { mutableStateOf<String?>(null) }
     var serverError by remember { mutableStateOf(sessionExpiredNotice) }
     var busy by remember { mutableStateOf(false) }
+
+    if (showRegisterForm) {
+        WorkerRegisterScreen(
+            authService = authService,
+            portalBaseUrl = portalBaseUrl,
+            onRegisterSuccess = onRegisterSuccess,
+            onBackToLogin = {
+                showRegisterForm = false
+                serverError = null
+                identifierError = null
+            },
+            modifier = modifier
+        )
+        return
+    }
 
     val submit: () -> Unit = submit@{
         if (busy) return@submit
@@ -228,7 +248,7 @@ fun PortalLoginScreen(
                         color = SemanticColors.TextPrimary
                     )
                     Text(
-                        text = "Dành cho Người lao động (CCCD / mã NLĐ / username) và Đối tác Vendor / CTV",
+                        text = "Dành cho Người lao động (CCCD / SĐT / mã NLĐ / username) và Đối tác Vendor / CTV",
                         style = MaterialTheme.typography.bodySmall,
                         color = SemanticColors.TextSecondary
                     )
@@ -281,7 +301,7 @@ fun PortalLoginScreen(
                 label = {
                     Text(
                         if (loginMode == PortalLoginMode.WORKER) {
-                            "CCCD, mã NLĐ hoặc username"
+                            "CCCD, SĐT, mã NLĐ hoặc username"
                         } else {
                             "Mã Vendor / CTV"
                         }
@@ -290,7 +310,7 @@ fun PortalLoginScreen(
                 placeholder = {
                     Text(
                         if (loginMode == PortalLoginMode.WORKER) {
-                            "VD: 036198001234, hrp-2026-005362 hoặc an.nguyen"
+                            "VD: 036198001234, 0912345678, NLD-... hoặc an.nguyen"
                         } else {
                             "VD: dhr.vd hoặc ctv_01"
                         }
@@ -394,6 +414,29 @@ fun PortalLoginScreen(
                 }
             }
 
+            if (loginMode == PortalLoginMode.WORKER) {
+                TextButton(
+                    onClick = {
+                        if (!busy) {
+                            VlmbHaptics.tick(haptic)
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            showRegisterForm = true
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("login_open_register_button")
+                ) {
+                    Text(
+                        text = "Chưa có tài khoản? Đăng ký ngay",
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
             OutlinedButton(
                 onClick = onBrowseJobs,
                 enabled = !busy,
@@ -414,6 +457,347 @@ fun PortalLoginScreen(
             portalBaseUrl = portalBaseUrl,
             sectionTestTag = "login_legal_section"
         )
+    }
+}
+
+@Composable
+fun WorkerRegisterScreen(
+    authService: PortalAuthService,
+    portalBaseUrl: String = HrpCompanyProfileData.profile.website,
+    onRegisterSuccess: (PortalActor) -> Unit,
+    onBackToLogin: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    var displayName by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var confirmPassword by rememberSaveable { mutableStateOf("") }
+    var cccd by rememberSaveable { mutableStateOf("") }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var confirmPasswordVisible by rememberSaveable { mutableStateOf(false) }
+
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var phoneError by remember { mutableStateOf<String?>(null) }
+    var usernameError by remember { mutableStateOf<String?>(null) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var confirmPasswordError by remember { mutableStateOf<String?>(null) }
+    var cccdError by remember { mutableStateOf<String?>(null) }
+    var serverError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = !busy, onBack = onBackToLogin)
+
+    val submit: () -> Unit = submit@{
+        if (busy) return@submit
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        nameError = null
+        phoneError = null
+        usernameError = null
+        passwordError = null
+        confirmPasswordError = null
+        cccdError = null
+        serverError = null
+
+        val normName = PortalAuthContract.normalizeWorkerDisplayName(displayName)
+        if (normName == null) {
+            nameError = "Họ và tên cần từ 2 đến 120 ký tự."
+        }
+        val normPhone = PortalAuthContract.normalizeWorkerPhone(phone)
+        if (normPhone == null) {
+            phoneError = "Số điện thoại chưa hợp lệ. Vui lòng nhập 10 số."
+        }
+        val normUsername = PortalAuthContract.normalizeWorkerRegisterUsername(username)
+        if (normUsername == null) {
+            usernameError = "Username cần 3–48 ký tự (chữ thường không dấu, số, . _ -)."
+        }
+        if (password.length < 8) {
+            passwordError = "Mật khẩu cần tối thiểu 8 ký tự."
+        }
+        if (confirmPassword != password) {
+            confirmPasswordError = "Mật khẩu nhập lại chưa khớp."
+        }
+        val rawCccd = cccd.trim()
+        val normCccd = if (rawCccd.isEmpty()) {
+            null
+        } else {
+            PortalAuthContract.normalizeWorkerCccd(rawCccd).also { parsed ->
+                if (parsed == null) {
+                    cccdError = "Số CCCD cần đúng 12 chữ số (hoặc để trống)."
+                }
+            }
+        }
+        if (
+            nameError != null ||
+            phoneError != null ||
+            usernameError != null ||
+            passwordError != null ||
+            confirmPasswordError != null ||
+            cccdError != null
+        ) {
+            return@submit
+        }
+
+        busy = true
+        scope.launch {
+            try {
+                val actor = authService.registerWorker(
+                    displayName = normName!!,
+                    phone = normPhone!!,
+                    username = normUsername!!,
+                    password = password,
+                    cccd = normCccd
+                )
+                onRegisterSuccess(actor)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: PortalApiException) {
+                serverError = e.message
+            } catch (_: Exception) {
+                serverError = "Không thể kết nối máy chủ đăng ký. Vui lòng thử lại."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp)
+            .testTag("worker_register_screen"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .vlmbCardSurface()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, SemanticColors.SurfaceBorder),
+                    modifier = Modifier.size(52.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_vlmb_icon),
+                        contentDescription = "Việc làm HRPartner",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Đăng ký tài khoản NLĐ",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = SemanticColors.TextPrimary
+                    )
+                    Text(
+                        text = "Tạo tài khoản miễn phí để nhận mã giới thiệu bạn bè và theo dõi hồ sơ.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.TextSecondary
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it; nameError = null; serverError = null },
+                label = { Text("Họ và tên *") },
+                placeholder = { Text("VD: Nguyễn Văn An") },
+                leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                isError = nameError != null,
+                supportingText = nameError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_display_name_input")
+            )
+
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it; phoneError = null; serverError = null },
+                label = { Text("Số điện thoại (10 số) *") },
+                placeholder = { Text("VD: 0912345678") },
+                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                isError = phoneError != null,
+                supportingText = phoneError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_phone_input")
+            )
+
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it; usernameError = null; serverError = null },
+                label = { Text("Username (chữ thường, số, . _ -) *") },
+                placeholder = { Text("VD: an.nguyen") },
+                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                isError = usernameError != null,
+                supportingText = usernameError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_username_input")
+            )
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it; passwordError = null; confirmPasswordError = null; serverError = null },
+                label = { Text("Mật khẩu (≥ 8 ký tự) *") },
+                placeholder = { Text("Tối thiểu 8 ký tự") },
+                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (passwordVisible) "Ẩn mật khẩu" else "Hiện mật khẩu"
+                        )
+                    }
+                },
+                isError = passwordError != null,
+                supportingText = passwordError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_password_input")
+            )
+
+            OutlinedTextField(
+                value = confirmPassword,
+                onValueChange = { confirmPassword = it; confirmPasswordError = null; serverError = null },
+                label = { Text("Nhập lại mật khẩu *") },
+                placeholder = { Text("Nhập lại mật khẩu") },
+                leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                trailingIcon = {
+                    IconButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
+                        Icon(
+                            imageVector = if (confirmPasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = if (confirmPasswordVisible) "Ẩn mật khẩu" else "Hiện mật khẩu"
+                        )
+                    }
+                },
+                isError = confirmPasswordError != null,
+                supportingText = confirmPasswordError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_confirm_password_input")
+            )
+
+            OutlinedTextField(
+                value = cccd,
+                onValueChange = { cccd = it; cccdError = null; serverError = null },
+                label = { Text("Số CCCD 12 số (tùy chọn)") },
+                placeholder = { Text("Có thể bổ sung sau") },
+                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                isError = cccdError != null,
+                supportingText = cccdError?.let { msg -> { Text(msg) } },
+                singleLine = true,
+                enabled = !busy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("register_cccd_input")
+            )
+
+            if (!serverError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                    color = SemanticColors.ErrorBg,
+                    border = BorderStroke(1.dp, SemanticColors.ErrorBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("register_error_banner")
+                ) {
+                    Text(
+                        text = serverError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SemanticColors.ErrorText,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = submit,
+                enabled = !busy &&
+                    displayName.isNotBlank() &&
+                    phone.isNotBlank() &&
+                    username.isNotBlank() &&
+                    password.isNotEmpty() &&
+                    confirmPassword.isNotEmpty(),
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusMD),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("register_submit_button")
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Đang đăng ký…", fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Đăng ký", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            WorkerRegisterPassiveConsentNotice(
+                portalBaseUrl = portalBaseUrl
+            )
+
+            OutlinedButton(
+                onClick = onBackToLogin,
+                enabled = !busy,
+                shape = RoundedCornerShape(VlmbDesignTokens.RadiusXS),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("register_back_to_login_button")
+            ) {
+                Text("Đã có tài khoản? Đăng nhập", textAlign = TextAlign.Center)
+            }
+        }
     }
 }
 

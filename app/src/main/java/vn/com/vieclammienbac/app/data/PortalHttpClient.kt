@@ -875,6 +875,27 @@ class PortalHttpClient(
                     "Tài khoản hiện không khả dụng trên cổng Việc làm."
                 code == "WORKER_ACCOUNT_LOCKED" ->
                     "Tài khoản NLĐ đang tạm khóa. Vui lòng liên hệ nhân sự HRP."
+                code == "WORKER_DISPLAY_NAME_INVALID" ->
+                    "Họ và tên cần từ 2 đến 120 ký tự."
+                code == "WORKER_PHONE_INVALID" ->
+                    "Số điện thoại chưa hợp lệ. Vui lòng nhập SĐT Việt Nam gồm 10 số."
+                code == "WORKER_PHONE_TAKEN" ->
+                    "Số điện thoại này đã được đăng ký. Vui lòng đăng nhập hoặc dùng số khác."
+                code == "WORKER_USERNAME_INVALID" ->
+                    "Username cần 3–48 ký tự, chỉ gồm chữ thường không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang."
+                code == "WORKER_USERNAME_TAKEN" ->
+                    "Username này đã được sử dụng. Vui lòng chọn username khác."
+                code == "WORKER_PASSWORD_WEAK" ->
+                    "Mật khẩu cần tối thiểu 8 ký tự."
+                code == "WORKER_CCCD_INVALID" ->
+                    "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số hoặc để trống."
+                code == "WORKER_CCCD_TAKEN" ->
+                    "Số CCCD này đã tồn tại trên hệ thống. Vui lòng đăng nhập hoặc liên hệ HRP."
+                code == "RATE_LIMITED" ->
+                    if (retryAfter != null) "Bạn thao tác quá nhanh. Vui lòng thử lại sau $retryAfter giây."
+                    else "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút."
+                code == "REGISTRATION_UNAVAILABLE" ->
+                    "Chức năng đăng ký tài khoản đang tạm bảo trì. Vui lòng thử lại sau."
                 code == "WORKER_PORTAL_DISABLED" || code == "WORKER_PORTAL_FORBIDDEN" ->
                     "Tài khoản không có quyền truy cập cổng Người lao động."
                 code == "PARTNER_FORBIDDEN" ->

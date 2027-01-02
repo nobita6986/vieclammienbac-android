@@ -11,16 +11,19 @@ enum class PortalRole(val badgeLabel: String) {
 }
 
 data class WorkerAccountInfo(
-    val cccdMasked: String,
-    val cccdLast4: String,
+    val cccdMasked: String? = null,
+    val cccdLast4: String? = null,
     val accountState: String,
     val mustChangePassword: Boolean,
     val verifiedEpisodeCount: Int,
     val cccdPlain: String? = null,
-    val referralCode: String? = null
+    val referralCode: String? = null,
+    val loginUsername: String? = null,
+    val accountOrigin: String? = null,
+    val registrationPhone: String? = null
 ) {
-    val cccdDisplay: String
-        get() = cccdPlain?.takeIf { it.isNotBlank() } ?: cccdMasked
+    val cccdDisplay: String?
+        get() = cccdPlain?.takeIf { it.isNotBlank() } ?: cccdMasked?.takeIf { it.isNotBlank() }
 }
 
 data class PartnerAccountInfo(
@@ -348,15 +351,41 @@ object PortalRouteGuard {
 
 object PortalAuthContract {
     private val CCCD_PATTERN = Regex("^[0-9]{12}$")
+    private val VN_PHONE_10_PATTERN = Regex("^0[0-9]{9}$")
+    private val VN_PHONE_PLUS84_PATTERN = Regex("^\\+84[0-9]{9}$")
+    private val VN_PHONE_84_PATTERN = Regex("^84[0-9]{9}$")
+    private val PHONE_STRIP_SEPARATORS = Regex("[\\s.-]+")
     private val WORKER_UID_PATTERN = Regex("^[a-zA-Z0-9][a-zA-Z0-9._-]{2,47}$")
+    private val WORKER_REGISTER_USERNAME_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{2,47}$")
+    private val MULTI_SPACE_PATTERN = Regex("\\s+")
     private val PARTNER_CODE_PATTERN = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
 
     const val WORKER_IDENTIFIER_ERROR_MESSAGE =
-        "Nhập 12 số CCCD, mã NLĐ (VD: hrp-2026-005362) hoặc username không dấu, không khoảng trắng."
+        "Nhập 12 số CCCD, SĐT 10 số, mã NLĐ (VD: NLD-2026-005362) hoặc username không dấu, không khoảng trắng."
 
     fun normalizeWorkerCccd(raw: String): String? {
         val trimmed = raw.trim()
         return trimmed.takeIf { CCCD_PATTERN.matches(it) }
+    }
+
+    fun normalizeWorkerPhone(raw: String): String? {
+        val compact = raw.trim().replace(PHONE_STRIP_SEPARATORS, "")
+        val normalized = when {
+            VN_PHONE_PLUS84_PATTERN.matches(compact) -> "0" + compact.removePrefix("+84")
+            VN_PHONE_84_PATTERN.matches(compact) -> "0" + compact.removePrefix("84")
+            else -> compact
+        }
+        return normalized.takeIf { VN_PHONE_10_PATTERN.matches(it) }
+    }
+
+    fun normalizeWorkerDisplayName(raw: String): String? {
+        val normalized = raw.trim().replace(MULTI_SPACE_PATTERN, " ")
+        return normalized.takeIf { it.length in 2..120 }
+    }
+
+    fun normalizeWorkerRegisterUsername(raw: String): String? {
+        val normalized = raw.trim().lowercase(Locale.ROOT)
+        return normalized.takeIf { WORKER_REGISTER_USERNAME_PATTERN.matches(it) }
     }
 
     fun normalizeWorkerIdentifier(raw: String): String? {
@@ -364,6 +393,12 @@ object PortalAuthContract {
         if (trimmed.isEmpty()) return null
         if (CCCD_PATTERN.matches(trimmed)) {
             return trimmed
+        }
+        if (VN_PHONE_10_PATTERN.matches(trimmed)) {
+            return trimmed
+        }
+        if (VN_PHONE_PLUS84_PATTERN.matches(trimmed)) {
+            return "0" + trimmed.removePrefix("+84")
         }
         if (WORKER_UID_PATTERN.matches(trimmed)) {
             return trimmed.lowercase(Locale.ROOT)
@@ -374,6 +409,12 @@ object PortalAuthContract {
     fun isValidPartnerCode(raw: String): Boolean {
         val normalized = raw.trim().lowercase(Locale.ROOT)
         return normalized != "__system_vendor__" && PARTNER_CODE_PATTERN.matches(normalized)
+    }
+
+    internal fun JSONObject.optNullableNonBlankString(key: String): String? {
+        if (!has(key) || isNull(key)) return null
+        val raw = opt(key) as? String ?: return null
+        return raw.trim().ifEmpty { null }
     }
 
     fun parseActorEnvelope(json: JSONObject): PortalActor {
@@ -400,13 +441,16 @@ object PortalAuthContract {
 
         val worker = workerObj?.let { w ->
             WorkerAccountInfo(
-                cccdMasked = w.optString("cccd_masked", "************"),
-                cccdLast4 = w.optString("cccd_last4", ""),
-                accountState = w.optString("account_state", "ACTIVE"),
+                cccdMasked = w.optNullableNonBlankString("cccd_masked"),
+                cccdLast4 = w.optNullableNonBlankString("cccd_last4"),
+                accountState = w.optString("account_state", "ACTIVE").ifBlank { "ACTIVE" },
                 mustChangePassword = w.optBoolean("must_change_password", false),
                 verifiedEpisodeCount = w.optInt("verified_episode_count", 0),
-                cccdPlain = w.optString("cccd", "").trim().takeIf { it.isNotEmpty() },
-                referralCode = w.optString("referral_code", "").trim().takeIf { it.isNotEmpty() }
+                cccdPlain = w.optNullableNonBlankString("cccd"),
+                referralCode = w.optNullableNonBlankString("referral_code"),
+                loginUsername = w.optNullableNonBlankString("login_username"),
+                accountOrigin = w.optNullableNonBlankString("account_origin"),
+                registrationPhone = w.optNullableNonBlankString("registration_phone")
             )
         }
 
@@ -461,12 +505,91 @@ class PortalAuthService(
             httpClient.cookieJar.saveWorkerCccdForHost(
                 httpClient.normalizedBaseUrl,
                 actor.appUserId,
-                worker.cccdLast4,
+                worker.cccdLast4.orEmpty(),
                 resolvedPlain
             )
             return actor.copy(workerAccount = worker.copy(cccdPlain = resolvedPlain))
         }
         return actor
+    }
+
+    suspend fun registerWorker(
+        displayName: String,
+        phone: String,
+        username: String,
+        password: String,
+        cccd: String? = null
+    ): PortalActor {
+        val cleanName = PortalAuthContract.normalizeWorkerDisplayName(displayName)
+            ?: throw PortalApiException(
+                400,
+                "WORKER_DISPLAY_NAME_INVALID",
+                message = "Họ và tên cần từ 2 đến 120 ký tự."
+            )
+        val normalizedPhone = PortalAuthContract.normalizeWorkerPhone(phone)
+            ?: throw PortalApiException(
+                400,
+                "WORKER_PHONE_INVALID",
+                message = "Số điện thoại chưa hợp lệ. Vui lòng nhập SĐT Việt Nam gồm 10 số."
+            )
+        val normalizedUsername = PortalAuthContract.normalizeWorkerRegisterUsername(username)
+            ?: throw PortalApiException(
+                400,
+                "WORKER_USERNAME_INVALID",
+                message = "Username cần 3–48 ký tự, chỉ gồm chữ thường không dấu, số, dấu chấm, gạch dưới hoặc gạch ngang."
+            )
+        if (password.length < 8) {
+            throw PortalApiException(
+                400,
+                "WORKER_PASSWORD_WEAK",
+                message = "Mật khẩu cần tối thiểu 8 ký tự."
+            )
+        }
+        val rawCccd = cccd?.trim().orEmpty()
+        val normalizedCccd = if (rawCccd.isEmpty()) {
+            null
+        } else {
+            PortalAuthContract.normalizeWorkerCccd(rawCccd)
+                ?: throw PortalApiException(
+                    400,
+                    "WORKER_CCCD_INVALID",
+                    message = "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số hoặc để trống."
+                )
+        }
+
+        val payload = JSONObject().apply {
+            put("display_name", cleanName)
+            put("phone", normalizedPhone)
+            put("username", normalizedUsername)
+            put("password", password)
+            if (normalizedCccd != null) {
+                put("cccd", normalizedCccd)
+            }
+        }
+        val (_, json) = httpClient.postJson("/api/public/worker-register", payload)
+        val parsedActor = PortalAuthContract.parseActorEnvelope(json)
+        val worker = parsedActor.workerAccount ?: return parsedActor
+        val mergedWorker = with(PortalAuthContract) {
+            val resolvedPlain = worker.cccdPlain ?: normalizedCccd
+            worker.copy(
+                cccdMasked = worker.cccdMasked ?: json.optNullableNonBlankString("cccd_masked"),
+                cccdLast4 = worker.cccdLast4 ?: json.optNullableNonBlankString("cccd_last4"),
+                cccdPlain = resolvedPlain,
+                referralCode = worker.referralCode ?: json.optNullableNonBlankString("referral_code"),
+                loginUsername = worker.loginUsername ?: json.optNullableNonBlankString("login_username"),
+                accountOrigin = worker.accountOrigin ?: json.optNullableNonBlankString("account_origin"),
+                registrationPhone = worker.registrationPhone ?: json.optNullableNonBlankString("registration_phone")
+            )
+        }
+        if (!mergedWorker.cccdPlain.isNullOrBlank()) {
+            httpClient.cookieJar.saveWorkerCccdForHost(
+                httpClient.normalizedBaseUrl,
+                parsedActor.appUserId,
+                mergedWorker.cccdLast4.orEmpty(),
+                mergedWorker.cccdPlain
+            )
+        }
+        return parsedActor.copy(workerAccount = mergedWorker)
     }
 
     suspend fun loginPartner(rawPartnerCode: String, password: String): PortalActor {
@@ -499,7 +622,7 @@ class PortalAuthService(
                 val cachedPlain = httpClient.cookieJar.loadWorkerCccdForHost(
                     httpClient.normalizedBaseUrl,
                     actor.appUserId,
-                    worker.cccdLast4
+                    worker.cccdLast4.orEmpty()
                 )
                 if (!cachedPlain.isNullOrBlank()) {
                     return actor.copy(workerAccount = worker.copy(cccdPlain = cachedPlain))

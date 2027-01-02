@@ -3239,7 +3239,8 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.waitForIdle()
 
         // Updated Worker label is displayed
-        composeTestRule.onNodeWithText("CCCD, mã NLĐ hoặc username", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("CCCD, SĐT, mã NLĐ hoặc username", useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("login_open_register_button").assertIsDisplayed()
 
         // 1. Rejects spaces and Vietnamese diacritics cleanly
         composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("nguyễn văn an")
@@ -3263,5 +3264,175 @@ class PortalRoleFlowsRobolectricTest {
         composeTestRule.onNodeWithTag("login_submit_button").performClick()
         waitUntilOrFail("worker_uid_login_success") { loggedInActors.size == 2 }
         assertEquals("an.nguyen", capturedEmails[1])
+
+        // 4. Accepts 10-digit VN phone
+        composeTestRule.onNodeWithTag("login_identifier_input").performTextReplacement("0912345678")
+        composeTestRule.onNodeWithTag("login_submit_button").performClick()
+        waitUntilOrFail("worker_phone_login_success") { loggedInActors.size == 3 }
+        assertEquals("0912345678", capturedEmails[2])
+    }
+
+    @Test
+    fun workerSelfRegistration_flowReRegistersPushAndLandsOnReferralsWithGtCode() {
+        val pushSyncCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val registerPayloads = CopyOnWriteArrayList<String>()
+
+        val server = startLoopbackServer(object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path == "/api/public/worker-register" && request.method == "POST" -> {
+                        registerPayloads.add(request.body.readUtf8())
+                        MockResponse()
+                            .setResponseCode(201)
+                            .addHeader("Set-Cookie", "sb=self_reg_cookie; Path=/; HttpOnly")
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "worker_account_id": "wa-self-1",
+                                  "worker_code": "NLD-2027-000888",
+                                  "login_username": "minh.selfreg",
+                                  "registration_phone": "0912345678",
+                                  "referral_code": "GT-NEWREG01",
+                                  "account_origin": "SELF_REGISTERED",
+                                  "cccd_masked": null,
+                                  "cccd_last4": null,
+                                  "actor": {
+                                    "app_user_id": "u-self-1",
+                                    "display_name": "Nguyễn Minh Tự Đăng Ký",
+                                    "worker_account": {
+                                      "cccd_masked": null,
+                                      "cccd_last4": null,
+                                      "account_state": "ACTIVE",
+                                      "must_change_password": false,
+                                      "verified_episode_count": 0
+                                    }
+                                  }
+                                }
+                                """.trimIndent()
+                            )
+                    }
+                    path == "/api/public/jobs/push-devices" && request.method == "PUT" -> {
+                        pushSyncCount.incrementAndGet()
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setBody(
+                                """
+                                {
+                                  "ok": true,
+                                  "device_registration_id": "dev-reg-1",
+                                  "platform": "ANDROID",
+                                  "device_id": "device-test-12345",
+                                  "is_logged_in": true,
+                                  "opt_in_promo": true,
+                                  "opt_in_personal": true,
+                                  "active": true
+                                }
+                                """.trimIndent()
+                            )
+                    }
+                    path.startsWith("/api/worker/referrals") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "worker_account_id": "wa-self-1",
+                              "referral_code": "GT-NEWREG01",
+                              "share_base_url": "https://hrpartner.vn",
+                              "counts": {"total": 0, "submitted": 0, "contacting": 0, "hired": 0, "not_eligible": 0},
+                              "total": 0,
+                              "limit": 30,
+                              "offset": 0,
+                              "items": [],
+                              "active_jobs": []
+                            }
+                            """.trimIndent()
+                        )
+                    path == "/api/worker/profile" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody(
+                            """
+                            {
+                              "ok": true,
+                              "profile": {
+                                "worker_account_id": "wa-self-1",
+                                "app_user_id": "u-self-1",
+                                "display_name": "Nguyễn Minh Tự Đăng Ký",
+                                "cccd_masked": null,
+                                "cccd_last4": null,
+                                "login_username": "minh.selfreg",
+                                "registration_phone": "0912345678",
+                                "account_origin": "SELF_REGISTERED",
+                                "referral_code": "GT-NEWREG01",
+                                "account_state": "ACTIVE",
+                                "must_change_password": false,
+                                "verified_episode_count": 0,
+                                "version": 1
+                              }
+                            }
+                            """.trimIndent()
+                        )
+                    path.startsWith("/api/worker/notifications") -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"ok":true,"items":[],"unread_count":0,"total":0,"limit":1,"offset":0}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        })
+
+        val baseUrl = server.url("/").toString().trimEnd('/')
+        val client = trackClient(PortalHttpClient(baseUrl = baseUrl, cookieJar = HostScopedCookieJar(cipher = testCipher())))
+
+        composeTestRule.setContent {
+            VlmbTheme {
+                VlmbAppShell(
+                    httpClient = client,
+                    initialTab = PortalAppTab.LOGIN,
+                    pushTokenOverrideForTest = "fcm_token_valid_length_1234567890_abcdef"
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("login_open_register_button").performClick()
+        waitUntilOrFail("worker_register_screen") {
+            composeTestRule.onAllNodes(hasTestTag("worker_register_screen")).fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Fill required fields, leave optional CCCD blank
+        composeTestRule.onNodeWithTag("register_display_name_input").performTextReplacement("Nguyễn Minh Tự Đăng Ký")
+        composeTestRule.onNodeWithTag("register_phone_input").performTextReplacement("0912345678")
+        composeTestRule.onNodeWithTag("register_username_input").performTextReplacement("minh.selfreg")
+        composeTestRule.onNodeWithTag("register_password_input").performTextReplacement("Password123")
+        composeTestRule.onNodeWithTag("register_confirm_password_input").performTextReplacement("Password123")
+        composeTestRule.onNodeWithTag("worker_register_privacy_notice").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText(
+            "Bằng việc bấm Đăng ký, bạn đồng ý với Chính sách bảo mật.",
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("register_submit_button").performScrollTo().performClick()
+
+        // Navigates straight to Giới thiệu bạn bè showing GT-NEWREG01 and re-registers push device
+        waitUntilOrFail("referrals_after_register") {
+            composeTestRule.onAllNodes(hasTestTag("worker_referrals_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("GT-NEWREG01", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() &&
+                pushSyncCount.get() >= 1
+        }
+        assertEquals(1, registerPayloads.size)
+        val payload = JSONObject(registerPayloads[0])
+        assertFalse("cccd must be omitted when left blank", payload.has("cccd"))
+        assertEquals("0912345678", payload.getString("phone"))
+        assertEquals("minh.selfreg", payload.getString("username"))
+
+        // Profile screen renders "Chưa cập nhật" cleanly for nullable CCCD
+        composeTestRule.onNodeWithTag("vlmb_bottom_nav_worker_profile").performClick()
+        waitUntilOrFail("worker_profile_nullable_cccd") {
+            composeTestRule.onAllNodes(hasTestTag("worker_profile_screen")).fetchSemanticsNodes().isNotEmpty() &&
+                composeTestRule.onAllNodesWithText("Chưa cập nhật", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeTestRule.onNodeWithText("null", useUnmergedTree = true).assertDoesNotExist()
     }
 }
